@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NUSANTARA ROAD ENGINE — 2D Road Construction & Traffic Simulation</title>
+  <meta name="description" content="Simulasi pembangunan jaringan jalan dan manajemen lalu lintas 2D berbasis web di atas peta geografis nyata wilayah Indonesia tanpa jalan bawaan." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='2' y='2' width='24' height='24' rx='7' fill='%2317382b'/%3E%3Cpath d='M9 23C9 17 19 11 19 5' stroke='%23e9efe9' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M9 23C9 17 19 11 19 5' stroke='%23f5c451' stroke-width='1' stroke-dasharray='2.4 2.4' stroke-linecap='round'/%3E%3Ccircle cx='19' cy='5' r='2.2' fill='%2346c28b'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Main Game Canvas -->
+  <canvas id="game-canvas" aria-label="Area permainan Nusantara Road Engine"></canvas>
+
+  <!-- Region Selection Screen (Pilih Wilayah) -->
+  <section id="region-overlay" class="region-overlay" aria-label="Pilih Wilayah">
+    <div class="region-card">
+      <header class="region-header">
+        <div class="brand-row">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+              <rect x="2" y="2" width="24" height="24" rx="7" fill="#17382b" />
+              <path d="M9 23C9 17 19 11 19 5" stroke="#e9efe9" stroke-width="2.6" stroke-linecap="round" />
+              <path d="M9 23C9 17 19 11 19 5" stroke="#f5c451" stroke-width="1" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
+              <circle cx="19" cy="5" r="2.2" fill="#46c28b" />
+            </svg>
+          </div>
+          <div>
+            <h1>NUSANTARA ROAD ENGINE</h1>
+            <p class="subtitle">Simulasi Pembangunan Jalan &amp; Lalu Lintas di Peta Nyata Indonesia</p>
+          </div>
+        </div>
+        <button id="btn-close-region" class="icon-btn hidden" title="Kembali ke permainan" aria-label="Kembali ke permainan">✕</button>
+      </header>
+
+      <div class="region-body">
+        <div class="region-left">
+          <div class="search-group">
+            <label for="region-search" class="field-label">Cari Kota, Kabupaten, atau Kecamatan</label>
+            <div class="search-row">
+              <input id="region-search" type="text" placeholder="Contoh: Ubud, Bandung, Yogyakarta, Surabaya..." autocomplete="off" />
+              <button id="btn-search-region" class="btn btn-primary" type="button">Cari</button>
+            </div>
+            <div id="search-results" class="search-results hidden" role="listbox" aria-label="Hasil pencarian lokasi"></div>
+          </div>
+
+          <div class="presets-group">
+            <div class="field-label">Wilayah Populer Indonesia</div>
+            <div id="preset-chips" class="preset-chips"></div>
+          </div>
+
+          <div class="area-options">
+            <div class="option-block">
+              <label for="area-size-select" class="field-label">Cakupan Area</label>
+              <select id="area-size-select">
+                <option value="1600">1.6 × 1.6 km (Detail Tinggi)</option>
+                <option value="2400" selected>2.4 × 2.4 km (Standar)</option>
+                <option value="3600">3.6 × 3.6 km (Luas)</option>
+              </select>
+            </div>
+            <div class="option-block">
+              <span class="field-label">Koordinat Terpilih</span>
+              <div id="selected-coords" class="coords-readout">-8.5069°, 115.2625°</div>
+            </div>
+          </div>
+
+          <div class="osm-note">
+            <strong>Mode Lahan Kosong:</strong> Hanya mengambil bentang alam (garis pantai, sungai, danau, sawah, hutan, taman, dan kontur bukit) dari OpenStreetMap. <span>Seluruh jalan bawaan dihilangkan total.</span>
+          </div>
+
+          <div class="region-actions">
+            <button id="btn-load-region" class="btn btn-primary btn-lg" type="button">
+              Mulai Bangun di Wilayah Ini
+            </button>
+            <button id="btn-continue-saved" class="btn btn-secondary hidden" type="button">
+              Lanjutkan Simpanan
+            </button>
+          </div>
+
+          <div id="loading-status" class="loading-status hidden" role="status" aria-live="polite">
+            <div class="spinner" aria-hidden="true"></div>
+            <span id="loading-text">Memuat data geografis OpenStreetMap...</span>
+          </div>
+        </div>
+
+        <div class="region-right">
+          <div class="map-picker-frame">
+            <canvas id="picker-canvas" width="520" height="320" aria-label="Peta pemilih wilayah Indonesia"></canvas>
+            <div class="map-picker-hint">Klik peta untuk memilih titik koordinat wilayah</div>
+            <div id="picker-badge" class="picker-badge">Ubud, Bali</div>
+          </div>
+          <div class="legend-row">
+            <span><i style="background:#9dc97a"></i>Daratan</span>
+            <span><i style="background:#c4dc72"></i>Sawah</span>
+            <span><i style="background:#4b8f55"></i>Hutan</span>
+            <span><i style="background:#56a5cf"></i>Sungai / Danau</span>
+            <span><i style="background:#9ab07c"></i>Perbukitan</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- In-Game Top HUD -->
+  <header id="top-hud" class="hud-bar top-hud hidden">
+    <div class="hud-group hud-brand-group">
+      <button id="btn-open-region" class="chip-btn region-switch-btn" title="Ganti wilayah">
+        <span class="dot-live" aria-hidden="true"></span>
+        <span id="hud-region-name">Ubud, Bali</span>
+        <span class="chevron" aria-hidden="true">▾</span>
+      </button>
+    </div>
+
+    <div class="hud-group hud-stats-group" aria-label="Statistik lalu lintas">
+      <div class="stat-pill" title="Jumlah kendaraan aktif">
+        <span class="stat-label">Kendaraan</span>
+        <span id="stat-vehicles" class="stat-value">0</span>
+      </div>
+      <div class="stat-pill" title="Kecepatan rata-rata">
+        <span class="stat-label">Kec.</span>
+        <span id="stat-speed" class="stat-value">0 km/j</span>
+      </div>
+      <div class="stat-pill" title="Tingkat kepadatan lalu lintas">
+        <span class="stat-label">Padat</span>
+        <span id="stat-congestion" class="stat-value">0%</span>
+      </div>
+      <div class="stat-pill desktop-only" title="Panjang jaringan jalan">
+        <span class="stat-label">Jalan</span>
+        <span id="stat-road-len" class="stat-value">0.0 km</span>
+      </div>
+      <div class="stat-pill desktop-only" title="Frame per detik">
+        <span class="stat-label">FPS</span>
+        <span id="stat-fps" class="stat-value">60</span>
+      </div>
+    </div>
+
+    <div class="hud-group hud-actions-group">
+      <div class="segmented sim-speed-group" role="group" aria-label="Kecepatan simulasi">
+        <button id="btn-sim-pause" class="seg-btn" title="Jeda simulasi (Spasi)" aria-label="Jeda">⏸</button>
+        <button id="btn-sim-1x" class="seg-btn active" title="Kecepatan 1x">1×</button>
+        <button id="btn-sim-2x" class="seg-btn" title="Kecepatan 2x">2×</button>
+        <button id="btn-sim-4x" class="seg-btn" title="Kecepatan 4x">4×</button>
+      </div>
+      <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
+      <button id="btn-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>↷</button>
+      <button id="btn-save" class="icon-btn" title="Simpan jaringan jalan" aria-label="Simpan">💾</button>
+      <button id="btn-load" class="icon-btn" title="Muat simpanan terakhir" aria-label="Muat">📂</button>
+      <button id="btn-contours" class="icon-btn active" title="Tampilkan garis kontur elevasi" aria-label="Kontur">⛰</button>
+      <button id="btn-clear-roads" class="icon-btn danger-hover" title="Hapus semua jalan" aria-label="Hapus semua">🗑</button>
+    </div>
+  </header>
+
+  <!-- Floating Construction Toolbar -->
+  <nav id="tool-dock" class="tool-dock hidden" aria-label="Peralatan pembangunan jalan">
+    <div class="tool-row" id="mode-tools">
+      <button class="tool-btn" data-tool="select" title="Pilih & Edit (V)">
+        <span class="tool-ico">⌖</span>
+        <span class="tool-txt">Edit</span>
+      </button>
+      <button class="tool-btn active" data-tool="straight" title="Jalan Lurus (1)">
+        <span class="tool-ico">╱</span>
+        <span class="tool-txt">Lurus</span>
+      </button>
+      <button class="tool-btn" data-tool="curve" title="Jalan Lengkung Bezier (2)">
+        <span class="tool-ico">∿</span>
+        <span class="tool-txt">Lengkung</span>
+      </button>
+      <button class="tool-btn" data-tool="roundabout" title="Bundaran (3)">
+        <span class="tool-ico">◎</span>
+        <span class="tool-txt">Bundaran</span>
+      </button>
+      <button class="tool-btn" data-tool="delete" title="Hapus Jalan (X)">
+        <span class="tool-ico">✕</span>
+        <span class="tool-txt">Hapus</span>
+      </button>
+      <button class="tool-btn" data-tool="pan" title="Geser Kamera (H / Drag Kanan)">
+        <span class="tool-ico">✋</span>
+        <span class="tool-txt">Geser</span>
+      </button>
+    </div>
+
+    <div class="dock-divider" aria-hidden="true"></div>
+
+    <div class="road-type-strip" id="road-type-strip" aria-label="Tipe jalan"></div>
+  </nav>
+
+  <!-- Contextual Road / Junction Properties Panel -->
+  <aside id="props-panel" class="props-panel hidden" aria-label="Properti Jalan">
+    <div class="props-header">
+      <h2 id="props-title">Konfigurasi Jalan Baru</h2>
+      <button id="btn-props-collapse" class="icon-btn xs" title="Sembunyikan panel">−</button>
+    </div>
+
+    <div id="props-body" class="props-body">
+      <!-- Road / Build settings -->
+      <div id="props-road-section">
+        <div class="prop-row">
+          <span class="prop-label">Tipe Jalan</span>
+          <select id="prop-road-type" class="prop-select"></select>
+        </div>
+
+        <div class="prop-row">
+          <span class="prop-label">Jumlah Lajur</span>
+          <div class="stepper">
+            <button id="btn-lanes-dec" class="step-btn" type="button">−</button>
+            <span id="prop-lanes-val" class="step-val">2</span>
+            <button id="btn-lanes-inc" class="step-btn" type="button">+</button>
+          </div>
+        </div>
+
+        <div class="lane-quick-chips" id="lane-quick-chips">
+          <button type="button" data-lanes="1">1</button>
+          <button type="button" data-lanes="2">2</button>
+          <button type="button" data-lanes="3">3</button>
+          <button type="button" data-lanes="4">4</button>
+          <button type="button" data-lanes="6">6</button>
+          <button type="button" data-lanes="8">8</button>
+        </div>
+
+        <div class="prop-row">
+          <span class="prop-label">Arah Arus</span>
+          <div class="segmented" id="prop-dir-group">
+            <button type="button" class="seg-btn active" data-dir="both" title="Dua arah">⇄</button>
+            <button type="button" class="seg-btn" data-dir="forward" title="Satu arah maju">→</button>
+            <button type="button" class="seg-btn" data-dir="reverse" title="Satu arah mundur">←</button>
+          </div>
+        </div>
+
+        <div class="prop-row">
+          <span class="prop-label">Elevasi</span>
+          <div class="segmented" id="prop-elev-group">
+            <button type="button" class="seg-btn" data-elev="-1" title="Underpass">-1</button>
+            <button type="button" class="seg-btn active" data-elev="0" title="Permukaan">0</button>
+            <button type="button" class="seg-btn" data-elev="1" title="Flyover">+1</button>
+          </div>
+        </div>
+
+        <div class="toggle-grid">
+          <label class="toggle-chip"><input type="checkbox" id="prop-median" /> Median</label>
+          <label class="toggle-chip"><input type="checkbox" id="prop-sidewalk" checked /> Trotoar</label>
+          <label class="toggle-chip"><input type="checkbox" id="prop-shoulder" /> Bahu</label>
+          <label class="toggle-chip"><input type="checkbox" id="prop-barrier" /> Pembatas</label>
+        </div>
+
+        <div class="prop-lane-preview">
+          <div class="prop-label">Atur Arah Tiap Lajur</div>
+          <div id="lane-dir-editor" class="lane-dir-editor"></div>
+        </div>
+
+        <div class="prop-meta">
+          Lebar total: <strong id="prop-width-val">10.4 m</strong>
+        </div>
+
+        <div id="selected-seg-actions" class="selected-actions hidden">
+          <button id="btn-flip-seg" class="btn btn-secondary btn-sm" type="button">Balik Arah</button>
+          <button id="btn-delete-seg" class="btn btn-danger btn-sm" type="button">Hapus Ruas</button>
+        </div>
+      </div>
+
+      <!-- Roundabout settings -->
+      <div id="props-roundabout-section" class="hidden">
+        <div class="prop-row">
+          <span class="prop-label">Radius Bundaran</span>
+          <div class="stepper">
+            <button id="btn-rb-dec" class="step-btn" type="button">−</button>
+            <span id="prop-rb-radius" class="step-val">24 m</span>
+            <button id="btn-rb-inc" class="step-btn" type="button">+</button>
+          </div>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Lajur Bundaran</span>
+          <div class="stepper">
+            <button id="btn-rb-lane-dec" class="step-btn" type="button">−</button>
+            <span id="prop-rb-lanes" class="step-val">2</span>
+            <button id="btn-rb-lane-inc" class="step-btn" type="button">+</button>
+          </div>
+        </div>
+        <p class="prop-help">Klik area kosong di peta untuk menempatkan bundaran. Tarik jalan langsung ke tepi bundaran untuk menyambung.</p>
+      </div>
+
+      <!-- Junction / Traffic light settings -->
+      <div id="props-node-section" class="hidden">
+        <div class="prop-row">
+          <span class="prop-label">Status Simpul</span>
+          <span id="node-degree-val" class="mono-tag">4 ruas</span>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Pengaturan Arus</span>
+          <select id="prop-signal-mode" class="prop-select">
+            <option value="auto">Lampu Otomatis</option>
+            <option value="manual">Lampu Manual</option>
+            <option value="priority">Prioritas / Tanpa Lampu</option>
+          </select>
+        </div>
+        <div id="manual-phase-row" class="prop-row hidden">
+          <span class="prop-label">Fase Aktif</span>
+          <button id="btn-next-phase" class="btn btn-secondary btn-sm" type="button">Ganti Fase Hijau</button>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Elevasi Simpul</span>
+          <div class="segmented" id="prop-node-elev">
+            <button type="button" class="seg-btn" data-elev="-1">-1</button>
+            <button type="button" class="seg-btn" data-elev="0">0</button>
+            <button type="button" class="seg-btn" data-elev="1">+1</button>
+          </div>
+        </div>
+        <div class="selected-actions">
+          <button id="btn-delete-node" class="btn btn-danger btn-sm" type="button">Hapus Simpul</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Camera Controls -->
+  <div id="camera-controls" class="camera-controls hidden" aria-label="Kontrol kamera">
+    <button id="btn-zoom-in" class="icon-btn" title="Perbesar (+)">+</button>
+    <div id="zoom-readout" class="zoom-readout">100%</div>
+    <button id="btn-zoom-out" class="icon-btn" title="Perkecil (−)">−</button>
+    <button id="btn-zoom-fit" class="icon-btn" title="Fokus seluruh wilayah (F)">⊡</button>
+  </div>
+
+  <!-- Toast / Hint Message -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Mini Build Status Hint -->
+  <div id="build-hint" class="build-hint hidden"></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

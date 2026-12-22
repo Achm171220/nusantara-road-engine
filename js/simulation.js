@@ -1,0 +1,443 @@
+// Smooth fixed-timestep Traffic Simulation Engine
+// Features: IDM car-following, curve speed adaptation, safe lane changing,
+// traffic light compliance, blinking turn signals, object pooling,
+// and STRICT open-endpoint spawn/despawn rules.
+
+import { VEHICLE_TYPES } from './constants.js';
+import { sampleLUT, angleDiff, clamp, lerp, SpatialHashGrid } from './geometry.js';
+
+const MAX_VEHICLES_CAP = 180;
+
+export class TrafficSimulation {
+  constructor(roadGraph, laneGraph) {
+    this.roadGraph = roadGraph;
+    this.laneGraph = laneGraph;
+
+    this.vehicles = [];
+    this.pool = [];
+    this.nextVehicleId = 1;
+    this.spawnTimer = 0;
+    this.time = 0;
+    this.simSpeed = 1; // 0 = paused, 1, 2, 4
+    this.spatialGrid = new SpatialHashGrid(28);
+
+    // Pre-allocated weighted list for natural Indonesian traffic mix
+    this._weightedTypes = [];
+    for (const v of Object.values(VEHICLE_TYPES)) {
+      for (let i = 0; i < v.weight; i++) this._weightedTypes.push(v.id);
+    }
+
+    // Metrics
+    this.stats = {
+      count: 0,
+      avgSpeedKmh: 0,
+      congestionPct: 0,
+    };
+  }
+
+  _acquireVehicle() {
+    if (this.pool.length > 0) return this.pool.pop();
+    return {
+      id: 0,
+      type: 'car',
+      spec: VEHICLE_TYPES.car,
+      color: '#f4f5f2',
+      lane: null,
+      nextConnector: null,
+      s: 0,
+      speed: 0,
+      targetSpeed: 10,
+      desiredCruiseFactor: 1,
+      x: 0,
+      y: 0,
+      angle: 0,
+      elevation: 0,
+      braking: false,
+      signal: 'none', // 'none' | 'left' | 'right'
+      signalCooldown: 0,
+      laneChangeBlend: 0, // visual smooth offset when changing lanes
+      prevX: 0,
+      prevY: 0,
+      laneChangeCooldown: 0,
+      waitTime: 0,
+      dead: false,
+    };
+  }
+
+  _releaseVehicle(v) {
+    v.lane = null;
+    v.nextConnector = null;
+    v.dead = false;
+    this.pool.push(v);
+  }
+
+  reset() {
+    for (const v of this.vehicles) this._releaseVehicle(v);
+    this.vehicles = [];
+    this.spawnTimer = 0;
+    this.stats.count = 0;
+    this.stats.avgSpeedKmh = 0;
+    this.stats.congestionPct = 0;
+  }
+
+  syncWithLaneGraph() {
+    // Keep only vehicles that are still on a valid lane or connector after a road edit
+    const kept = [];
+    for (const v of this.vehicles) {
+      if (!v.lane) {
+        this._releaseVehicle(v);
+        continue;
+      }
+      const valid = v.lane.isConnector
+        ? this.laneGraph.connectors.get(v.lane.id)
+        : this.laneGraph.lanes.get(v.lane.id);
+      if (!valid) {
+        this._releaseVehicle(v);
+        continue;
+      }
+      v.lane = valid;
+      v.s = clamp(v.s, 0, valid.lut.length);
+      if (v.nextConnector && !this.laneGraph.connectors.has(v.nextConnector.id)) {
+        v.nextConnector = null;
+      }
+      kept.push(v);
+    }
+    this.vehicles = kept;
+  }
+
+  _pickNextConnector(lane) {
+    const conns = lane.outgoingConnectors;
+    if (!conns || conns.length === 0) return null;
+    if (conns.length === 1) return conns[0];
+    // Prefer straight-ahead slightly more than sharp turns for natural flow
+    let totalW = 0;
+    const weights = conns.map((c) => {
+      const w = c.turnSignal === 'none' ? 2.2 : 1.0;
+      totalW += w;
+      return w;
+    });
+    let r = Math.random() * totalW;
+    for (let i = 0; i < conns.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return conns[i];
+    }
+    return conns[0];
+  }
+
+  _isSpawnClear(lane, minClearDist = 11) {
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.lane === lane && v.s < minClearDist) return false;
+    }
+    return true;
+  }
+
+  _trySpawn() {
+    const spawns = this.laneGraph.spawnLanes;
+    if (!spawns || spawns.length === 0) return false;
+
+    const targetMax = Math.min(MAX_VEHICLES_CAP, Math.max(12, Math.floor(spawns.length * 10)));
+    if (this.vehicles.length >= targetMax) return false;
+
+    // Try a few random open dead-end lanes
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const lane = spawns[Math.floor(Math.random() * spawns.length)];
+      if (!lane || lane.lut.length < 10) continue;
+
+      const typeId = this._weightedTypes[Math.floor(Math.random() * this._weightedTypes.length)];
+      const spec = VEHICLE_TYPES[typeId];
+      // Respect busway preference: buses dominate busway lanes
+      if (lane.busway && typeId !== 'bus' && Math.random() > 0.1) continue;
+
+      if (!this._isSpawnClear(lane, spec.length + spec.minGap + 5)) continue;
+
+      const v = this._acquireVehicle();
+      v.id = this.nextVehicleId++;
+      v.type = typeId;
+      v.spec = spec;
+      v.color = spec.colors[Math.floor(Math.random() * spec.colors.length)];
+      v.lane = lane;
+      v.nextConnector = this._pickNextConnector(lane);
+      v.s = 0.5;
+      v.desiredCruiseFactor = 0.86 + Math.random() * 0.24;
+      v.speed = Math.min(lane.speedLimitMS, spec.maxSpeed * v.desiredCruiseFactor) * 0.65;
+      v.braking = false;
+      v.signal = 'none';
+      v.signalCooldown = 0;
+      v.laneChangeBlend = 0;
+      v.laneChangeCooldown = 2 + Math.random() * 3;
+      v.waitTime = 0;
+      v.dead = false;
+
+      const pose = sampleLUT(lane.lut, v.s);
+      v.x = pose.x;
+      v.y = pose.y;
+      v.prevX = pose.x;
+      v.prevY = pose.y;
+      v.angle = pose.angle;
+      v.elevation = lane.elevation || 0;
+
+      this.vehicles.push(v);
+      return true;
+    }
+    return false;
+  }
+
+  step(rawDt) {
+    if (this.simSpeed <= 0) return;
+    const dt = rawDt * this.simSpeed;
+    this.time += dt;
+
+    // Update traffic light cycles
+    this.roadGraph.updateTrafficLights(dt);
+
+    // Spawn vehicles strictly from open dead-end endpoints
+    const spawns = this.laneGraph.spawnLanes;
+    if (spawns.length > 0) {
+      const interval = clamp(1.35 / Math.sqrt(Math.max(1, spawns.length)), 0.18, 0.9);
+      this.spawnTimer += dt;
+      let spawned = 0;
+      while (this.spawnTimer >= interval && spawned < 3) {
+        this.spawnTimer -= interval;
+        if (!this._trySpawn()) break;
+        spawned++;
+      }
+    }
+
+    // Build per-lane sorted occupancy list for fast & exact car-following
+    const laneMap = new Map();
+    this.spatialGrid.clear();
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (!v.lane) continue;
+      let arr = laneMap.get(v.lane.id);
+      if (!arr) {
+        arr = [];
+        laneMap.set(v.lane.id, arr);
+      }
+      arr.push(v);
+      this.spatialGrid.insert(v, v.x, v.y);
+    }
+    for (const arr of laneMap.values()) {
+      if (arr.length > 1) arr.sort((a, b) => a.s - b.s);
+    }
+
+    let sumSpeed = 0;
+    let congestedCount = 0;
+
+    // Update each vehicle
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      const lane = v.lane;
+      if (!lane) {
+        v.dead = true;
+        continue;
+      }
+
+      const spec = v.spec;
+      const pose = sampleLUT(lane.lut, v.s);
+
+      // Desired speed adjusted for road limit and local curve curvature
+      const curvLimit = pose.curvature > 0.01 ? Math.sqrt(3.6 / pose.curvature) : 99;
+      let desiredSpeed = Math.min(lane.speedLimitMS, spec.maxSpeed * v.desiredCruiseFactor, curvLimit);
+
+      // Find nearest leader in same lane (or ahead on the chosen next connector)
+      const arr = laneMap.get(lane.id);
+      const idx = arr ? arr.indexOf(v) : -1;
+      let gap = Infinity;
+      let leaderSpeed = desiredSpeed;
+
+      if (idx >= 0 && idx < arr.length - 1) {
+        const leader = arr[idx + 1];
+        gap = (leader.s - v.s) - (leader.spec.length * 0.5 + spec.length * 0.5);
+        leaderSpeed = leader.speed;
+      } else if (v.nextConnector) {
+        // Look ahead onto the next connector
+        const distToEnd = lane.lut.length - v.s;
+        const cArr = laneMap.get(v.nextConnector.id);
+        if (cArr && cArr.length > 0) {
+          const leader = cArr[0];
+          gap = distToEnd + leader.s - (leader.spec.length * 0.5 + spec.length * 0.5);
+          leaderSpeed = leader.speed;
+        }
+      }
+
+      // Check traffic light before leaving a non-connector lane
+      let mustStopForSignal = false;
+      if (!lane.isConnector && v.nextConnector) {
+        const distToStop = lane.lut.length - v.s - spec.length * 0.5;
+        const sigColor = this.roadGraph.getApproachSignalColor(lane.toNode, lane.segId);
+        if (sigColor === 'red' || (sigColor === 'yellow' && distToStop > Math.max(4, v.speed * 0.9))) {
+          if (distToStop >= -1.2 && distToStop < 45) {
+            const stopGap = Math.max(0.2, distToStop - 0.8);
+            if (stopGap < gap) {
+              gap = stopGap;
+              leaderSpeed = 0;
+              mustStopForSignal = true;
+            }
+          }
+        }
+      }
+
+      // Also check near-field collision inside intersections (different elevation never collides!)
+      if (lane.isConnector) {
+        const nearby = this.spatialGrid.queryRadius(v.x, v.y, 12);
+        for (let k = 0; k < nearby.length; k++) {
+          const o = nearby[k];
+          if (o === v || o.dead || Math.abs(o.elevation - v.elevation) > 0.4) continue;
+          const dx = o.x - v.x;
+          const dy = o.y - v.y;
+          const forwardDot = dx * pose.tx + dy * pose.ty;
+          const sideDot = Math.abs(-dx * pose.ty + dy * pose.tx);
+          if (forwardDot > 0.5 && forwardDot < 11 && sideDot < (spec.width + o.spec.width) * 0.65) {
+            const g = forwardDot - (spec.length * 0.5 + o.spec.length * 0.5 + 1.5);
+            if (g < gap) {
+              gap = g;
+              leaderSpeed = o.speed * 0.7;
+            }
+          }
+        }
+      }
+
+      // Safe lane changing / overtaking on multi-lane roads when slowed by a leader
+      v.laneChangeCooldown -= dt;
+      if (
+        !lane.isConnector &&
+        !mustStopForSignal &&
+        lane.neighborLanes.length > 0 &&
+        v.laneChangeCooldown <= 0 &&
+        v.speed < desiredSpeed * 0.76 &&
+        gap < 16 &&
+        v.s > 8 &&
+        v.s < lane.lut.length - 14
+      ) {
+        for (const nb of lane.neighborLanes) {
+          if (nb.busway && v.type !== 'bus') continue;
+          if (this._isLaneSafeForMerge(nb, v.s, spec.length + 5.5, laneMap)) {
+            const oldPose = sampleLUT(lane.lut, v.s);
+            const newPose = sampleLUT(nb.lut, v.s);
+            const sideSign = ((newPose.x - oldPose.x) * -oldPose.ty + (newPose.y - oldPose.y) * oldPose.tx) > 0 ? 'right' : 'left';
+            v.laneChangeBlend = ((newPose.x - oldPose.x) * -newPose.ty + (newPose.y - oldPose.y) * newPose.tx) * -1;
+            v.lane = nb;
+            v.nextConnector = this._pickNextConnector(nb);
+            v.signal = sideSign;
+            v.signalCooldown = 1.6;
+            v.laneChangeCooldown = 3.2 + Math.random() * 2.5;
+            break;
+          }
+        }
+      }
+
+      // IDM-inspired acceleration & smooth braking
+      const safeDist = spec.minGap + Math.max(0, v.speed * spec.headway + (v.speed * (v.speed - leaderSpeed)) / (2 * Math.sqrt(spec.accel * spec.decel)));
+      const freeAccel = spec.accel * (1 - Math.pow(v.speed / Math.max(0.5, desiredSpeed), 4));
+      const intAccel = gap < 60 ? -spec.accel * Math.pow(safeDist / Math.max(0.25, gap), 2) : 0;
+      const accel = clamp(freeAccel + intAccel, -spec.decel * 1.4, spec.accel);
+
+      v.speed = clamp(v.speed + accel * dt, 0, Math.max(desiredSpeed * 1.05, 0.1));
+      v.braking = accel < -1.1 || v.speed < 0.4;
+
+      if (v.speed < 1.2) {
+        v.waitTime += dt;
+        congestedCount++;
+      } else {
+        v.waitTime = Math.max(0, v.waitTime - dt * 0.5);
+      }
+
+      // Turn signal management (auto blink before & during turn, then auto off)
+      if (v.signalCooldown > 0) {
+        v.signalCooldown -= dt;
+        if (v.signalCooldown <= 0 && !lane.isConnector) v.signal = 'none';
+      } else if (lane.isConnector) {
+        v.signal = lane.turnSignal;
+      } else if (v.nextConnector && v.nextConnector.turnSignal !== 'none' && lane.lut.length - v.s < 28) {
+        v.signal = v.nextConnector.turnSignal;
+      } else {
+        v.signal = 'none';
+      }
+
+      // Smoothly decay visual lateral offset from lane change
+      if (Math.abs(v.laneChangeBlend) > 0.02) {
+        v.laneChangeBlend *= Math.exp(-5.5 * dt);
+      } else {
+        v.laneChangeBlend = 0;
+      }
+
+      // Advance along current arc-length LUT
+      v.s += v.speed * dt;
+      if (v.s >= v.lane.lut.length) {
+        const overflow = v.s - v.lane.lut.length;
+        if (v.lane.isConnector) {
+          const outLane = this.laneGraph.lanes.get(v.lane.toLaneId);
+          if (outLane) {
+            v.lane = outLane;
+            v.s = Math.min(overflow, outLane.lut.length * 0.5);
+            v.nextConnector = this._pickNextConnector(outLane);
+            v.signal = 'none';
+          } else {
+            v.dead = true;
+            continue;
+          }
+        } else if (v.nextConnector) {
+          v.lane = v.nextConnector;
+          v.s = Math.min(overflow, v.nextConnector.lut.length * 0.5);
+          v.nextConnector = null;
+        } else {
+          // STRICT RULE: despawn ONLY at truly open dead-end endpoint
+          if (this.laneGraph.despawnLanes.has(v.lane.id) || v.lane.outgoingConnectors.length === 0) {
+            v.dead = true;
+            continue;
+          }
+          const conn = this._pickNextConnector(v.lane);
+          if (conn) {
+            v.lane = conn;
+            v.s = Math.min(overflow, conn.lut.length * 0.5);
+          } else {
+            v.dead = true;
+            continue;
+          }
+        }
+      }
+
+      // Compute exact world position & smooth orientation
+      const newPose = sampleLUT(v.lane.lut, v.s);
+      v.prevX = v.x;
+      v.prevY = v.y;
+      v.x = newPose.x + newPose.nx * v.laneChangeBlend;
+      v.y = newPose.y + newPose.ny * v.laneChangeBlend;
+
+      // Smooth angular interpolation to avoid micro-snapping at connector seams
+      const da = angleDiff(v.angle, newPose.angle);
+      v.angle = v.angle + da * Math.min(1, dt * 16);
+      v.elevation = lerp(v.elevation, v.lane.elevation || 0, Math.min(1, dt * 8));
+
+      sumSpeed += v.speed;
+    }
+
+    // Recycle dead vehicles back to object pool
+    let write = 0;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.dead) {
+        this._releaseVehicle(v);
+      } else {
+        this.vehicles[write++] = v;
+      }
+    }
+    this.vehicles.length = write;
+
+    const count = this.vehicles.length;
+    this.stats.count = count;
+    this.stats.avgSpeedKmh = count > 0 ? Math.round((sumSpeed / count) * 3.6) : 0;
+    this.stats.congestionPct = count > 0 ? Math.round((congestedCount / count) * 100) : 0;
+  }
+
+  _isLaneSafeForMerge(targetLane, s, minClear, laneMap) {
+    const arr = laneMap.get(targetLane.id);
+    if (!arr) return true;
+    for (let i = 0; i < arr.length; i++) {
+      if (Math.abs(arr[i].s - s) < minClear) return false;
+    }
+    return true;
+  }
+}
