@@ -682,7 +682,7 @@ export class RoadGraph {
     return groups;
   }
 
-  updateTrafficLights(dt) {
+  updateTrafficLights(dt, demandByNode = null) {
     for (const node of this.nodes.values()) {
       const deg = this.getNodeDegree(node.id);
       if (deg < 3 || node.signalMode === 'priority' || node.roundaboutId) {
@@ -699,17 +699,60 @@ export class RoadGraph {
         node.signalState = 'green';
         continue;
       }
+
+      // Compute demand (queued/approaching vehicles per phase) if supplied by simulation
+      const demand = demandByNode ? demandByNode.get(node.id) : null;
+      let activeDemand = 0;
+      let otherDemand = 0;
+      let boxOccupied = false;
+      if (demand) {
+        boxOccupied = Boolean(demand.boxOccupied);
+        for (let pi = 0; pi < phases.length; pi++) {
+          let sum = 0;
+          for (const segId of phases[pi]) sum += demand.bySeg.get(segId) || 0;
+          if (pi === node.signalPhase) activeDemand = sum;
+          else otherDemand += sum;
+        }
+      }
+
+      // Scale base green duration slightly by phase count (fewer arms -> snappier cycles)
+      const baseGreen = phases.length >= 3 ? SIGNAL_GREEN_TIME * 0.85 : SIGNAL_GREEN_TIME;
+      const minGreen = 4.0;
+      const maxGreen = baseGreen + 4.5;
+      const allRedDuration = Math.min(2.2, SIGNAL_ALL_RED_TIME + (deg >= 4 ? 0.55 : 0.35));
+
       node.signalTimer += dt;
-      if (node.signalState === 'green' && node.signalTimer >= SIGNAL_GREEN_TIME) {
-        node.signalState = 'yellow';
-        node.signalTimer = 0;
+      if (node.signalState === 'green') {
+        // Smart early switch if current phase is empty and another phase is waiting
+        const emptyEarlySwitch = demand && node.signalTimer >= minGreen && activeDemand === 0 && otherDemand > 0;
+        const normalEnd = node.signalTimer >= baseGreen && !(demand && activeDemand >= 2 && otherDemand <= activeDemand && node.signalTimer < maxGreen);
+        if (emptyEarlySwitch || normalEnd || node.signalTimer >= maxGreen) {
+          node.signalState = 'yellow';
+          node.signalTimer = 0;
+        }
       } else if (node.signalState === 'yellow' && node.signalTimer >= SIGNAL_YELLOW_TIME) {
         node.signalState = 'allred';
         node.signalTimer = 0;
-      } else if (node.signalState === 'allred' && node.signalTimer >= SIGNAL_ALL_RED_TIME) {
-        node.signalPhase = (node.signalPhase + 1) % phases.length;
-        node.signalState = 'green';
-        node.signalTimer = 0;
+      } else if (node.signalState === 'allred') {
+        // Keep all-red briefly until yellow box clears (capped at 2.8s so lights never stall)
+        if ((node.signalTimer >= allRedDuration && !boxOccupied) || node.signalTimer >= 2.8) {
+          // Pick next phase that has waiting demand, or simple round-robin
+          let nextPhase = (node.signalPhase + 1) % phases.length;
+          if (demand && otherDemand > 0) {
+            for (let step = 1; step < phases.length; step++) {
+              const cand = (node.signalPhase + step) % phases.length;
+              let cSum = 0;
+              for (const segId of phases[cand]) cSum += demand.bySeg.get(segId) || 0;
+              if (cSum > 0) {
+                nextPhase = cand;
+                break;
+              }
+            }
+          }
+          node.signalPhase = nextPhase;
+          node.signalState = 'green';
+          node.signalTimer = 0;
+        }
       }
     }
   }

@@ -188,9 +188,6 @@ export class TrafficSimulation {
     const dt = rawDt * this.simSpeed;
     this.time += dt;
 
-    // Update traffic light cycles
-    this.roadGraph.updateTrafficLights(dt);
-
     // Spawn vehicles strictly from open dead-end endpoints
     const spawns = this.laneGraph.spawnLanes;
     if (spawns.length > 0) {
@@ -204,8 +201,9 @@ export class TrafficSimulation {
       }
     }
 
-    // Build per-lane sorted occupancy list for fast & exact car-following
+    // Build per-lane sorted occupancy list & live junction demand for smart traffic lights
     const laneMap = new Map();
+    const demandByNode = new Map();
     this.spatialGrid.clear();
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
@@ -217,10 +215,29 @@ export class TrafficSimulation {
       }
       arr.push(v);
       this.spatialGrid.insert(v, v.x, v.y);
+
+      if (v.lane.isConnector) {
+        let d = demandByNode.get(v.lane.nodeId);
+        if (!d) {
+          d = { bySeg: new Map(), boxOccupied: false };
+          demandByNode.set(v.lane.nodeId, d);
+        }
+        d.boxOccupied = true;
+      } else if (v.lane.lut.length - v.s < 42) {
+        let d = demandByNode.get(v.lane.toNode);
+        if (!d) {
+          d = { bySeg: new Map(), boxOccupied: false };
+          demandByNode.set(v.lane.toNode, d);
+        }
+        d.bySeg.set(v.lane.segId, (d.bySeg.get(v.lane.segId) || 0) + 1);
+      }
     }
     for (const arr of laneMap.values()) {
       if (arr.length > 1) arr.sort((a, b) => a.s - b.s);
     }
+
+    // Update smart demand-adaptive traffic lights
+    this.roadGraph.updateTrafficLights(dt, demandByNode);
 
     let sumSpeed = 0;
     let congestedCount = 0;
@@ -237,8 +254,8 @@ export class TrafficSimulation {
       const spec = v.spec;
       const pose = sampleLUT(lane.lut, v.s);
 
-      // Desired speed adjusted for road limit and local curve curvature
-      const curvLimit = pose.curvature > 0.01 ? Math.sqrt(3.6 / pose.curvature) : 99;
+      // Desired speed adjusted for road limit and local curve curvature (gentle minimum so buses glide smoothly)
+      const curvLimit = pose.curvature > 0.01 ? Math.max(4.0, Math.sqrt(4.2 / pose.curvature)) : 99;
       let desiredSpeed = Math.min(lane.speedLimitMS, spec.maxSpeed * v.desiredCruiseFactor, curvLimit);
 
       // Find nearest leader in same lane (or ahead on the chosen next connector)
@@ -262,12 +279,29 @@ export class TrafficSimulation {
         }
       }
 
-      // Check traffic light before leaving a non-connector lane
+      // Check traffic light & "Don't Block the Yellow Box" before leaving a non-connector lane
       let mustStopForSignal = false;
       if (!lane.isConnector && v.nextConnector) {
         const distToStop = lane.lut.length - v.s - spec.length * 0.5;
         const sigColor = this.roadGraph.getApproachSignalColor(lane.toNode, lane.segId);
-        if (sigColor === 'red' || (sigColor === 'yellow' && distToStop > Math.max(4, v.speed * 0.9))) {
+        const signalBlocks = sigColor === 'red' || sigColor === 'allred' || (sigColor === 'yellow' && distToStop > Math.max(4, v.speed * 0.9));
+
+        // Anti-Yellow-Box-Stacking: check if exit lane has space past the intersection!
+        let exitBlocked = false;
+        if (!signalBlocks && distToStop >= -0.8 && distToStop < 16) {
+          const outLane = this.laneGraph.lanes.get(v.nextConnector.toLaneId);
+          if (outLane) {
+            const outArr = laneMap.get(outLane.id);
+            if (outArr && outArr.length > 0) {
+              const firstOut = outArr[0];
+              if (firstOut.s < spec.length + 4.8 && firstOut.speed < 2.2) {
+                exitBlocked = true;
+              }
+            }
+          }
+        }
+
+        if (signalBlocks || exitBlocked) {
           if (distToStop >= -1.2 && distToStop < 45) {
             const stopGap = Math.max(0.2, distToStop - 0.8);
             if (stopGap < gap) {
@@ -279,8 +313,9 @@ export class TrafficSimulation {
         }
       }
 
-      // Also check near-field collision inside intersections (different elevation never collides!)
-      if (lane.isConnector) {
+      // Near-field collision inside intersections (never blocks across different elevations,
+      // and breaks deadlocks cleanly so the yellow box always clears!)
+      if (lane.isConnector && v.waitTime < 3.5) {
         const nearby = this.spatialGrid.queryRadius(v.x, v.y, 12);
         for (let k = 0; k < nearby.length; k++) {
           const o = nearby[k];
@@ -289,11 +324,11 @@ export class TrafficSimulation {
           const dy = o.y - v.y;
           const forwardDot = dx * pose.tx + dy * pose.ty;
           const sideDot = Math.abs(-dx * pose.ty + dy * pose.tx);
-          if (forwardDot > 0.5 && forwardDot < 11 && sideDot < (spec.width + o.spec.width) * 0.65) {
-            const g = forwardDot - (spec.length * 0.5 + o.spec.length * 0.5 + 1.5);
+          if (forwardDot > 0.8 && forwardDot < 11 && sideDot < (spec.width + o.spec.width) * 0.58) {
+            const g = forwardDot - (spec.length * 0.5 + o.spec.length * 0.5 + 1.4);
             if (g < gap) {
               gap = g;
-              leaderSpeed = o.speed * 0.7;
+              leaderSpeed = o.speed * 0.75;
             }
           }
         }

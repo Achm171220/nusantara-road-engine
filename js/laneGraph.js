@@ -50,8 +50,8 @@ export class LaneGraph {
       const calcTrim = (deg, isRbSeg) => {
         if (deg < 2) return 0;
         if (isRbSeg) return 0.8;
-        if (deg >= 3) return Math.min(spec.totalW * 0.42, 9.5);
-        return Math.min(spec.carriagewayW * 0.32, 5.2);
+        if (deg >= 3) return Math.max(spec.carriagewayW * 0.65 + 3.4, Math.min(spec.totalW * 0.56, 13.5));
+        return Math.min(spec.carriagewayW * 0.38, 6.2);
       };
       const trimStart = calcTrim(deg0, seg.isRoundabout);
       const trimEnd = calcTrim(deg1, seg.isRoundabout);
@@ -146,7 +146,7 @@ export class LaneGraph {
           const startS = sampleLUT(outLane.lut, 0);
           const d = Math.hypot(startS.x - endS.x, startS.y - endS.y);
           const isRbLink = inLane.isRoundabout && outLane.isRoundabout;
-          const handleLen = isRbLink ? Math.max(0.8, d * 0.42) : Math.min(Math.max(d * 0.45, 2.2), 18);
+          const handleLen = isRbLink ? Math.max(0.8, d * 0.44) : Math.min(Math.max(d * 0.52, 3.2), 20);
 
           const p0 = { x: endS.x, y: endS.y };
           const p1 = { x: endS.x + endS.tx * handleLen, y: endS.y + endS.ty * handleLen };

@@ -548,7 +548,25 @@ export class GameRenderer {
       });
       arms.sort((a, b) => a.angle - b.angle);
 
-      const filletDist = Math.max(apronR + 3.2, maxCarriage * 0.72);
+      // Compute adaptive setback distance per arm based on adjacent corner angles (perfect Y, T, X shapes!)
+      const baseSetback = Math.max(apronR + 2.8, maxCarriage * 0.72);
+      for (const a of arms) a.setback = baseSetback;
+
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i];
+        const b = arms[(i + 1) % arms.length];
+        let delta = b.angle - a.angle;
+        if (delta <= 0) delta += Math.PI * 2;
+        if (delta < 1.35) {
+          // Acute corner (e.g. Y-junction): push setback out gently so curbs curve cleanly without spikes
+          const halfAng = Math.max(0.28, delta * 0.5);
+          const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) * 0.9 + 2.5;
+          const clamped = Math.min(baseSetback * 1.9, minNeeded);
+          a.setback = Math.max(a.setback, clamped);
+          b.setback = Math.max(b.setback, clamped);
+        }
+      }
+
       const traceFilletPoly = (useTotalWidth) => {
         ctx.beginPath();
         for (let i = 0; i < arms.length; i++) {
@@ -556,23 +574,29 @@ export class GameRenderer {
           const b = arms[(i + 1) % arms.length];
           const hwA = useTotalWidth ? a.halfT : a.halfC;
           const hwB = useTotalWidth ? b.halfT : b.halfC;
+          let delta = b.angle - a.angle;
+          if (delta <= 0) delta += Math.PI * 2;
 
           // Edge leaving arm A on its right side (+norm) toward arm B's left side (-norm)
           const pA = {
-            x: node.x + a.dir.x * filletDist + a.norm.x * hwA,
-            y: node.y + a.dir.y * filletDist + a.norm.y * hwA,
+            x: node.x + a.dir.x * a.setback + a.norm.x * hwA,
+            y: node.y + a.dir.y * a.setback + a.norm.y * hwA,
           };
           const pB = {
-            x: node.x + b.dir.x * filletDist - b.norm.x * hwB,
-            y: node.y + b.dir.y * filletDist - b.norm.y * hwB,
+            x: node.x + b.dir.x * b.setback - b.norm.x * hwB,
+            y: node.y + b.dir.y * b.setback - b.norm.y * hwB,
           };
-
-          // Smooth curved curb fillet control point (pulled smoothly toward corner intersection)
-          const ctrlPt = this._computeCurbFilletCtrl(pA, a.dir, pB, b.dir, node, filletDist);
 
           if (i === 0) ctx.moveTo(pA.x, pA.y);
           else ctx.lineTo(pA.x, pA.y);
-          ctx.quadraticCurveTo(ctrlPt.x, ctrlPt.y, pB.x, pB.y);
+
+          // Opposing arms (~180°, e.g., flat back of a T-junction): clean straight curb edge!
+          if (Math.abs(delta - Math.PI) < 0.24) {
+            ctx.lineTo(pB.x, pB.y);
+          } else {
+            const ctrlPt = this._computeCurbFilletCtrl(pA, a.dir, pB, b.dir, node, Math.max(a.setback, b.setback));
+            ctx.quadraticCurveTo(ctrlPt.x, ctrlPt.y, pB.x, pB.y);
+          }
         }
         ctx.closePath();
       };
@@ -582,7 +606,7 @@ export class GameRenderer {
         traceFilletPoly(true);
         ctx.fillStyle = '#c7ccc7';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(85, 96, 88, 0.22)';
+        ctx.strokeStyle = 'rgba(85, 96, 88, 0.24)';
         ctx.lineWidth = 0.6;
         ctx.stroke();
       }
@@ -601,34 +625,34 @@ export class GameRenderer {
         this._drawYellowBoxJunction(ctx, node, arms, maxCarriage);
       }
 
-      // Crisp Zebra Crossings & Stop Lines (garis berhenti) on every approach
+      // Crisp Zebra Crossings & Stop Lines (garis berhenti) aligned cleanly outside each arm's setback
       for (const arm of arms) {
-        this._drawZebraAtNode(ctx, roadGraph, arm.seg, node, filletDist + 1.8, isSignalized);
+        this._drawZebraAtNode(ctx, roadGraph, arm.seg, node, arm.setback + 1.8, isSignalized);
       }
     }
   }
 
   _computeCurbFilletCtrl(pA, dirA, pB, dirB, node, maxReach) {
-    // Intersect lines pA + t*(-dirA) and pB + u*(-dirB) moving back toward node center
+    // Intersect curb lines moving back toward the corner vertex
     const dAx = -dirA.x;
     const dAy = -dirA.y;
     const dBx = -dirB.x;
     const dBy = -dirB.y;
     const denom = dAx * dBy - dAy * dBx;
-    if (Math.abs(denom) > 0.15) {
+    if (Math.abs(denom) > 0.12) {
       const dx = pB.x - pA.x;
       const dy = pB.y - pA.y;
       const t = (dx * dBy - dy * dBx) / denom;
-      if (t > 0 && t < maxReach * 1.45) {
+      if (t > 0 && t < maxReach * 1.5) {
         return { x: pA.x + dAx * t, y: pA.y + dAy * t };
       }
     }
-    // Safe fallback for very sharp or near-collinear angles
+    // Smooth fallback for near-collinear obtuse bends (e.g., wide Y-junction)
     const midX = (pA.x + pB.x) * 0.5;
     const midY = (pA.y + pB.y) * 0.5;
     return {
-      x: midX * 0.55 + node.x * 0.45,
-      y: midY * 0.55 + node.y * 0.45,
+      x: midX * 0.68 + node.x * 0.32,
+      y: midY * 0.68 + node.y * 0.32,
     };
   }
 
@@ -637,13 +661,17 @@ export class GameRenderer {
     // Align yellow box with the widest road arm
     let mainArm = arms[0];
     let widest = 0;
+    let minArmW = Infinity;
     for (const a of arms) {
       if (a.halfC > widest) {
         widest = a.halfC;
         mainArm = a;
       }
+      if (a.halfC * 2 < minArmW) minArmW = a.halfC * 2;
     }
-    const boxW = Math.max(7.2, Math.min(18, maxCarriage * 0.92));
+    // Adapt box size cleanly to Y / T (3-way) vs X (4-way)
+    const baseSize = arms.length === 3 ? Math.min(maxCarriage * 0.85, minArmW * 1.15) : maxCarriage * 0.92;
+    const boxW = Math.max(6.8, Math.min(18, baseSize));
     const boxH = boxW;
     const halfW = boxW * 0.5;
     const halfH = boxH * 0.5;
