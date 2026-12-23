@@ -243,6 +243,11 @@ export class GameRenderer {
       this._drawTrees(ctx, terrain, roadGraph, camera);
     }
 
+    // 1b. Optional straight alignment helper grid (world coordinates, zero parallax)
+    if (uiState.showGrid && (uiState.tool === 'straight' || uiState.tool === 'curve' || uiState.tool === 'roundabout')) {
+      this._drawAlignmentGrid(ctx, terrain, camera);
+    }
+
     // 2. Road layer: Underpass (-1)
     this._drawRoadLayer(ctx, roadGraph, -1, uiState);
 
@@ -518,24 +523,215 @@ export class GameRenderer {
         continue;
       }
 
-      // True intersection (degree >= 3): rounded sidewalk apron + clean asphalt disc + zebra crossings
+      // True intersection (degree >= 3): smooth curved corner fillets + Yellow Box + Zebra Cross + Stop Line
+      const isSignalized = !node.roundaboutId && node.signalMode !== 'priority' && connected.length >= 3;
       const apronR = maxCarriage * 0.56;
-      if (hasSidewalk && elevation >= 0) {
-        ctx.fillStyle = '#c7ccc7';
+
+      // Sort arms counter-clockwise around the node to build smooth curved curb fillets between every pair
+      const arms = connected.map((s) => {
+        const isStart = s.n0 === node.id;
+        const pNear = quadPoint(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.08 : 0.92);
+        const tan = quadTangent(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.03 : 0.97);
+        const dir = isStart ? tan : { x: -tan.x, y: -tan.y };
+        const angle = Math.atan2(dir.y, dir.x);
+        const sp = computeRoadGeometrySpec(s);
+        return {
+          seg: s,
+          dir,
+          norm: { x: -dir.y, y: dir.x }, // right normal facing away from node
+          angle,
+          halfC: sp.carriagewayW * 0.5,
+          halfT: sp.totalW * 0.5,
+          pNear,
+          isStart,
+        };
+      });
+      arms.sort((a, b) => a.angle - b.angle);
+
+      const filletDist = Math.max(apronR + 3.2, maxCarriage * 0.72);
+      const traceFilletPoly = (useTotalWidth) => {
         ctx.beginPath();
-        ctx.arc(node.x, node.y, apronR + 2.2, 0, Math.PI * 2);
+        for (let i = 0; i < arms.length; i++) {
+          const a = arms[i];
+          const b = arms[(i + 1) % arms.length];
+          const hwA = useTotalWidth ? a.halfT : a.halfC;
+          const hwB = useTotalWidth ? b.halfT : b.halfC;
+
+          // Edge leaving arm A on its right side (+norm) toward arm B's left side (-norm)
+          const pA = {
+            x: node.x + a.dir.x * filletDist + a.norm.x * hwA,
+            y: node.y + a.dir.y * filletDist + a.norm.y * hwA,
+          };
+          const pB = {
+            x: node.x + b.dir.x * filletDist - b.norm.x * hwB,
+            y: node.y + b.dir.y * filletDist - b.norm.y * hwB,
+          };
+
+          // Smooth curved curb fillet control point (pulled smoothly toward corner intersection)
+          const ctrlPt = this._computeCurbFilletCtrl(pA, a.dir, pB, b.dir, node, filletDist);
+
+          if (i === 0) ctx.moveTo(pA.x, pA.y);
+          else ctx.lineTo(pA.x, pA.y);
+          ctx.quadraticCurveTo(ctrlPt.x, ctrlPt.y, pB.x, pB.y);
+        }
+        ctx.closePath();
+      };
+
+      // Outer rounded sidewalk apron (follows curved curb fillets)
+      if (hasSidewalk && elevation >= 0) {
+        traceFilletPoly(true);
+        ctx.fillStyle = '#c7ccc7';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(85, 96, 88, 0.22)';
+        ctx.lineWidth = 0.6;
+        ctx.stroke();
+      }
+
+      // Main asphalt junction polygon with smooth curved corners
+      traceFilletPoly(false);
+      ctx.fillStyle = matchColor;
+      ctx.fill();
+      if (this.asphaltPattern) {
+        ctx.fillStyle = this.asphaltPattern;
         ctx.fill();
       }
-      ctx.fillStyle = matchColor;
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, apronR, 0, Math.PI * 2);
-      ctx.fill();
 
-      // Zebra crossings on approaches
-      for (const s of connected) {
-        this._drawZebraAtNode(ctx, roadGraph, s, node, apronR + 2.6);
+      // Authentic Indonesian Yellow Box Junction inside signalized intersections
+      if (isSignalized && elevation >= 0) {
+        this._drawYellowBoxJunction(ctx, node, arms, maxCarriage);
+      }
+
+      // Crisp Zebra Crossings & Stop Lines (garis berhenti) on every approach
+      for (const arm of arms) {
+        this._drawZebraAtNode(ctx, roadGraph, arm.seg, node, filletDist + 1.8, isSignalized);
       }
     }
+  }
+
+  _computeCurbFilletCtrl(pA, dirA, pB, dirB, node, maxReach) {
+    // Intersect lines pA + t*(-dirA) and pB + u*(-dirB) moving back toward node center
+    const dAx = -dirA.x;
+    const dAy = -dirA.y;
+    const dBx = -dirB.x;
+    const dBy = -dirB.y;
+    const denom = dAx * dBy - dAy * dBx;
+    if (Math.abs(denom) > 0.15) {
+      const dx = pB.x - pA.x;
+      const dy = pB.y - pA.y;
+      const t = (dx * dBy - dy * dBx) / denom;
+      if (t > 0 && t < maxReach * 1.45) {
+        return { x: pA.x + dAx * t, y: pA.y + dAy * t };
+      }
+    }
+    // Safe fallback for very sharp or near-collinear angles
+    const midX = (pA.x + pB.x) * 0.5;
+    const midY = (pA.y + pB.y) * 0.5;
+    return {
+      x: midX * 0.55 + node.x * 0.45,
+      y: midY * 0.55 + node.y * 0.45,
+    };
+  }
+
+  _drawYellowBoxJunction(ctx, node, arms, maxCarriage) {
+    if (arms.length < 3) return;
+    // Align yellow box with the widest road arm
+    let mainArm = arms[0];
+    let widest = 0;
+    for (const a of arms) {
+      if (a.halfC > widest) {
+        widest = a.halfC;
+        mainArm = a;
+      }
+    }
+    const boxW = Math.max(7.2, Math.min(18, maxCarriage * 0.92));
+    const boxH = boxW;
+    const halfW = boxW * 0.5;
+    const halfH = boxH * 0.5;
+
+    ctx.save();
+    ctx.translate(node.x, node.y);
+    ctx.rotate(mainArm.angle);
+
+    // Subtle dark asphalt backing inside box for high contrast
+    ctx.fillStyle = 'rgba(34, 38, 42, 0.25)';
+    ctx.fillRect(-halfW, -halfH, boxW, boxH);
+
+    // Clipped diagonal yellow criss-cross hatch lines (Yellow Box khas Indonesia)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-halfW, -halfH, boxW, boxH);
+    ctx.clip();
+
+    ctx.strokeStyle = 'rgba(245, 198, 48, 0.88)';
+    ctx.lineWidth = 0.45;
+    const step = 2.8;
+    for (let d = -boxW * 1.6; d <= boxW * 1.6; d += step) {
+      ctx.beginPath();
+      ctx.moveTo(d - boxH, -halfH - 1);
+      ctx.lineTo(d + boxH, halfH + 1);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(d + boxH, -halfH - 1);
+      ctx.lineTo(d - boxH, halfH + 1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Crisp outer yellow box frame
+    ctx.strokeStyle = '#f5c630';
+    ctx.lineWidth = 0.62;
+    ctx.strokeRect(-halfW, -halfH, boxW, boxH);
+
+    ctx.restore();
+  }
+
+  _drawAlignmentGrid(ctx, terrain, camera) {
+    const bounds = camera.getVisibleBounds();
+    const half = terrain ? terrain.half : 1200;
+    const minX = Math.max(-half, bounds.minX);
+    const maxX = Math.min(half, bounds.maxX);
+    const minY = Math.max(-half, bounds.minY);
+    const maxY = Math.min(half, bounds.maxY);
+
+    const minorStep = camera.zoom > 0.85 ? 25 : 50;
+    const majorStep = 100;
+
+    ctx.save();
+    // Minor grid lines
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 0.8 / camera.zoom;
+    ctx.beginPath();
+    const startX = Math.floor(minX / minorStep) * minorStep;
+    const startY = Math.floor(minY / minorStep) * minorStep;
+    for (let x = startX; x <= maxX; x += minorStep) {
+      if (x % majorStep === 0) continue;
+      ctx.moveTo(x, minY);
+      ctx.lineTo(x, maxY);
+    }
+    for (let y = startY; y <= maxY; y += minorStep) {
+      if (y % majorStep === 0) continue;
+      ctx.moveTo(minX, y);
+      ctx.lineTo(maxX, y);
+    }
+    ctx.stroke();
+
+    // Major 100m grid lines
+    ctx.strokeStyle = 'rgba(29, 107, 76, 0.24)';
+    ctx.lineWidth = 1.1 / camera.zoom;
+    ctx.beginPath();
+    const mStartX = Math.floor(minX / majorStep) * majorStep;
+    const mStartY = Math.floor(minY / majorStep) * majorStep;
+    for (let x = mStartX; x <= maxX; x += majorStep) {
+      ctx.moveTo(x, minY);
+      ctx.lineTo(x, maxY);
+    }
+    for (let y = mStartY; y <= maxY; y += majorStep) {
+      ctx.moveTo(minX, y);
+      ctx.lineTo(maxX, y);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   _drawSegmentMarkings(ctx, roadGraph, seg, n0, n1) {
@@ -625,25 +821,41 @@ export class GameRenderer {
     }
   }
 
-  _drawZebraAtNode(ctx, roadGraph, seg, node, distFromCenter) {
+  _drawZebraAtNode(ctx, roadGraph, seg, node, distFromCenter, drawStopLine = true) {
     const n0 = roadGraph.nodes.get(seg.n0);
     const n1 = roadGraph.nodes.get(seg.n1);
     if (!n0 || !n1) return;
     const spec = computeRoadGeometrySpec(seg);
     const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
-    const t = seg.n0 === node.id ? Math.min(0.35, distFromCenter / segLen) : Math.max(0.65, 1 - distFromCenter / segLen);
+    const isStart = seg.n0 === node.id;
+    const t = isStart ? Math.min(0.35, distFromCenter / segLen) : Math.max(0.65, 1 - distFromCenter / segLen);
     const p = quadPoint(n0, seg.ctrl, n1, t);
     const tan = quadTangent(n0, seg.ctrl, n1, t);
-    const angle = Math.atan2(tan.y, tan.x);
+    const outAngle = isStart ? Math.atan2(tan.y, tan.x) : Math.atan2(-tan.y, -tan.x);
 
     ctx.save();
     ctx.translate(p.x, p.y);
-    ctx.rotate(angle);
-    ctx.fillStyle = 'rgba(245, 247, 244, 0.8)';
-    const halfW = spec.carriagewayW * 0.48;
-    for (let y = -halfW; y < halfW - 0.5; y += 1.55) {
-      ctx.fillRect(-1.1, y, 2.2, 0.72);
+    ctx.rotate(outAngle); // +x points away from intersection, -x points into intersection
+
+    // Zebra cross stripes (high-contrast Indonesian white markings)
+    ctx.fillStyle = 'rgba(248, 250, 248, 0.92)';
+    const halfW = spec.carriagewayW * 0.46;
+    for (let y = -halfW; y < halfW - 0.5; y += 1.45) {
+      ctx.fillRect(-1.35, y, 2.7, 0.72);
     }
+
+    // Thick white Stop Line (Garis Berhenti) just behind zebra cross on incoming lanes (Indonesia LHT)
+    if (drawStopLine) {
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.95)';
+      // Left side of road approaching node = +y in local coords where +x points away from node
+      const inLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === -1 : l.dir === 1));
+      if (inLanes.length > 0) {
+        const yMin = Math.min(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) - l.width * 0.48));
+        const yMax = Math.max(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) + l.width * 0.48));
+        ctx.fillRect(2.1, yMin, 0.68, Math.max(1.2, yMax - yMin));
+      }
+    }
+
     ctx.restore();
   }
 
@@ -660,23 +872,78 @@ export class GameRenderer {
         if (!n0 || !n1) continue;
         const spec = computeRoadGeometrySpec(seg);
         const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
-        const t = seg.n0 === node.id ? Math.min(0.32, (spec.carriagewayW * 0.65 + 4) / segLen) : Math.max(0.68, 1 - (spec.carriagewayW * 0.65 + 4) / segLen);
+        const isStart = seg.n0 === node.id;
+        const distFromNode = Math.max(10, spec.carriagewayW * 0.72 + 4.4);
+        const t = isStart ? Math.min(0.35, distFromNode / segLen) : Math.max(0.65, 1 - distFromNode / segLen);
         const p = quadPoint(n0, seg.ctrl, n1, t);
-        const n = quadNormal(n0, seg.ctrl, n1, t);
-        const sideSign = seg.n0 === node.id ? 1 : -1;
-        const lx = p.x + n.x * (spec.carriagewayW * 0.5 + 1.8) * sideSign;
-        const ly = p.y + n.y * (spec.carriagewayW * 0.5 + 1.8) * sideSign;
+        const tan = quadTangent(n0, seg.ctrl, n1, t);
+        const outAngle = isStart ? Math.atan2(tan.y, tan.x) : Math.atan2(-tan.y, -tan.x);
+        const nrm = { x: -Math.sin(outAngle), y: Math.cos(outAngle) };
+
+        // Position pole on the left sidewalk side for incoming traffic (Indonesia LHT)
+        const sideOffset = spec.carriagewayW * 0.5 + (seg.sidewalk ? 1.7 : 1.5);
+        const lx = p.x + nrm.x * sideOffset;
+        const ly = p.y + nrm.y * sideOffset;
 
         const color = roadGraph.getApproachSignalColor(node.id, seg.id);
-        ctx.fillStyle = '#1f2428';
-        ctx.beginPath();
-        ctx.arc(lx, ly, 1.85, 0, Math.PI * 2);
-        ctx.fill();
 
-        ctx.fillStyle = color === 'green' ? '#36d97c' : color === 'yellow' ? '#f5c451' : '#f0524d';
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(outAngle);
+
+        // Pole shadow & mast arm
+        ctx.strokeStyle = 'rgba(20, 28, 24, 0.35)';
+        ctx.lineWidth = 0.7;
         ctx.beginPath();
-        ctx.arc(lx, ly, 1.15, 0, Math.PI * 2);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -1.8);
+        ctx.stroke();
+
+        // Dark 3-aspect Indonesian traffic light housing (Merah, Kuning, Hijau)
+        ctx.fillStyle = '#1b2024';
+        ctx.strokeStyle = '#3d454c';
+        ctx.lineWidth = 0.25;
+        this._roundRect(ctx, -1.1, -3.1, 2.2, 5.2, 0.65);
         ctx.fill();
+        ctx.stroke();
+
+        // Red aspect
+        ctx.fillStyle = color === 'red' || color === 'allred' ? '#ff453a' : '#4a201f';
+        ctx.beginPath();
+        ctx.arc(0, -1.85, 0.58, 0, Math.PI * 2);
+        ctx.fill();
+        if (color === 'red' || color === 'allred') {
+          ctx.fillStyle = 'rgba(255, 69, 58, 0.35)';
+          ctx.beginPath();
+          ctx.arc(0, -1.85, 1.35, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Yellow aspect
+        ctx.fillStyle = color === 'yellow' ? '#ffd60a' : '#4a4116';
+        ctx.beginPath();
+        ctx.arc(0, -0.5, 0.58, 0, Math.PI * 2);
+        ctx.fill();
+        if (color === 'yellow') {
+          ctx.fillStyle = 'rgba(255, 214, 10, 0.35)';
+          ctx.beginPath();
+          ctx.arc(0, -0.5, 1.35, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Green aspect
+        ctx.fillStyle = color === 'green' ? '#30d158' : '#163d22';
+        ctx.beginPath();
+        ctx.arc(0, 0.85, 0.58, 0, Math.PI * 2);
+        ctx.fill();
+        if (color === 'green') {
+          ctx.fillStyle = 'rgba(48, 209, 88, 0.35)';
+          ctx.beginPath();
+          ctx.arc(0, 0.85, 1.35, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
       }
     }
   }
@@ -779,15 +1046,50 @@ export class GameRenderer {
   }
 
   _drawBuildPreview(ctx, roadGraph, uiState, camera) {
-    const { tool, buildStart, curveCtrl, pointerWorld, snapPoint, buildConfig, rbRadius, rbLanes } = uiState;
+    const { tool, buildStart, curveCtrl, curveStage, pointerWorld, snapPoint, buildConfig, rbRadius, rbLanes, showGrid, snappedAngleDeg } = uiState;
+    const invScale = 1 / Math.sqrt(Math.max(0.35, camera.zoom));
+
+    const drawPinLabel = (x, y, text, color = '#1d6b4c') => {
+      ctx.save();
+      ctx.font = `700 ${Math.max(8, 10 / camera.zoom)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      const padX = 5 / camera.zoom;
+      const w = ctx.measureText(text).width + padX * 2;
+      const h = 14 / camera.zoom;
+      const ly = y - h - 7 / camera.zoom;
+      ctx.fillStyle = color;
+      this._roundRect(ctx, x - w * 0.5, ly, w, h, 4 / camera.zoom);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.fillText(text, x, ly + h * 0.72);
+      ctx.restore();
+    };
+
+    // Subtle snap targets on existing open road endpoints (degree === 1) & junctions
+    if (tool === 'straight' || tool === 'curve') {
+      ctx.save();
+      for (const node of roadGraph.nodes.values()) {
+        const deg = roadGraph.getNodeDegree(node.id);
+        const isOpen = deg === 1;
+        const r = (isOpen ? 5.5 : 3.6) * invScale;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = isOpen ? 'rgba(50, 217, 136, 0.25)' : 'rgba(255, 255, 255, 0.22)';
+        ctx.fill();
+        ctx.strokeStyle = isOpen ? 'rgba(50, 217, 136, 0.85)' : 'rgba(255, 255, 255, 0.65)';
+        ctx.lineWidth = (isOpen ? 1.8 : 1.1) * invScale;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Snap indicator
     if (snapPoint && (tool === 'straight' || tool === 'curve')) {
       ctx.save();
       ctx.beginPath();
-      ctx.arc(snapPoint.x, snapPoint.y, snapPoint.type === 'free' ? 3.5 : 7, 0, Math.PI * 2);
-      ctx.strokeStyle = snapPoint.type === 'free' ? 'rgba(255,255,255,0.75)' : '#32d988';
-      ctx.lineWidth = 2.2 / Math.sqrt(Math.max(0.4, camera.zoom));
+      ctx.arc(snapPoint.x, snapPoint.y, (snapPoint.type === 'free' ? 3.5 : 7.5) * invScale, 0, Math.PI * 2);
+      ctx.strokeStyle = snapPoint.type === 'free' ? 'rgba(255,255,255,0.8)' : '#32d988';
+      ctx.lineWidth = 2.4 * invScale;
       ctx.stroke();
       ctx.restore();
     }
@@ -819,10 +1121,38 @@ export class GameRenderer {
 
       ctx.save();
 
+      // Straight/45° guide rays from start point when alignment grid is active
+      if (showGrid) {
+        const rayLen = 420;
+        const angles = [0, Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.75, Math.PI, -Math.PI * 0.75, -Math.PI * 0.5, -Math.PI * 0.25];
+        ctx.save();
+        ctx.strokeStyle = 'rgba(29, 107, 76, 0.22)';
+        ctx.lineWidth = 1 * invScale;
+        ctx.setLineDash([6 / camera.zoom, 6 / camera.zoom]);
+        for (const a of angles) {
+          ctx.beginPath();
+          ctx.moveTo(buildStart.x, buildStart.y);
+          ctx.lineTo(buildStart.x + Math.cos(a) * rayLen, buildStart.y + Math.sin(a) * rayLen);
+          ctx.stroke();
+        }
+        // Highlight snapped axis ray cleanly
+        if (snappedAngleDeg !== null && snappedAngleDeg !== undefined) {
+          const sa = (snappedAngleDeg * Math.PI) / 180;
+          ctx.strokeStyle = 'rgba(50, 217, 136, 0.85)';
+          ctx.lineWidth = 1.7 * invScale;
+          ctx.setLineDash([8 / camera.zoom, 4 / camera.zoom]);
+          ctx.beginPath();
+          ctx.moveTo(buildStart.x, buildStart.y);
+          ctx.lineTo(buildStart.x + Math.cos(sa) * rayLen, buildStart.y + Math.sin(sa) * rayLen);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // Curve tangent guide handle for precise smooth bends
       if (tool === 'curve') {
-        ctx.strokeStyle = 'rgba(29, 107, 76, 0.55)';
-        ctx.lineWidth = 1.2 / Math.sqrt(Math.max(0.4, camera.zoom));
+        ctx.strokeStyle = 'rgba(29, 107, 76, 0.6)';
+        ctx.lineWidth = 1.3 * invScale;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(buildStart.x, buildStart.y);
@@ -830,10 +1160,13 @@ export class GameRenderer {
         ctx.lineTo(end.x, end.y);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = '#32d988';
+        ctx.fillStyle = '#f5c630';
         ctx.beginPath();
-        ctx.arc(ctrl.x, ctrl.y, 4 / Math.sqrt(Math.max(0.4, camera.zoom)), 0, Math.PI * 2);
+        ctx.arc(ctrl.x, ctrl.y, 4.5 * invScale, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = '#1b2024';
+        ctx.lineWidth = 1.2 * invScale;
+        ctx.stroke();
       }
 
       ctx.lineCap = 'round';
@@ -866,25 +1199,43 @@ export class GameRenderer {
       }
       ctx.setLineDash([]);
       for (const h of previewHits) {
-        const r = 6.5 / Math.sqrt(Math.max(0.4, camera.zoom));
+        const r = 6.5 * invScale;
         ctx.beginPath();
         ctx.arc(h.x, h.y, r, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(50, 217, 136, 0.28)';
         ctx.fill();
         ctx.strokeStyle = '#32d988';
-        ctx.lineWidth = 2 / Math.sqrt(Math.max(0.4, camera.zoom));
+        ctx.lineWidth = 2 * invScale;
         ctx.stroke();
+      }
+
+      // Clear start / control / end pin badges
+      ctx.fillStyle = '#1d6b4c';
+      ctx.beginPath();
+      ctx.arc(buildStart.x, buildStart.y, 4.2 * invScale, 0, Math.PI * 2);
+      ctx.fill();
+      drawPinLabel(buildStart.x, buildStart.y, 'AWAL', '#1d6b4c');
+
+      if (tool === 'curve' && curveStage === 1) {
+        drawPinLabel(end.x, end.y, 'KONTROL', '#c78c18');
+      } else if (tool === 'curve' && curveStage === 2) {
+        drawPinLabel(ctrl.x, ctrl.y, 'KONTROL', '#c78c18');
+        drawPinLabel(end.x, end.y, snapPoint && snapPoint.type !== 'free' ? 'SAMBUNG' : 'AKHIR', '#2c6fb8');
+      } else {
+        drawPinLabel(end.x, end.y, snapPoint && snapPoint.type !== 'free' ? 'SAMBUNG' : 'AKHIR', '#2c6fb8');
       }
 
       // Distance & angle tooltip in world space
       const len = Math.round(dist(buildStart.x, buildStart.y, end.x, end.y));
+      const angDeg = Math.round((Math.atan2(end.y - buildStart.y, end.x - buildStart.x) * 180) / Math.PI);
       const mid = quadPoint(buildStart, ctrl, end, 0.5);
       ctx.font = `600 ${Math.max(10, 12 / camera.zoom)}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(18, 36, 28, 0.88)';
       const xInfo = previewHits.length > 0 ? ` · +${previewHits.length} simpang` : '';
-      const label = `${len} m · ${buildConfig.lanes} lajur${xInfo}`;
-      const tw = ctx.measureText(label).width + 10;
+      const angInfo = snappedAngleDeg !== null && snappedAngleDeg !== undefined ? ` · ${snappedAngleDeg}° ✓` : ` · ${angDeg}°`;
+      const label = `${len} m${angInfo} · ${buildConfig.lanes} lajur${xInfo}`;
+      const tw = ctx.measureText(label).width + 12;
       const th = Math.max(14, 18 / camera.zoom);
       ctx.fillRect(mid.x - tw * 0.5, mid.y - th - 6 / camera.zoom, tw, th);
       ctx.fillStyle = '#fff';

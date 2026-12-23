@@ -52,6 +52,8 @@ const uiState = {
   draggingNodeId: null,
   isPanning: false,
   panStartScreen: null,
+  showGrid: true,
+  snappedAngleDeg: null,
 };
 
 // Active touch points for pinch-to-zoom
@@ -88,6 +90,7 @@ const el = {
   btnRedo: document.getElementById('btn-redo'),
   btnSave: document.getElementById('btn-save'),
   btnLoad: document.getElementById('btn-load'),
+  btnGrid: document.getElementById('btn-grid'),
   btnContours: document.getElementById('btn-contours'),
   btnClearRoads: document.getElementById('btn-clear-roads'),
 
@@ -496,6 +499,12 @@ function initGameUI() {
     }
   });
   el.btnLoad.addEventListener('click', () => restoreSavedGame());
+  el.btnGrid.addEventListener('click', () => {
+    uiState.showGrid = !uiState.showGrid;
+    el.btnGrid.classList.toggle('active', uiState.showGrid);
+    if (!uiState.showGrid) uiState.snappedAngleDeg = null;
+    showToast(uiState.showGrid ? 'Bantuan grid lurus aktif' : 'Mode bebas (grid nonaktif)');
+  });
   el.btnContours.addEventListener('click', () => {
     renderer.showContours = !renderer.showContours;
     el.btnContours.classList.toggle('active', renderer.showContours);
@@ -767,9 +776,57 @@ function resolveSnapNode(snap, elev) {
   return roadGraph.addNode(snap.x, snap.y, elev);
 }
 
-function handleWorldClick(wx, wy) {
+function computeSmartSnap(wx, wy, elev, shiftKey = false) {
+  const snapRadius = Math.max(14, 18 / camera.zoom);
+  const baseSnap = roadGraph.findSnapPoint(wx, wy, snapRadius, null, elev);
+  uiState.snappedAngleDeg = null;
+
+  // Priority 1 & 2: always snap cleanly to existing nodes/endpoints or mid-segments
+  if (baseSnap.type !== 'free') {
+    return baseSnap;
+  }
+
+  // Priority 3: Magnetic straight/45° angle snap from active buildStart (or Shift forced snap)
+  if ((uiState.showGrid || shiftKey) && uiState.buildStart && (uiState.tool === 'straight' || uiState.tool === 'curve')) {
+    const dx = wx - uiState.buildStart.x;
+    const dy = wy - uiState.buildStart.y;
+    const len = Math.hypot(dx, dy);
+    if (len > 6) {
+      const angRad = Math.atan2(dy, dx);
+      const angDeg = (angRad * 180) / Math.PI;
+      const stepDeg = 45;
+      const nearestDeg = Math.round(angDeg / stepDeg) * stepDeg;
+      const diff = Math.abs(angDeg - nearestDeg);
+      if (shiftKey || diff <= 7.5) {
+        const snapRad = (nearestDeg * Math.PI) / 180;
+        const snappedLen = uiState.showGrid ? Math.round(len / 25) * 25 : len;
+        const finalLen = snappedLen >= 25 ? snappedLen : len;
+        uiState.snappedAngleDeg = nearestDeg === -180 ? 180 : nearestDeg;
+        return {
+          type: 'angle',
+          x: uiState.buildStart.x + Math.cos(snapRad) * finalLen,
+          y: uiState.buildStart.y + Math.sin(snapRad) * finalLen,
+        };
+      }
+    }
+  }
+
+  // Priority 4: Gentle 25m world alignment grid snap when grid helper is enabled
+  if (uiState.showGrid && (uiState.tool === 'straight' || uiState.tool === 'curve' || uiState.tool === 'roundabout')) {
+    const grid = camera.zoom > 0.85 ? 25 : 50;
+    const gx = Math.round(wx / grid) * grid;
+    const gy = Math.round(wy / grid) * grid;
+    if (dist(wx, wy, gx, gy) < Math.max(8, 12 / camera.zoom)) {
+      return { type: 'grid', x: gx, y: gy };
+    }
+  }
+
+  return baseSnap;
+}
+
+function handleWorldClick(wx, wy, shiftKey = false) {
   const elev = uiState.buildConfig.elevation || 0;
-  const snap = roadGraph.findSnapPoint(wx, wy, Math.max(12, 16 / camera.zoom), null, elev);
+  const snap = computeSmartSnap(wx, wy, elev, shiftKey);
 
   if (uiState.tool === 'select') {
     const nodeHit = roadGraph.findNearestNode(wx, wy, Math.max(10, 14 / camera.zoom));
@@ -947,7 +1004,7 @@ function initInput() {
     }
 
     const elev = uiState.buildConfig.elevation || 0;
-    uiState.snapPoint = roadGraph.findSnapPoint(world.x, world.y, Math.max(12, 16 / camera.zoom), null, elev);
+    uiState.snapPoint = computeSmartSnap(world.x, world.y, elev, e.shiftKey);
 
     const nHit = roadGraph.findNearestNode(world.x, world.y, Math.max(10, 14 / camera.zoom));
     uiState.hoverNodeId = nHit ? nHit.id : null;
@@ -974,7 +1031,7 @@ function initInput() {
 
     if (uiState.pointerDownPos && dist(uiState.pointerDownPos.x, uiState.pointerDownPos.y, e.clientX, e.clientY) < 8) {
       const world = camera.screenToWorld(e.clientX, e.clientY);
-      handleWorldClick(world.x, world.y);
+      handleWorldClick(world.x, world.y, e.shiftKey);
     }
     uiState.pointerDownPos = null;
   });
@@ -985,6 +1042,7 @@ function initInput() {
       uiState.buildStart = null;
       uiState.curveStage = 0;
       uiState.curveCtrl = null;
+      uiState.snappedAngleDeg = null;
       clearSelection();
       updateBuildHint();
     } else if (e.key === '1') setTool('straight');
@@ -993,7 +1051,12 @@ function initInput() {
     else if (e.key.toLowerCase() === 'v') setTool('select');
     else if (e.key.toLowerCase() === 'x') setTool('delete');
     else if (e.key.toLowerCase() === 'h') setTool('pan');
-    else if (e.key.toLowerCase() === 'f') camera.fitWorld(false);
+    else if (e.key.toLowerCase() === 'g') {
+      uiState.showGrid = !uiState.showGrid;
+      el.btnGrid.classList.toggle('active', uiState.showGrid);
+      if (!uiState.showGrid) uiState.snappedAngleDeg = null;
+      showToast(uiState.showGrid ? 'Bantuan grid lurus aktif' : 'Mode bebas (grid nonaktif)');
+    } else if (e.key.toLowerCase() === 'f') camera.fitWorld(false);
     else if (e.key === ' ') {
       e.preventDefault();
       sim.simSpeed = sim.simSpeed === 0 ? 1 : 0;
