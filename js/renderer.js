@@ -8,7 +8,7 @@
 // - Detailed Indonesian vehicles with shadows, windshields, brake lights, and blinking turn signals
 
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
-import { quadPoint, quadNormal, quadTangent, dist } from './geometry.js';
+import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections } from './geometry.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
 
 export class GameRenderer {
@@ -246,11 +246,11 @@ export class GameRenderer {
     // 2. Road layer: Underpass (-1)
     this._drawRoadLayer(ctx, roadGraph, -1, uiState);
 
-    // 3. Roundabout central tropical islands
-    this._drawRoundaboutIslands(ctx, roadGraph);
-
-    // 4. Road layer: Ground (0)
+    // 3. Road layer: Ground (0)
     this._drawRoadLayer(ctx, roadGraph, 0, uiState);
+
+    // 4. Roundabout central tropical islands (sit flush inside the circular ring)
+    this._drawRoundaboutIslands(ctx, roadGraph);
 
     // 5. Vehicles on underpass & ground
     this._drawVehicles(ctx, sim.vehicles, -1, sim.time);
@@ -482,24 +482,58 @@ export class GameRenderer {
       this._drawSegmentMarkings(ctx, roadGraph, seg, n0, n1);
     }
 
-    // Pass 5: Clean junction overlay disc to eliminate jagged overlap lines at intersections
+    // Pass 5: Smooth junction aprons & corner caps (eliminates jagged spikes on bends & intersections)
     for (const node of roadGraph.nodes.values()) {
       if ((node.elevation || 0) !== elevation) continue;
       const connected = roadGraph.getNodeSegments(node.id).filter((s) => (s.elevation || 0) === elevation);
-      if (connected.length < 3 || node.roundaboutId) continue;
+      if (connected.length < 2 || node.roundaboutId) continue;
 
-      let maxW = 8;
+      let maxCarriage = 8;
+      let matchColor = '#464d52';
+      let hasSidewalk = false;
       for (const s of connected) {
-        maxW = Math.max(maxW, computeRoadGeometrySpec(s).carriagewayW);
+        const sp = computeRoadGeometrySpec(s);
+        if (sp.carriagewayW >= maxCarriage) {
+          maxCarriage = sp.carriagewayW;
+          matchColor = elevation < 0 ? '#2b3237' : (ROAD_TYPES[s.type] || ROAD_TYPES.local).asphalt;
+        }
+        if (s.sidewalk) hasSidewalk = true;
       }
-      ctx.fillStyle = '#40474c';
+
+      if (connected.length === 2) {
+        // Compute angle between the two segments at this node; skip straight continuations
+        const dirs = connected.map((s) => {
+          const isStart = s.n0 === node.id;
+          const t = quadTangent(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.05 : 0.95);
+          return isStart ? t : { x: -t.x, y: -t.y };
+        });
+        const dot = Math.max(-1, Math.min(1, dirs[0].x * dirs[1].x + dirs[0].y * dirs[1].y));
+        const angleBetween = Math.acos(dot); // PI = straight line
+        if (angleBetween > Math.PI - 0.28) continue;
+
+        ctx.fillStyle = matchColor;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, maxCarriage * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+
+      // True intersection (degree >= 3): rounded sidewalk apron + clean asphalt disc + zebra crossings
+      const apronR = maxCarriage * 0.56;
+      if (hasSidewalk && elevation >= 0) {
+        ctx.fillStyle = '#c7ccc7';
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, apronR + 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = matchColor;
       ctx.beginPath();
-      ctx.arc(node.x, node.y, maxW * 0.52, 0, Math.PI * 2);
+      ctx.arc(node.x, node.y, apronR, 0, Math.PI * 2);
       ctx.fill();
 
       // Zebra crossings on approaches
       for (const s of connected) {
-        this._drawZebraAtNode(ctx, roadGraph, s, node, maxW * 0.52 + 2.2);
+        this._drawZebraAtNode(ctx, roadGraph, s, node, apronR + 2.6);
       }
     }
   }
@@ -507,7 +541,7 @@ export class GameRenderer {
   _drawSegmentMarkings(ctx, roadGraph, seg, n0, n1) {
     const spec = computeRoadGeometrySpec(seg);
     const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
-    const steps = 26;
+    const steps = adaptiveQuadSteps(n0, seg.ctrl, n1, 22, 64);
 
     const drawOffsetCurve = (offset, style, width, dash = []) => {
       ctx.save();
@@ -784,6 +818,24 @@ export class GameRenderer {
         : { x: (buildStart.x + end.x) * 0.5, y: (buildStart.y + end.y) * 0.5 };
 
       ctx.save();
+
+      // Curve tangent guide handle for precise smooth bends
+      if (tool === 'curve') {
+        ctx.strokeStyle = 'rgba(29, 107, 76, 0.55)';
+        ctx.lineWidth = 1.2 / Math.sqrt(Math.max(0.4, camera.zoom));
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(buildStart.x, buildStart.y);
+        ctx.lineTo(ctrl.x, ctrl.y);
+        ctx.lineTo(end.x, end.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#32d988';
+        ctx.beginPath();
+        ctx.arc(ctrl.x, ctrl.y, 4 / Math.sqrt(Math.max(0.4, camera.zoom)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(buildStart.x, buildStart.y);
@@ -801,14 +853,37 @@ export class GameRenderer {
       ctx.setLineDash([4, 4]);
       ctx.stroke();
 
+      // Live auto-intersection crossing preview indicators!
+      const elev = buildConfig.elevation || 0;
+      const previewHits = [];
+      for (const other of roadGraph.segments.values()) {
+        if ((other.elevation || 0) !== elev) continue;
+        const o0 = roadGraph.nodes.get(other.n0);
+        const o1 = roadGraph.nodes.get(other.n1);
+        if (!o0 || !o1) continue;
+        const hits = findQuadIntersections(buildStart, ctrl, end, o0, other.ctrl, o1, 20);
+        for (const h of hits) previewHits.push(h);
+      }
+      ctx.setLineDash([]);
+      for (const h of previewHits) {
+        const r = 6.5 / Math.sqrt(Math.max(0.4, camera.zoom));
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(50, 217, 136, 0.28)';
+        ctx.fill();
+        ctx.strokeStyle = '#32d988';
+        ctx.lineWidth = 2 / Math.sqrt(Math.max(0.4, camera.zoom));
+        ctx.stroke();
+      }
+
       // Distance & angle tooltip in world space
       const len = Math.round(dist(buildStart.x, buildStart.y, end.x, end.y));
       const mid = quadPoint(buildStart, ctrl, end, 0.5);
-      ctx.setLineDash([]);
       ctx.font = `600 ${Math.max(10, 12 / camera.zoom)}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(18, 36, 28, 0.88)';
-      const label = `${len} m · ${buildConfig.lanes} lajur`;
+      const xInfo = previewHits.length > 0 ? ` · +${previewHits.length} simpang` : '';
+      const label = `${len} m · ${buildConfig.lanes} lajur${xInfo}`;
       const tw = ctx.measureText(label).width + 10;
       const th = Math.max(14, 18 / camera.zoom);
       ctx.fillRect(mid.x - tw * 0.5, mid.y - th - 6 / camera.zoom, tw, th);

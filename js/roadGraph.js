@@ -17,6 +17,7 @@ import {
   quadLength,
   closestPointOnQuad,
   splitQuad,
+  findQuadIntersections,
   clamp,
 } from './geometry.js';
 
@@ -207,63 +208,208 @@ export class RoadGraph {
     return seg;
   }
 
-  // Create a smooth 4-segment clockwise roundabout (Indonesia LHT)
-  addRoundabout(cx, cy, radius = 24, lanes = 2, type = 'arterial') {
+  /**
+   * Insert a road segment and AUTOMATICALLY split & form real junctions wherever it
+   * crosses existing segments at the same elevation (including roundabouts).
+   */
+  insertSegmentWithIntersections(n0Id, n1Id, config = {}, ctrl = null) {
+    if (n0Id === n1Id) return [];
+    const n0 = this.nodes.get(n0Id);
+    const n1 = this.nodes.get(n1Id);
+    if (!n0 || !n1) return [];
+
+    const elev = config.elevation ?? (ROAD_TYPES[config.type]?.elevation ?? 0);
+    const segCtrl = ctrl ? { x: ctrl.x, y: ctrl.y } : { x: (n0.x + n1.x) * 0.5, y: (n0.y + n1.y) * 0.5 };
+
+    // Collect intersections with all existing same-elevation segments
+    const crossings = [];
+    for (const other of this.segments.values()) {
+      if ((other.elevation || 0) !== elev) continue;
+      // Ignore segments that already share an endpoint node with this new segment
+      if (other.n0 === n0Id || other.n1 === n0Id || other.n0 === n1Id || other.n1 === n1Id) continue;
+      const o0 = this.nodes.get(other.n0);
+      const o1 = this.nodes.get(other.n1);
+      if (!o0 || !o1) continue;
+
+      const hits = findQuadIntersections(n0, segCtrl, n1, o0, other.ctrl, o1, 28);
+      for (const h of hits) {
+        crossings.push({
+          tNew: h.tA,
+          tOther: h.tB,
+          x: h.x,
+          y: h.y,
+          otherId: other.id,
+        });
+      }
+    }
+
+    if (crossings.length === 0) {
+      const s = this.addSegment(n0Id, n1Id, config, segCtrl);
+      return s ? [s] : [];
+    }
+
+    // Deduplicate crossings very close along the new curve
+    crossings.sort((a, b) => a.tNew - b.tNew);
+    const uniqueCrossings = [];
+    for (const c of crossings) {
+      const prev = uniqueCrossings[uniqueCrossings.length - 1];
+      if (prev && dist(prev.x, prev.y, c.x, c.y) < 4.5) continue;
+      uniqueCrossings.push(c);
+    }
+
+    // Split each crossed existing segment into a real junction node (handle multiple hits on same segment safely)
+    const createdNodes = []; // [{ tNew, node }]
+    const hitsBySeg = new Map();
+    for (const c of uniqueCrossings) {
+      if (!hitsBySeg.has(c.otherId)) hitsBySeg.set(c.otherId, []);
+      hitsBySeg.get(c.otherId).push(c);
+    }
+
+    for (const [otherId, segHits] of hitsBySeg.entries()) {
+      // Sort descending by tOther so splitting doesn't invalidate earlier t values
+      segHits.sort((a, b) => b.tOther - a.tOther);
+      let currentSegId = otherId;
+      for (const h of segHits) {
+        const curSeg = this.segments.get(currentSegId);
+        if (!curSeg) continue;
+        const c0 = this.nodes.get(curSeg.n0);
+        const c1 = this.nodes.get(curSeg.n1);
+        if (!c0 || !c1) continue;
+        // Re-project onto current sub-segment in case it was already split
+        const proj = closestPointOnQuad(c0, curSeg.ctrl, c1, h.x, h.y, 24);
+        const midNode = this.splitSegment(currentSegId, proj.t);
+        if (midNode) {
+          createdNodes.push({ tNew: h.tNew, node: midNode });
+          // The lower half (n0 -> midNode) keeps the smaller t parameter for subsequent descending hits
+          for (const s of this.segments.values()) {
+            if (s.n0 === c0.id && s.n1 === midNode.id) {
+              currentSegId = s.id;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (createdNodes.length === 0) {
+      const s = this.addSegment(n0Id, n1Id, config, segCtrl);
+      return s ? [s] : [];
+    }
+
+    // Split the new segment sequentially along createdNodes sorted by tNew
+    createdNodes.sort((a, b) => a.tNew - b.tNew);
+    const addedSegs = [];
+    let remP0 = { x: n0.x, y: n0.y };
+    let remP1 = { x: segCtrl.x, y: segCtrl.y };
+    let remP2 = { x: n1.x, y: n1.y };
+    let remStartNodeId = n0Id;
+    let prevT = 0;
+
+    for (const item of createdNodes) {
+      const localT = clamp((item.tNew - prevT) / Math.max(1e-4, 1 - prevT), 0.04, 0.96);
+      const [qLeft, qRight] = splitQuad(remP0, remP1, remP2, localT);
+      const seg = this.addSegment(remStartNodeId, item.node.id, config, qLeft.p1);
+      if (seg) addedSegs.push(seg);
+
+      remStartNodeId = item.node.id;
+      remP0 = qRight.p0;
+      remP1 = qRight.p1;
+      remP2 = qRight.p2;
+      prevT = item.tNew;
+    }
+
+    const lastSeg = this.addSegment(remStartNodeId, n1Id, config, remP1);
+    if (lastSeg) addedSegs.push(lastSeg);
+
+    this.version++;
+    return addedSegs;
+  }
+
+  // Create a smooth, mathematically circular 8-segment clockwise roundabout (Indonesia LHT)
+  addRoundabout(cx, cy, radius = 26, lanes = 2, type = 'arterial') {
     this.pushHistory();
     const rbId = this._id('rb');
-    const r = clamp(radius, 14, 70);
-    // Exact quadratic Bezier approximation factor for quarter circle
-    const k = r * 1.41421356 * 0.995; // control point on tangent intersection
+    const laneCount = clamp(lanes, 1, 4);
+    const r = clamp(radius, 18, 76);
+    const segCount = 8;
+    const stepAngle = (Math.PI * 2) / segCount;
+    // Exact quadratic Bezier control-point radius for tangent continuity around a circle
+    const ctrlRadius = r / Math.cos(stepAngle * 0.5);
+
     const nodeIds = [];
-    // 4 cardinal points clockwise in y-down coords: N(-y), E(+x), S(+y), W(-x)
-    const pts = [
-      { x: cx, y: cy - r }, // 0: North
-      { x: cx + r, y: cy }, // 1: East
-      { x: cx, y: cy + r }, // 2: South
-      { x: cx - r, y: cy }, // 3: West
-    ];
-    for (const p of pts) {
-      const n = this.addNode(p.x, p.y, 0);
+    // Clockwise in Canvas y-down coords starting from North (-PI/2)
+    for (let i = 0; i < segCount; i++) {
+      const a = -Math.PI * 0.5 + i * stepAngle;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+
+      // If this ring node lands directly on an existing ground road, split & reuse that junction node!
+      const hitSeg = this.findNearestSegment(x, y, 5.5, 0);
+      let n;
+      if (hitSeg && !hitSeg.seg.isRoundabout && hitSeg.t > 0.04 && hitSeg.t < 0.96) {
+        n = this.splitSegment(hitSeg.seg.id, hitSeg.t);
+      } else {
+        const hitNode = this.findNearestNode(x, y, 5.5);
+        n = hitNode && !hitNode.roundaboutId ? hitNode : this.addNode(x, y, 0);
+      }
       n.signalMode = 'priority';
       n.roundaboutId = rbId;
       nodeIds.push(n.id);
     }
 
-    const ctrls = [
-      { x: cx + r, y: cy - r }, // NE corner
-      { x: cx + r, y: cy + r }, // SE corner
-      { x: cx - r, y: cy + r }, // SW corner
-      { x: cx - r, y: cy - r }, // NW corner
-    ];
-    void k;
+    const segCfg = {
+      type,
+      lanes: laneCount,
+      direction: 'forward',
+      laneDirs: Array(laneCount).fill(1),
+      median: false,
+      sidewalk: false,
+      shoulder: true,
+      barrier: false,
+      elevation: 0,
+      speedLimit: 32,
+      isRoundabout: true,
+      roundaboutId: rbId,
+    };
 
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < segCount; i++) {
       const n0 = nodeIds[i];
-      const n1 = nodeIds[(i + 1) % 4];
-      this.addSegment(
-        n0,
-        n1,
-        {
-          type,
-          lanes: clamp(lanes, 1, 4),
-          direction: 'forward',
-          laneDirs: Array(clamp(lanes, 1, 4)).fill(1),
-          median: false,
-          sidewalk: false,
-          shoulder: true,
-          barrier: false,
-          elevation: 0,
-          speedLimit: 32,
-          isRoundabout: true,
-          roundaboutId: rbId,
-        },
-        ctrls[i]
-      );
+      const n1 = nodeIds[(i + 1) % segCount];
+      const midA = -Math.PI * 0.5 + (i + 0.5) * stepAngle;
+      const ctrl = {
+        x: cx + Math.cos(midA) * ctrlRadius,
+        y: cy + Math.sin(midA) * ctrlRadius,
+      };
+      this.insertSegmentWithIntersections(n0, n1, segCfg, ctrl);
     }
 
-    this.roundabouts.push({ id: rbId, cx, cy, radius: r, lanes: clamp(lanes, 1, 4) });
+    const rbMeta = { id: rbId, cx, cy, radius: r, lanes: laneCount };
+    const innerR = this.getRoundaboutInnerRadius(rbMeta);
+    for (const seg of Array.from(this.segments.values())) {
+      if (seg.isRoundabout || (seg.elevation || 0) !== 0) continue;
+      const s0 = this.nodes.get(seg.n0);
+      const s1 = this.nodes.get(seg.n1);
+      if (!s0 || !s1) continue;
+      const mid = quadPoint(s0, seg.ctrl, s1, 0.5);
+      if (dist(mid.x, mid.y, cx, cy) < innerR * 0.92) {
+        this.segments.delete(seg.id);
+      }
+    }
+
+    this.roundabouts.push(rbMeta);
     this.version++;
     return rbId;
+  }
+
+  getRoundaboutInnerRadius(rb) {
+    const spec = computeRoadGeometrySpec({
+      lanes: rb.lanes,
+      direction: 'forward',
+      median: false,
+      sidewalk: false,
+      shoulder: true,
+    });
+    return Math.max(6, rb.radius - spec.pavedW * 0.5 - 0.6);
   }
 
   // Split an existing segment at parameter t and return the new junction node

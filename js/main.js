@@ -826,8 +826,11 @@ function handleWorldClick(wx, wy) {
       const n0 = resolveSnapNode(uiState.buildStart.snap, elev);
       const n1 = resolveSnapNode(snap, elev);
       if (n0 && n1 && n0.id !== n1.id) {
-        roadGraph.addSegment(n0.id, n1.id, { ...uiState.buildConfig });
+        const added = roadGraph.insertSegmentWithIntersections(n0.id, n1.id, { ...uiState.buildConfig });
         rebuildLaneGraph();
+        if (added.length > 1) {
+          showToast(`+${added.length - 1} persimpangan terbentuk otomatis`);
+        }
       }
       // Continue chaining cleanly from the new node (like TheoTown / CS2!)
       uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 } };
@@ -850,8 +853,11 @@ function handleWorldClick(wx, wy) {
         const n0 = resolveSnapNode(uiState.buildStart.snap, elev);
         const n1 = resolveSnapNode(snap, elev);
         if (n0 && n1 && n0.id !== n1.id) {
-          roadGraph.addSegment(n0.id, n1.id, { ...uiState.buildConfig }, uiState.curveCtrl);
+          const added = roadGraph.insertSegmentWithIntersections(n0.id, n1.id, { ...uiState.buildConfig }, uiState.curveCtrl);
           rebuildLaneGraph();
+          if (added.length > 1) {
+            showToast(`+${added.length - 1} persimpangan terbentuk otomatis`);
+          }
         }
         uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 } };
       } else {

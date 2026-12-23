@@ -4,6 +4,7 @@
 import {
   buildCurveLUT,
   sampleQuadOffsetPoints,
+  adaptiveQuadSteps,
   cubicPoint,
   angleDiff,
   sampleLUT,
@@ -42,12 +43,22 @@ export class LaneGraph {
       const deg0 = roadGraph.getNodeDegree(n0.id);
       const deg1 = roadGraph.getNodeDegree(n1.id);
 
-      // Trim lane ends slightly at junctions so vehicles stop at stop lines & turn cleanly
-      const trimStart = deg0 >= 2 ? Math.min(spec.totalW * 0.42, 9.5) : 0;
-      const trimEnd = deg1 >= 2 ? Math.min(spec.totalW * 0.42, 9.5) : 0;
+      // Trim lane ends carefully:
+      // - Roundabout ring segments trim minimally so vehicles circulate smoothly along the circle
+      // - True intersections (degree >= 3) trim back to the stop line
+      // - Degree-2 bends trim lightly for silky-smooth cornering
+      const calcTrim = (deg, isRbSeg) => {
+        if (deg < 2) return 0;
+        if (isRbSeg) return 0.8;
+        if (deg >= 3) return Math.min(spec.totalW * 0.42, 9.5);
+        return Math.min(spec.carriagewayW * 0.32, 5.2);
+      };
+      const trimStart = calcTrim(deg0, seg.isRoundabout);
+      const trimEnd = calcTrim(deg1, seg.isRoundabout);
+      const sampleSteps = adaptiveQuadSteps(n0, seg.ctrl, n1, 24, 64);
 
       for (const lSpec of spec.laneOffsets) {
-        const rawPts = sampleQuadOffsetPoints(n0, seg.ctrl, n1, lSpec.offset, 28);
+        const rawPts = sampleQuadOffsetPoints(n0, seg.ctrl, n1, lSpec.offset, sampleSteps);
         const dir = lSpec.dir;
         const pts = dir === 1 ? rawPts : [...rawPts].reverse();
 
@@ -57,7 +68,7 @@ export class LaneGraph {
         const clippedPts = trimPolyline(rawLut, t0, t1);
         const lut = buildCurveLUT(clippedPts);
 
-        if (lut.length < 1.0) continue;
+        if (lut.length < 0.8) continue;
 
         const fromNode = dir === 1 ? n0.id : n1.id;
         const toNode = dir === 1 ? n1.id : n0.id;
@@ -134,7 +145,8 @@ export class LaneGraph {
         for (const outLane of targets) {
           const startS = sampleLUT(outLane.lut, 0);
           const d = Math.hypot(startS.x - endS.x, startS.y - endS.y);
-          const handleLen = Math.min(Math.max(d * 0.48, 2.5), 18);
+          const isRbLink = inLane.isRoundabout && outLane.isRoundabout;
+          const handleLen = isRbLink ? Math.max(0.8, d * 0.42) : Math.min(Math.max(d * 0.45, 2.2), 18);
 
           const p0 = { x: endS.x, y: endS.y };
           const p1 = { x: endS.x + endS.tx * handleLen, y: endS.y + endS.ty * handleLen };
@@ -142,18 +154,20 @@ export class LaneGraph {
           const p3 = { x: startS.x, y: startS.y };
 
           const pts = [];
-          const steps = 14;
+          const steps = isRbLink ? 10 : 20;
           for (let i = 0; i <= steps; i++) {
             pts.push(cubicPoint(p0, p1, p2, p3, i / steps));
           }
           const lut = buildCurveLUT(pts);
-          if (lut.length < 0.25) continue;
+          if (lut.length < 0.2) continue;
 
           // Determine turn direction for blinking turn signals (in Canvas y-down coords)
           const turnAngle = angleDiff(endS.angle, startS.angle);
           let turnSignal = 'none';
-          if (turnAngle < -0.38) turnSignal = 'left';
-          else if (turnAngle > 0.38) turnSignal = 'right';
+          if (!isRbLink) {
+            if (turnAngle < -0.38) turnSignal = 'left';
+            else if (turnAngle > 0.38) turnSignal = 'right';
+          }
 
           const connId = `c_${inLane.id}_to_${outLane.id}`;
           const conn = {

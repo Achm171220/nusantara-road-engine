@@ -229,6 +229,88 @@ export function quadLength(p0, p1, p2, steps = 24) {
 }
 
 /**
+ * Compute adaptive sampling step count for smooth curves regardless of length or bend.
+ */
+export function adaptiveQuadSteps(p0, p1, p2, minSteps = 20, maxSteps = 72) {
+  const len = quadLength(p0, p1, p2, 16);
+  const chord = dist(p0.x, p0.y, p2.x, p2.y);
+  const bend = Math.max(0, len - chord);
+  return Math.round(clamp(len / 5 + bend * 0.9, minSteps, maxSteps));
+}
+
+/**
+ * Exact 2D line segment intersection between (a0->a1) and (b0->b1).
+ * Returns { t, u, x, y } if segments intersect strictly within [0, 1], else null.
+ */
+export function segmentIntersect(a0, a1, b0, b1) {
+  const rx = a1.x - a0.x;
+  const ry = a1.y - a0.y;
+  const sx = b1.x - b0.x;
+  const sy = b1.y - b0.y;
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) < 1e-8) return null;
+
+  const qpx = b0.x - a0.x;
+  const qpy = b0.y - a0.y;
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * ry - qpy * rx) / denom;
+
+  if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+    return { t, u, x: a0.x + t * rx, y: a0.y + t * ry };
+  }
+  return null;
+}
+
+/**
+ * Find all intersection points between two quadratic Bezier curves A and B.
+ * Returns deduplicated intersections sorted by tA: [{ tA, tB, x, y }, ...].
+ */
+export function findQuadIntersections(a0, a1, a2, b0, b1, b2, samples = 28) {
+  const ptsA = [];
+  const ptsB = [];
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    ptsA.push({ t, ...quadPoint(a0, a1, a2, t) });
+    ptsB.push({ t, ...quadPoint(b0, b1, b2, t) });
+  }
+
+  const hits = [];
+  for (let i = 0; i < samples; i++) {
+    const pa0 = ptsA[i];
+    const pa1 = ptsA[i + 1];
+    const aMinX = Math.min(pa0.x, pa1.x);
+    const aMaxX = Math.max(pa0.x, pa1.x);
+    const aMinY = Math.min(pa0.y, pa1.y);
+    const aMaxY = Math.max(pa0.y, pa1.y);
+
+    for (let j = 0; j < samples; j++) {
+      const pb0 = ptsB[j];
+      const pb1 = ptsB[j + 1];
+      if (
+        aMaxX < Math.min(pb0.x, pb1.x) - 0.1 ||
+        aMinX > Math.max(pb0.x, pb1.x) + 0.1 ||
+        aMaxY < Math.min(pb0.y, pb1.y) - 0.1 ||
+        aMinY > Math.max(pb0.y, pb1.y) + 0.1
+      ) {
+        continue;
+      }
+      const hit = segmentIntersect(pa0, pa1, pb0, pb1);
+      if (!hit) continue;
+      const tA = lerp(pa0.t, pa1.t, hit.t);
+      const tB = lerp(pb0.t, pb1.t, hit.u);
+      // Exclude exact endpoints (shared junction nodes are handled separately)
+      if (tA < 0.025 || tA > 0.975 || tB < 0.025 || tB > 0.975) continue;
+
+      const dup = hits.some((h) => dist(h.x, h.y, hit.x, hit.y) < 3.5);
+      if (!dup) hits.push({ tA, tB, x: hit.x, y: hit.y });
+    }
+  }
+
+  hits.sort((a, b) => a.tA - b.tA);
+  return hits;
+}
+
+/**
  * Point-in-polygon check (ray casting) for terrain classification & tree placement.
  */
 export function pointInPolygon(x, y, poly) {
