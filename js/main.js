@@ -882,9 +882,46 @@ function resolveSnapNode(snap, elev) {
 }
 
 function computeSmartSnap(wx, wy, elev, shiftKey = false) {
+  uiState.snappedAngleDeg = null;
+
+  // Dedicated center-snap for Roundabout tool: snaps dead-center onto intersections or main road centerlines!
+  if (uiState.tool === 'roundabout') {
+    const nodeSnapR = Math.max(22, 28 / camera.zoom);
+    let bestNode = null;
+    let bestD = nodeSnapR;
+    for (const n of roadGraph.nodes.values()) {
+      if (n.roundaboutId || (n.elevation || 0) !== 0) continue;
+      const deg = roadGraph.getNodeDegree(n.id);
+      if (deg < 2) continue;
+      const d = dist(n.x, n.y, wx, wy);
+      if (d < bestD) {
+        bestD = d;
+        bestNode = n;
+      }
+    }
+    if (bestNode) {
+      return { type: 'rb-node', x: bestNode.x, y: bestNode.y, node: bestNode, label: 'PUSAT SIMPANG ✓' };
+    }
+
+    const segSnapR = Math.max(18, 24 / camera.zoom);
+    const segHit = roadGraph.findNearestSegment(wx, wy, segSnapR, 0);
+    if (segHit && !segHit.seg.isRoundabout) {
+      return { type: 'rb-road', x: segHit.point.x, y: segHit.point.y, seg: segHit.seg, label: 'TENGAH JALAN ✓' };
+    }
+
+    if (uiState.showGrid) {
+      const grid = camera.zoom > 0.85 ? 25 : 50;
+      const gx = Math.round(wx / grid) * grid;
+      const gy = Math.round(wy / grid) * grid;
+      if (dist(wx, wy, gx, gy) < Math.max(8, 12 / camera.zoom)) {
+        return { type: 'grid', x: gx, y: gy };
+      }
+    }
+    return { type: 'free', x: wx, y: wy };
+  }
+
   const snapRadius = Math.max(14, 18 / camera.zoom);
   const baseSnap = roadGraph.findSnapPoint(wx, wy, snapRadius, null, elev);
-  uiState.snappedAngleDeg = null;
 
   // Priority 1 & 2: always snap cleanly to existing nodes/endpoints or mid-segments
   if (baseSnap.type !== 'free') {
@@ -917,7 +954,7 @@ function computeSmartSnap(wx, wy, elev, shiftKey = false) {
   }
 
   // Priority 4: Gentle 25m world alignment grid snap when grid helper is enabled
-  if (uiState.showGrid && (uiState.tool === 'straight' || uiState.tool === 'curve' || uiState.tool === 'roundabout')) {
+  if (uiState.showGrid && (uiState.tool === 'straight' || uiState.tool === 'curve')) {
     const grid = camera.zoom > 0.85 ? 25 : 50;
     const gx = Math.round(wx / grid) * grid;
     const gy = Math.round(wy / grid) * grid;
@@ -970,9 +1007,17 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   }
 
   if (uiState.tool === 'roundabout') {
-    roadGraph.addRoundabout(wx, wy, uiState.rbRadius, uiState.rbLanes, uiState.buildConfig.type === 'local' ? 'collector' : 'arterial');
+    const cx = snap.x;
+    const cy = snap.y;
+    roadGraph.addRoundabout(cx, cy, uiState.rbRadius, uiState.rbLanes, uiState.buildConfig.type === 'local' ? 'collector' : 'arterial');
     rebuildLaneGraph();
-    showToast('Bundaran dibuat — sambungkan jalan ke tepinya');
+    showToast(
+      snap.type === 'rb-node'
+        ? 'Bundaran dipasang tepat di pusat simpang!'
+        : snap.type === 'rb-road'
+          ? 'Bundaran dipasang tepat di tengah jalan utama!'
+          : 'Bundaran dibuat — sambungkan jalan ke tepinya'
+    );
     return;
   }
 

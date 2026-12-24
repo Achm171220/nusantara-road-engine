@@ -456,10 +456,14 @@ export function generateIndonesianTerrain(region, size = 2400) {
     }
     const lx = (rng() - 0.5) * size * 0.55;
     const ly = (rng() - 0.5) * size * 0.55;
-    terrain.waterPolygons.push(makeOrganicPoly(lx, ly, 105 + rng() * 85, 80 + rng() * 70, 14, 0.24));
+    terrain.waterPolygons.push(makeOrganicPoly(lx, ly, 110 + rng() * 85, 85 + rng() * 70, 14, 0.24));
+    // Secondary natural situ / embung for authentic Indonesian landscape
+    const s2x = (rng() > 0.5 ? 1 : -1) * (size * 0.22 + rng() * size * 0.14);
+    const s2y = (rng() > 0.5 ? 1 : -1) * (size * 0.2 + rng() * size * 0.14);
+    terrain.waterPolygons.push(makeOrganicPoly(s2x, s2y, 65 + rng() * 55, 52 + rng() * 45, 12, 0.26));
   }
 
-  // Rice paddies / Farmlands
+  // Rice paddies / Farmlands (persawahan)
   const farmCount = biome === 'highland_rice' || biome === 'volcanic_plain' ? 14 : 9;
   for (let i = 0; i < farmCount; i++) {
     const cx = (rng() - 0.5) * size * 0.88;
@@ -469,7 +473,15 @@ export function generateIndonesianTerrain(region, size = 2400) {
     terrain.farmlands.push(makeOrganicPoly(cx, cy, rx, ry, 8, 0.18));
   }
 
-  // Forests / Tropical vegetation
+  // Orchards / Kebun & Perkebunan Rakyat
+  terrain.orchards = [];
+  for (let i = 0; i < 6; i++) {
+    const cx = (rng() - 0.5) * size * 0.84;
+    const cy = (rng() - 0.5) * size * 0.84;
+    terrain.orchards.push(makeOrganicPoly(cx, cy, 85 + rng() * 110, 70 + rng() * 90, 9, 0.2));
+  }
+
+  // Forests / Tropical vegetation (hutan tropis)
   const forestCount = biome === 'canyon_hills' || biome === 'highland_rice' ? 12 : 8;
   for (let i = 0; i < forestCount; i++) {
     const cx = (rng() - 0.5) * size * 0.92;
@@ -479,11 +491,11 @@ export function generateIndonesianTerrain(region, size = 2400) {
     terrain.forests.push(makeOrganicPoly(cx, cy, rx, ry, 10, 0.26));
   }
 
-  // Parks / Green clearings
-  for (let i = 0; i < 6; i++) {
-    const cx = (rng() - 0.5) * size * 0.72;
-    const cy = (rng() - 0.5) * size * 0.72;
-    terrain.parks.push(makeOrganicPoly(cx, cy, 70 + rng() * 95, 60 + rng() * 80, 10, 0.18));
+  // Parks / Green clearings (taman & padang hijau)
+  for (let i = 0; i < 7; i++) {
+    const cx = (rng() - 0.5) * size * 0.78;
+    const cy = (rng() - 0.5) * size * 0.78;
+    terrain.parks.push(makeOrganicPoly(cx, cy, 75 + rng() * 105, 65 + rng() * 85, 10, 0.2));
   }
 
   populateElevationAndTrees(terrain, region);
@@ -503,27 +515,50 @@ function populateElevationAndTrees(terrain, region) {
   const seed = Math.abs(Math.floor(region.lat * 10000 + region.lon * 1000)) + 77;
   const rng = createRNG(seed);
   const { size } = terrain;
+  if (!terrain.orchards) terrain.orchards = [];
 
-  // Smooth organic hill contours (only when real DEM has low variance or is unavailable)
+  // Smooth organic multi-tier hill ridge contours (wavy polygons instead of plain ellipses!)
   terrain.hills = [];
   const hasRealDemRelief = terrain.dem && terrain.dem.max - terrain.dem.min > 12;
   if (!hasRealDemRelief) {
-    const hillCount = 5 + Math.floor(rng() * 3);
+    const hillCount = 6 + Math.floor(rng() * 3);
     for (let i = 0; i < hillCount; i++) {
-      const cx = (rng() - 0.5) * size * 0.85;
-      const cy = (rng() - 0.5) * size * 0.85;
+      const cx = (rng() - 0.5) * size * 0.86;
+      const cy = (rng() - 0.5) * size * 0.86;
       if (isPointInWater(cx, cy, terrain)) continue;
-      const rx = 150 + rng() * 220;
-      const ry = 130 + rng() * 195;
+      const rx = 155 + rng() * 230;
+      const ry = 125 + rng() * 195;
       const levels = 3 + Math.floor(rng() * 2);
       const angle = rng() * Math.PI;
-      terrain.hills.push({ cx, cy, rx, ry, levels, angle });
+      const lobes = 10;
+      const lobeScales = [];
+      for (let k = 0; k < lobes; k++) lobeScales.push(0.84 + rng() * 0.32);
+
+      const rings = [];
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      for (let lvl = 0; lvl < levels; lvl++) {
+        const frac = 1 - lvl / (levels + 0.35);
+        const pts = [];
+        for (let k = 0; k < lobes; k++) {
+          const a = (k / lobes) * Math.PI * 2;
+          const lx = Math.cos(a) * rx * frac * lobeScales[k];
+          const ly = Math.sin(a) * ry * frac * lobeScales[k];
+          pts.push({
+            x: cx + lx * cosA - ly * sinA,
+            y: cy + lx * sinA + ly * cosA,
+          });
+        }
+        rings.push(smoothPolygon(pts, 1));
+      }
+      terrain.hills.push({ cx, cy, rx, ry, levels, angle, rings });
     }
   }
 
-  // Generate tropical trees (palm/kelapa, banana/pisang, canopy, bush)
+  // Generate 6 distinct Indonesian tropical tree species
+  // (kelapa/palm, pisang/banana, beringin/banyan, trembesi, cemara bukit/pine, rumpun bambu/bamboo)
   terrain.trees = [];
-  const targetTrees = Math.min(440, Math.floor(size * 0.17));
+  const targetTrees = Math.min(540, Math.floor(size * 0.21));
   let attempts = 0;
   while (terrain.trees.length < targetTrees && attempts < targetTrees * 4) {
     attempts++;
@@ -532,21 +567,53 @@ function populateElevationAndTrees(terrain, region) {
     if (isPointInWater(x, y, terrain)) continue;
 
     const inForest = terrain.forests.some((poly) => pointInPolygon(x, y, poly));
+    const inOrchard = terrain.orchards.some((poly) => pointInPolygon(x, y, poly));
     const inFarm = terrain.farmlands.some((poly) => pointInPolygon(x, y, poly));
     const inVillage = (terrain.villageZones || []).some((poly) => pointInPolygon(x, y, poly));
-    if (inFarm && rng() > 0.07) continue;
-    if (inVillage && rng() > 0.15) continue;
-    if (!inForest && rng() > 0.36) continue;
+    const onHill = terrain.hills.some((h) => h.rings && h.rings[0] && pointInPolygon(x, y, h.rings[0]));
+
+    if (inFarm && rng() > 0.06) continue;
+    if (inVillage && rng() > 0.16) continue;
+    if (!inForest && !inOrchard && !onHill && rng() > 0.34) continue;
 
     const r = rng();
-    const kind = r < 0.25 ? 'palm' : r < 0.42 ? 'banana' : r < 0.85 ? 'canopy' : 'bush';
+    let kind;
+    if (onHill && r < 0.45) {
+      kind = 'pine'; // Cemara / Pinus Bukit
+    } else if (inOrchard && r < 0.55) {
+      kind = r < 0.3 ? 'palm' : 'banana';
+    } else if (r < 0.2) {
+      kind = 'palm'; // Kelapa
+    } else if (r < 0.33) {
+      kind = 'banana'; // Pisang
+    } else if (r < 0.54) {
+      kind = 'banyan'; // Beringin Rindang
+    } else if (r < 0.78) {
+      kind = 'trembesi'; // Trembesi / Mahoni
+    } else if (r < 0.89) {
+      kind = 'pine'; // Cemara
+    } else {
+      kind = 'bamboo'; // Rumpun Bambu & Semak
+    }
+
+    const radius =
+      kind === 'banyan'
+        ? 9.5 + rng() * 6.5
+        : kind === 'trembesi'
+          ? 7.5 + rng() * 5.5
+          : kind === 'bamboo'
+            ? 4.5 + rng() * 3.5
+            : kind === 'pine'
+              ? 6.5 + rng() * 4.5
+              : 7.5 + rng() * 5;
+
     terrain.trees.push({
       x,
       y,
       kind,
-      radius: kind === 'bush' ? 4 + rng() * 3.5 : kind === 'canopy' ? 7 + rng() * 6 : 8 + rng() * 5,
+      radius,
       rot: rng() * Math.PI * 2,
-      shade: 0.88 + rng() * 0.24,
+      shade: 0.86 + rng() * 0.26,
     });
   }
 }

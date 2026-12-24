@@ -391,8 +391,15 @@ export class RoadGraph {
       const s1 = this.nodes.get(seg.n1);
       if (!s0 || !s1) continue;
       const mid = quadPoint(s0, seg.ctrl, s1, 0.5);
-      if (dist(mid.x, mid.y, cx, cy) < innerR * 0.92) {
+      if (dist(mid.x, mid.y, cx, cy) < r * 0.88) {
         this.segments.delete(seg.id);
+      }
+    }
+    // Remove orphaned interior nodes left behind from replaced intersections
+    for (const n of Array.from(this.nodes.values())) {
+      if (n.roundaboutId === rbId) continue;
+      if (dist(n.x, n.y, cx, cy) < r * 0.9 && this.getNodeDegree(n.id) === 0) {
+        this.nodes.delete(n.id);
       }
     }
 

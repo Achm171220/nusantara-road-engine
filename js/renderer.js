@@ -426,6 +426,7 @@ export class GameRenderer {
       }
 
       if (t.kind === 'palm' && showDetail) {
+        // Pohon Kelapa (Coconut Palm)
         ctx.save();
         ctx.translate(t.x, t.y);
         ctx.rotate(t.rot);
@@ -433,35 +434,91 @@ export class GameRenderer {
         for (let f = 0; f < 6; f++) {
           ctx.rotate(Math.PI / 3);
           ctx.beginPath();
-          ctx.ellipse(t.radius * 0.55, 0, t.radius * 0.65, t.radius * 0.22, 0, 0, Math.PI * 2);
+          ctx.ellipse(t.radius * 0.55, 0, t.radius * 0.65, t.radius * 0.21, 0, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.fillStyle = '#6b4f2d';
         ctx.beginPath();
-        ctx.arc(0, 0, 2.0, 0, Math.PI * 2);
+        ctx.arc(0, 0, 1.9, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       } else if (t.kind === 'banana' && showDetail) {
+        // Pohon Pisang (Banana Cluster)
         ctx.save();
         ctx.translate(t.x, t.y);
         ctx.rotate(t.rot);
-        ctx.fillStyle = '#66b04a';
-        for (let f = 0; f < 4; f++) {
-          ctx.rotate(Math.PI / 2);
+        ctx.fillStyle = '#68b64a';
+        for (let f = 0; f < 5; f++) {
+          ctx.rotate((Math.PI * 2) / 5);
           ctx.beginPath();
-          ctx.ellipse(t.radius * 0.48, 0, t.radius * 0.58, t.radius * 0.28, 0.15, 0, Math.PI * 2);
+          ctx.ellipse(t.radius * 0.45, 0, t.radius * 0.56, t.radius * 0.26, 0.14, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
+      } else if (t.kind === 'banyan' && showDetail) {
+        // Pohon Beringin Rindang (Wide Multi-Lobe Banyan Canopy)
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.rotate(t.rot);
+        ctx.fillStyle = '#2c6838';
+        for (let k = 0; k < 5; k++) {
+          const a = (k / 5) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * t.radius * 0.36, Math.sin(a) * t.radius * 0.36, t.radius * 0.62, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#3f8449';
+        ctx.beginPath();
+        ctx.arc(-t.radius * 0.14, -t.radius * 0.14, t.radius * 0.58, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (t.kind === 'pine' && showDetail) {
+        // Cemara / Pinus Bukit (Star-shaped Highland Conifer)
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.rotate(t.rot);
+        ctx.fillStyle = '#2d6342';
+        ctx.beginPath();
+        const spikes = 8;
+        for (let k = 0; k < spikes * 2; k++) {
+          const r = k % 2 === 0 ? t.radius : t.radius * 0.54;
+          const a = (k * Math.PI) / spikes;
+          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#407f57';
+        ctx.beginPath();
+        ctx.arc(0, 0, t.radius * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (t.kind === 'bamboo' && showDetail) {
+        // Rumpun Bambu & Semak (Clustered Bamboo Tufts)
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.fillStyle = '#5da44e';
+        for (let k = 0; k < 4; k++) {
+          const a = t.rot + (k * Math.PI) * 0.5;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * t.radius * 0.45, Math.sin(a) * t.radius * 0.45, t.radius * 0.58, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#7ac45f';
+        ctx.beginPath();
+        ctx.arc(0, 0, t.radius * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       } else {
-        ctx.fillStyle = t.kind === 'bush' ? '#4a8f4d' : '#35733e';
+        // Trembesi / Mahoni (Rounded Shade Tree) or LOD low-zoom dot
+        ctx.fillStyle = t.kind === 'pine' ? '#2f6544' : t.kind === 'banyan' ? '#2c6838' : t.kind === 'bamboo' ? '#589e4b' : '#3a7d42';
         ctx.beginPath();
         ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
         ctx.fill();
         if (showDetail) {
-          ctx.fillStyle = '#4e9c55';
+          ctx.fillStyle = '#57a458';
           ctx.beginPath();
-          ctx.arc(t.x - t.radius * 0.22, t.y - t.radius * 0.22, t.radius * 0.55, 0, Math.PI * 2);
+          ctx.arc(t.x - t.radius * 0.22, t.y - t.radius * 0.22, t.radius * 0.56, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -470,27 +527,50 @@ export class GameRenderer {
 
   _drawRoundaboutIslands(ctx, roadGraph) {
     for (const rb of roadGraph.roundabouts) {
-      const innerR = Math.max(6, rb.radius - rb.lanes * LANE_WIDTH * 0.65 - 2.5);
-      // Curb
-      ctx.fillStyle = '#cfd5cf';
+      const innerR = roadGraph.getRoundaboutInnerRadius
+        ? roadGraph.getRoundaboutInnerRadius(rb)
+        : Math.max(6, rb.radius - rb.lanes * LANE_WIDTH * 0.55 - 2.0);
+
+      // Iconic Jakarta black-and-white painted curb (kanstin hitam-putih)
+      ctx.save();
       ctx.beginPath();
-      ctx.arc(rb.cx, rb.cy, innerR + 1.8, 0, Math.PI * 2);
+      ctx.arc(rb.cx, rb.cy, innerR + 1.1, 0, Math.PI * 2);
+      ctx.fillStyle = '#ecefed';
       ctx.fill();
-      // Tropical grass island
-      ctx.fillStyle = '#6fb35b';
-      ctx.beginPath();
-      ctx.arc(rb.cx, rb.cy, innerR, 0, Math.PI * 2);
-      ctx.fill();
-      // Inner planter / monument ring
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(rb.cx, rb.cy, innerR * 0.52, 0, Math.PI * 2);
+      ctx.strokeStyle = '#262b30';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([2.8, 2.8]);
       ctx.stroke();
-      ctx.fillStyle = '#3f8a4b';
+      ctx.setLineDash([]);
+
+      // Clean manicured tropical lawn ring
+      ctx.fillStyle = '#73b864';
       ctx.beginPath();
-      ctx.arc(rb.cx, rb.cy, innerR * 0.34, 0, Math.PI * 2);
+      ctx.arc(rb.cx, rb.cy, innerR - 0.1, 0, Math.PI * 2);
       ctx.fill();
+
+      // Subtle architectural stone plaza & Jakarta fountain basin (Bundaran HI vibe)
+      if (innerR > 10) {
+        ctx.fillStyle = '#dfe4df';
+        ctx.beginPath();
+        ctx.arc(rb.cx, rb.cy, innerR * 0.58, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#7fc2de';
+        ctx.beginPath();
+        ctx.arc(rb.cx, rb.cy, innerR * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+
+        // Central monument pedestal dot
+        ctx.fillStyle = '#eef2ee';
+        ctx.beginPath();
+        ctx.arc(rb.cx, rb.cy, Math.max(1.8, innerR * 0.14), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
   }
 
@@ -820,20 +900,62 @@ export class GameRenderer {
     const outAngle = isStart ? Math.atan2(tan.y, tan.x) : Math.atan2(-tan.y, -tan.x);
 
     const inLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === -1 : l.dir === 1));
-    if (inLanes.length === 0) return;
+    const outLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === 1 : l.dir === -1));
 
     ctx.save();
     ctx.translate(p.x, p.y);
-    ctx.rotate(outAngle);
-    ctx.strokeStyle = 'rgba(248, 250, 248, 0.92)';
-    ctx.lineWidth = 0.65;
-    ctx.setLineDash([1.1, 0.9]);
-    const yMin = Math.min(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) - l.width * 0.46));
-    const yMax = Math.max(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) + l.width * 0.46));
-    ctx.beginPath();
-    ctx.moveTo(0.4, yMin);
-    ctx.lineTo(0.4, yMax);
-    ctx.stroke();
+    ctx.rotate(outAngle); // +x points away from roundabout, -x points into roundabout
+
+    // 1. Dashed white Give Way line + iconic Jakarta white triangular yield teeth (marka segitiga pengalah)
+    if (inLanes.length > 0) {
+      const yMin = Math.min(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) - l.width * 0.45));
+      const yMax = Math.max(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) + l.width * 0.45));
+
+      ctx.strokeStyle = 'rgba(250, 252, 250, 0.94)';
+      ctx.lineWidth = 0.6;
+      ctx.setLineDash([1.05, 0.85]);
+      ctx.beginPath();
+      ctx.moveTo(0.2, yMin);
+      ctx.lineTo(0.2, yMax);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // White Give Way triangles pointing toward incoming drivers (+x)
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.92)';
+      for (const l of inLanes) {
+        const ly = l.offset * (isStart ? 1 : -1);
+        ctx.beginPath();
+        ctx.moveTo(2.4, ly);
+        ctx.lineTo(1.1, ly - 0.72);
+        ctx.lineTo(1.1, ly + 0.72);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 2. Jakarta painted white chevron splitter triangle (pulau pengarah / marka serong) on 2-way roads
+    if (inLanes.length > 0 && outLanes.length > 0) {
+      ctx.strokeStyle = 'rgba(250, 252, 250, 0.85)';
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.24)';
+      ctx.lineWidth = 0.35;
+      ctx.beginPath();
+      ctx.moveTo(-0.4, -1.1);
+      ctx.lineTo(-0.4, 1.1);
+      ctx.lineTo(4.2, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 3. Clean pedestrian zebra cross set slightly back from roundabout mouth
+    if (segLen > distFromCenter + 8) {
+      ctx.fillStyle = 'rgba(248, 250, 248, 0.82)';
+      const halfW = spec.carriagewayW * 0.45;
+      for (let y = -halfW; y < halfW - 0.5; y += 1.55) {
+        ctx.fillRect(4.8, y, 2.2, 0.68);
+      }
+    }
+
     ctx.restore();
   }
 
@@ -1333,19 +1455,59 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Roundabout placement preview
+    // Roundabout placement preview (snapped dead-center onto intersections or main road centerlines!)
     if (tool === 'roundabout' && pointerWorld) {
+      const center = snapPoint || pointerWorld;
+      const isCentered = snapPoint && (snapPoint.type === 'rb-node' || snapPoint.type === 'rb-road');
       const spec = computeRoadGeometrySpec({ lanes: rbLanes, direction: 'forward', median: false, sidewalk: false, shoulder: true });
+      const innerR = Math.max(6, rbRadius - spec.pavedW * 0.5 - 0.6);
+
       ctx.save();
+      // Center alignment crosshair axes
+      ctx.strokeStyle = isCentered ? 'rgba(50, 217, 136, 0.85)' : 'rgba(29, 107, 76, 0.4)';
+      ctx.lineWidth = 1.4 * invScale;
+      ctx.setLineDash([5 / camera.zoom, 4 / camera.zoom]);
+      const cross = rbRadius + 16;
       ctx.beginPath();
-      ctx.arc(pointerWorld.x, pointerWorld.y, rbRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(29, 107, 76, 0.55)';
+      ctx.moveTo(center.x - cross, center.y);
+      ctx.lineTo(center.x + cross, center.y);
+      ctx.moveTo(center.x, center.y - cross);
+      ctx.lineTo(center.x, center.y + cross);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Asphalt ring preview
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, rbRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = isCentered ? 'rgba(42, 60, 52, 0.72)' : 'rgba(29, 107, 76, 0.48)';
       ctx.lineWidth = spec.pavedW;
       ctx.stroke();
-      ctx.strokeStyle = '#32d988';
-      ctx.lineWidth = 1.5;
+
+      // Dashed centerline ring
+      ctx.strokeStyle = isCentered ? '#32d988' : '#f5c451';
+      ctx.lineWidth = 1.4 * invScale;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Central Jakarta island preview
+      ctx.fillStyle = 'rgba(115, 184, 100, 0.7)';
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, innerR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.2 * invScale;
+      ctx.stroke();
+
+      // Center dot + alignment badge
+      ctx.fillStyle = isCentered ? '#32d988' : '#fff';
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, 3.5 * invScale, 0, Math.PI * 2);
+      ctx.fill();
+
+      const badgeText = isCentered ? snapPoint.label : `BUNDARAN · R ${rbRadius}m`;
+      drawPinLabel(center.x, center.y - rbRadius - spec.pavedW * 0.5, badgeText, isCentered ? '#1d6b4c' : '#3a4a42');
+
       ctx.restore();
       return;
     }

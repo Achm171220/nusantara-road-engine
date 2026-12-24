@@ -46,6 +46,7 @@ export class TrafficSimulation {
       nextConnector: null,
       s: 0,
       speed: 0,
+      accel: 0,
       targetSpeed: 10,
       desiredCruiseFactor: 1,
       x: 0,
@@ -55,7 +56,10 @@ export class TrafficSimulation {
       braking: false,
       signal: 'none', // 'none' | 'left' | 'right'
       signalCooldown: 0,
-      laneChangeBlend: 0, // visual smooth offset when changing lanes
+      laneChangeBlend: 0,
+      laneChangeFromOffset: 0,
+      laneChangeProgress: 1,
+      laneChangeDuration: 1.6,
       prevX: 0,
       prevY: 0,
       laneChangeCooldown: 0,
@@ -255,8 +259,18 @@ export class TrafficSimulation {
       const spec = v.spec;
       const pose = sampleLUT(lane.lut, v.s);
 
-      // Desired speed adjusted for road limit and local curve curvature (gentle minimum so buses glide smoothly)
-      const curvLimit = pose.curvature > 0.01 ? Math.max(4.4, Math.sqrt(4.5 / pose.curvature)) : 99;
+      // Lookahead curvature anticipation (real drivers ease speed BEFORE entering a curve or roundabout)
+      const lookDist = Math.max(10, Math.min(22, v.speed * 1.15));
+      let peakCurvature = pose.curvature;
+      if (v.s + lookDist <= lane.lut.length) {
+        const aheadPose = sampleLUT(lane.lut, v.s + lookDist);
+        if (aheadPose.curvature > peakCurvature) peakCurvature = aheadPose.curvature;
+      } else if (v.nextConnector) {
+        const rem = Math.min(v.nextConnector.lut.length * 0.5, v.s + lookDist - lane.lut.length);
+        const connPose = sampleLUT(v.nextConnector.lut, rem);
+        if (connPose.curvature > peakCurvature) peakCurvature = connPose.curvature;
+      }
+      const curvLimit = peakCurvature > 0.01 ? Math.max(4.5, Math.sqrt(4.6 / peakCurvature)) : 99;
       let desiredSpeed = Math.min(lane.speedLimitMS, spec.maxSpeed * v.desiredCruiseFactor, curvLimit);
 
       // Find nearest leader in same lane (or ahead on the chosen next connector)
