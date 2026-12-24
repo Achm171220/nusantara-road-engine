@@ -54,11 +54,13 @@ const uiState = {
   panStartScreen: null,
   showGrid: true,
   snappedAngleDeg: null,
+  propsOpen: false,
 };
 
-// Active touch points for pinch-to-zoom
+// Active touch points for simultaneous 2-finger pinch-to-zoom & pan
 const activeTouches = new Map();
 let lastPinchDist = null;
+let lastPinchCenter = null;
 let toastTimer = null;
 
 // ==================== DOM References ====================
@@ -92,11 +94,15 @@ const el = {
   btnLoad: document.getElementById('btn-load'),
   btnGrid: document.getElementById('btn-grid'),
   btnContours: document.getElementById('btn-contours'),
+  btnContoursMobile: document.getElementById('btn-contours-mobile'),
+  btnMoreMenu: document.getElementById('btn-more-menu'),
+  moreMenuPop: document.getElementById('more-menu-pop'),
   btnClearRoads: document.getElementById('btn-clear-roads'),
 
   toolDock: document.getElementById('tool-dock'),
   modeTools: document.getElementById('mode-tools'),
   roadTypeStrip: document.getElementById('road-type-strip'),
+  btnToggleProps: document.getElementById('btn-toggle-props'),
 
   propsPanel: document.getElementById('props-panel'),
   propsTitle: document.getElementById('props-title'),
@@ -175,14 +181,30 @@ function getActiveEditableConfig() {
 
 // ==================== Indonesia Region Picker Map ====================
 const INDONESIA_ISLANDS = [
-  // Simplified recognizable archipelago outlines (lon, lat)
-  [[95.3, 5.5], [98.6, 3.8], [100.8, 1.5], [103.8, -1.2], [105.9, -5.8], [104.2, -5.6], [100.3, -1.0], [97.0, 2.6]], // Sumatra
-  [[105.8, -6.1], [108.5, -6.6], [111.5, -6.8], [114.5, -7.8], [114.4, -8.5], [111.0, -8.1], [107.6, -7.5], [105.6, -6.8]], // Java
-  [[114.5, -8.1], [115.6, -8.3], [115.5, -8.8], [114.5, -8.4]], // Bali
-  [[116.0, -8.3], [119.5, -8.5], [122.8, -8.3], [124.2, -9.8], [119.5, -9.2], [116.0, -8.8]], // Nusa Tenggara
-  [[109.2, 1.2], [113.8, 1.8], [117.6, 3.6], [118.4, 1.1], [116.2, -3.5], [111.5, -3.1], [109.4, -1.2]], // Kalimantan
-  [[118.8, -5.2], [120.2, -3.2], [122.8, 1.1], [125.0, 1.4], [123.5, 0.2], [120.8, -1.2], [122.4, -4.4], [120.2, -5.4]], // Sulawesi
-  [[130.8, -1.8], [134.8, -1.6], [138.8, -3.2], [140.9, -2.7], [140.9, -8.4], [136.5, -5.8], [133.5, -3.5]], // Papua
+  // Sumatra
+  [[95.3, 5.5], [97.4, 5.2], [98.8, 3.6], [100.3, 2.2], [102.2, 1.4], [103.8, -0.4], [104.8, -1.9], [105.9, -3.5], [105.7, -5.8], [104.4, -5.8], [102.3, -3.8], [100.4, -1.2], [98.6, 1.5], [96.6, 3.6]],
+  // Java
+  [[105.3, -6.7], [106.8, -6.1], [108.6, -6.7], [110.4, -6.9], [112.7, -7.1], [114.4, -7.8], [114.3, -8.6], [112.4, -8.3], [110.2, -8.0], [107.8, -7.7], [105.8, -7.0]],
+  // Madura
+  [[112.7, -7.0], [114.0, -6.9], [114.1, -7.2], [112.8, -7.2]],
+  // Bali
+  [[114.5, -8.2], [115.2, -8.1], [115.7, -8.4], [115.4, -8.8], [114.6, -8.4]],
+  // Lombok & Sumbawa
+  [[115.9, -8.3], [116.7, -8.4], [116.5, -8.9], [115.9, -8.8]],
+  [[116.8, -8.4], [118.2, -8.2], [119.1, -8.6], [118.8, -9.0], [117.1, -9.0]],
+  // Flores & Sumba & Timor
+  [[119.8, -8.5], [121.5, -8.4], [123.0, -8.3], [122.6, -8.8], [120.0, -8.9]],
+  [[119.0, -9.4], [120.7, -9.6], [120.4, -10.2], [119.1, -9.7]],
+  [[123.5, -10.2], [125.5, -9.0], [127.2, -8.4], [126.8, -8.9], [124.2, -10.3]],
+  // Kalimantan
+  [[109.0, 1.3], [110.6, 1.5], [113.0, 1.4], [115.6, 3.2], [117.8, 4.1], [118.8, 1.6], [117.7, -0.8], [116.5, -2.5], [116.0, -3.9], [114.6, -3.5], [112.0, -3.3], [110.2, -2.8], [109.0, -0.5]],
+  // Sulawesi (distinctive K-shape)
+  [[118.8, -5.5], [119.5, -3.6], [119.8, -1.2], [120.5, 0.8], [122.8, 1.1], [125.1, 1.6], [124.8, 0.8], [122.4, 0.3], [120.9, -0.8], [123.1, -0.7], [123.4, -1.3], [121.6, -1.8], [122.6, -3.8], [122.3, -4.9], [121.4, -4.4], [121.1, -2.6], [120.3, -3.3], [120.4, -5.6]],
+  // Halmahera & Seram (Maluku)
+  [[127.5, 1.6], [128.6, 1.4], [128.9, 0.3], [128.1, -0.9], [127.5, 0.3]],
+  [[128.0, -3.0], [130.6, -3.3], [130.7, -3.8], [128.1, -3.5]],
+  // Papua
+  [[130.8, -1.2], [132.4, -0.8], [134.1, -1.6], [134.6, -2.8], [136.5, -2.0], [138.8, -2.4], [140.9, -2.6], [141.0, -8.9], [138.8, -8.3], [137.8, -5.9], [135.4, -4.5], [133.4, -3.7], [132.2, -2.4], [130.9, -1.8]],
 ];
 
 function drawPickerMap() {
@@ -194,15 +216,15 @@ function drawPickerMap() {
   const lonToX = (lon) => ((lon - 94) / (142.5 - 94)) * w;
   const latToY = (lat) => ((7 - lat) / (7 - -11.5)) * h;
 
-  // Sea gradient
+  // OSM-inspired sea gradient
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#5a9fc2');
-  grad.addColorStop(1, '#3f80a6');
+  grad.addColorStop(0, '#8cc5de');
+  grad.addColorStop(1, '#6faec9');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
   // Subtle graticule lines
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
   ctx.lineWidth = 1;
   for (let lon = 95; lon <= 140; lon += 5) {
     const x = lonToX(lon);
@@ -219,20 +241,22 @@ function drawPickerMap() {
     ctx.stroke();
   }
 
-  // Islands
+  // Smooth Indonesian islands
   for (const poly of INDONESIA_ISLANDS) {
+    const pts = poly.map(([lon, lat]) => ({ x: lonToX(lon), y: latToY(lat) }));
+    const n = pts.length;
     ctx.beginPath();
-    poly.forEach(([lon, lat], i) => {
-      const x = lonToX(lon);
-      const y = latToY(lat);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
+    ctx.moveTo((pts[n - 1].x + pts[0].x) * 0.5, (pts[n - 1].y + pts[0].y) * 0.5);
+    for (let i = 0; i < n; i++) {
+      const cur = pts[i];
+      const next = pts[(i + 1) % n];
+      ctx.quadraticCurveTo(cur.x, cur.y, (cur.x + next.x) * 0.5, (cur.y + next.y) * 0.5);
+    }
     ctx.closePath();
-    ctx.fillStyle = '#8ec274';
+    ctx.fillStyle = '#cbe0b7';
     ctx.fill();
-    ctx.strokeStyle = '#e5dba9';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#629ab5';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
   }
 
@@ -397,17 +421,23 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   el.btnLoadRegion.disabled = false;
   el.btnCloseRegion.classList.remove('hidden');
 
-  // Show game HUD
+  // Show compact iconic HUD (properties drawer stays closed by default to maximize map!)
   el.topHud.classList.remove('hidden');
   el.toolDock.classList.remove('hidden');
-  el.propsPanel.classList.remove('hidden');
   el.cameraControls.classList.remove('hidden');
   el.buildHint.classList.remove('hidden');
+  setPropsOpen(false);
 
   isInGame = true;
   syncPropsPanel();
   updateBuildHint();
   showToast(`Wilayah dimuat: ${terrain.regionName} (${terrain.source})`);
+}
+
+function setPropsOpen(open) {
+  uiState.propsOpen = Boolean(open);
+  el.propsPanel.classList.toggle('hidden', !uiState.propsOpen);
+  if (el.btnToggleProps) el.btnToggleProps.classList.toggle('open', uiState.propsOpen);
 }
 
 async function restoreSavedGame() {
@@ -442,12 +472,18 @@ function initGameUI() {
   }
 
   // Tool mode buttons
-  el.modeTools.querySelectorAll('.tool-btn').forEach((btn) => {
+  el.modeTools.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
   });
 
+  // Properties drawer toggle button in bottom dock
+  if (el.btnToggleProps) {
+    el.btnToggleProps.addEventListener('click', () => setPropsOpen(!uiState.propsOpen));
+  }
+
   // Top HUD actions
   el.btnOpenRegion.addEventListener('click', () => {
+    el.moreMenuPop.classList.add('hidden');
     el.regionOverlay.classList.remove('hidden');
     drawPickerMap();
   });
@@ -479,7 +515,20 @@ function initGameUI() {
       showToast('Redo berhasil');
     }
   });
+
+  // Overflow menu toggle
+  el.btnMoreMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    el.moreMenuPop.classList.toggle('hidden');
+  });
+  document.addEventListener('click', (e) => {
+    if (!el.moreMenuPop.classList.contains('hidden') && !el.moreMenuPop.contains(e.target) && e.target !== el.btnMoreMenu) {
+      el.moreMenuPop.classList.add('hidden');
+    }
+  });
+
   el.btnSave.addEventListener('click', () => {
+    el.moreMenuPop.classList.add('hidden');
     if (!currentTerrain) return;
     const res = saveGame({
       region: {
@@ -498,19 +547,27 @@ function initGameUI() {
       showToast('Gagal menyimpan');
     }
   });
-  el.btnLoad.addEventListener('click', () => restoreSavedGame());
+  el.btnLoad.addEventListener('click', () => {
+    el.moreMenuPop.classList.add('hidden');
+    restoreSavedGame();
+  });
   el.btnGrid.addEventListener('click', () => {
     uiState.showGrid = !uiState.showGrid;
     el.btnGrid.classList.toggle('active', uiState.showGrid);
     if (!uiState.showGrid) uiState.snappedAngleDeg = null;
     showToast(uiState.showGrid ? 'Bantuan grid lurus aktif' : 'Mode bebas (grid nonaktif)');
   });
-  el.btnContours.addEventListener('click', () => {
+  const toggleContours = () => {
     renderer.showContours = !renderer.showContours;
     el.btnContours.classList.toggle('active', renderer.showContours);
     renderer.invalidateTerrain();
-  });
+    el.moreMenuPop.classList.add('hidden');
+  };
+  el.btnContours.addEventListener('click', toggleContours);
+  if (el.btnContoursMobile) el.btnContoursMobile.addEventListener('click', toggleContours);
+
   el.btnClearRoads.addEventListener('click', () => {
+    el.moreMenuPop.classList.add('hidden');
     if (roadGraph.segments.size === 0) return;
     roadGraph.clear(true);
     sim.reset();
@@ -519,11 +576,8 @@ function initGameUI() {
     showToast('Semua jalan dibersihkan');
   });
 
-  // Properties Panel bindings
-  el.btnPropsCollapse.addEventListener('click', () => {
-    const collapsed = el.propsBody.classList.toggle('hidden');
-    el.btnPropsCollapse.textContent = collapsed ? '+' : '−';
-  });
+  // Properties Panel close button
+  el.btnPropsCollapse.addEventListener('click', () => setPropsOpen(false));
 
   el.propRoadType.addEventListener('change', () => applyRoadTypePreset(el.propRoadType.value));
 
@@ -640,7 +694,7 @@ function setTool(tool) {
   uiState.curveStage = 0;
   uiState.curveCtrl = null;
   if (tool !== 'select') clearSelection();
-  el.modeTools.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+  el.modeTools.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   canvas.style.cursor = tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : 'crosshair';
   syncPropsPanel();
   updateBuildHint();
@@ -834,6 +888,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       uiState.selectedNodeId = nodeHit.id;
       uiState.selectedSegId = null;
       syncPropsPanel();
+      setPropsOpen(true);
       return;
     }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(10, 14 / camera.zoom));
@@ -841,6 +896,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       uiState.selectedSegId = segHit.seg.id;
       uiState.selectedNodeId = null;
       syncPropsPanel();
+      setPropsOpen(true);
       return;
     }
     clearSelection();
@@ -945,6 +1001,8 @@ function initInput() {
     if (activeTouches.size === 2) {
       const pts = Array.from(activeTouches.values());
       lastPinchDist = dist(pts[0].x, pts[0].y, pts[1].x, pts[1].y);
+      lastPinchCenter = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      uiState.pointerDownPos = null; // cancel accidental tap during pinch
       return;
     }
 
@@ -974,16 +1032,20 @@ function initInput() {
       activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // Two-finger pinch zoom
+    // Simultaneous 2-finger pinch zoom + 2-finger pan (super smooth on HP & tablet!)
     if (activeTouches.size === 2) {
       const pts = Array.from(activeTouches.values());
       const d = dist(pts[0].x, pts[0].y, pts[1].x, pts[1].y);
+      const cx = (pts[0].x + pts[1].x) * 0.5;
+      const cy = (pts[0].y + pts[1].y) * 0.5;
+      if (lastPinchCenter) {
+        camera.panByScreen(cx - lastPinchCenter.x, cy - lastPinchCenter.y);
+      }
       if (lastPinchDist && d > 10) {
-        const cx = (pts[0].x + pts[1].x) * 0.5;
-        const cy = (pts[0].y + pts[1].y) * 0.5;
         camera.zoomAt(cx, cy, d / lastPinchDist);
       }
       lastPinchDist = d;
+      lastPinchCenter = { x: cx, y: cy };
       return;
     }
 
@@ -1014,7 +1076,10 @@ function initInput() {
 
   canvas.addEventListener('pointerup', (e) => {
     activeTouches.delete(e.pointerId);
-    if (activeTouches.size < 2) lastPinchDist = null;
+    if (activeTouches.size < 2) {
+      lastPinchDist = null;
+      lastPinchCenter = null;
+    }
 
     if (uiState.isPanning) {
       uiState.isPanning = false;
@@ -1043,6 +1108,7 @@ function initInput() {
       uiState.curveStage = 0;
       uiState.curveCtrl = null;
       uiState.snappedAngleDeg = null;
+      el.moreMenuPop.classList.add('hidden');
       clearSelection();
       updateBuildHint();
     } else if (e.key === '1') setTool('straight');
@@ -1051,6 +1117,7 @@ function initInput() {
     else if (e.key.toLowerCase() === 'v') setTool('select');
     else if (e.key.toLowerCase() === 'x') setTool('delete');
     else if (e.key.toLowerCase() === 'h') setTool('pan');
+    else if (e.key.toLowerCase() === 'p') setPropsOpen(!uiState.propsOpen);
     else if (e.key.toLowerCase() === 'g') {
       uiState.showGrid = !uiState.showGrid;
       el.btnGrid.classList.toggle('active', uiState.showGrid);
@@ -1122,7 +1189,7 @@ function loop(now) {
     fpsTimer += dt;
     statsTimer += dt;
     if (fpsTimer >= 0.5) {
-      el.statFps.textContent = Math.round(fpsFrames / fpsTimer);
+      el.statFps.textContent = `${Math.round(fpsFrames / fpsTimer)} fps`;
       fpsFrames = 0;
       fpsTimer = 0;
     }

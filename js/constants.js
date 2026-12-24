@@ -263,20 +263,22 @@ export const REGION_PRESETS = [
 ];
 
 export const TERRAIN_COLORS = {
-  grassBase: '#9bc678',
-  grassAlt: '#8fbd6e',
-  forest: '#4b8c52',
-  forestDark: '#3b7341',
-  park: '#7dbb69',
-  farmland: '#c6db73',
-  farmlandStripe: '#b3ca60',
-  water: '#51a4cf',
-  waterDeep: '#3b8ab8',
-  coastSand: '#e2d7a7',
-  hillLight: '#a9bf7e',
-  hillMid: '#92aa6a',
-  hillHigh: '#7f965d',
-  contourLine: 'rgba(65, 84, 48, 0.22)',
+  grassBase: '#cfe3be',
+  grassAlt: '#c6ddb4',
+  villageLand: '#dfe8d5',
+  forest: '#96c78c',
+  forestDark: '#7eb675',
+  park: '#b8dfa9',
+  farmland: '#dce8a8',
+  farmlandStripe: '#cedb95',
+  water: '#8ac5de',
+  waterDeep: '#74b6d4',
+  waterEdge: '#66a4c2',
+  coastSand: '#efe4bc',
+  hillLight: '#c4d8b0',
+  hillMid: '#b5cc9f',
+  hillHigh: '#a4be8d',
+  contourLine: 'rgba(84, 108, 72, 0.22)',
 };
 
 // Camera bounds (pixels per meter)
