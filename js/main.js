@@ -641,11 +641,35 @@ function initGameUI() {
     syncPropsPanel();
   });
 
-  // Node / Junction props
-  el.propSignalMode.addEventListener('change', () => {
+  // Node / Junction props (Otomatis, Manual, Bebas)
+  el.propSignalModeGroup.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const node = roadGraph.nodes.get(uiState.selectedNodeId);
+      if (!node) return;
+      node.signalMode = btn.dataset.mode;
+      node.pendingPhase = null;
+      node.signalTimer = 0;
+      if (node.signalMode !== 'auto') node.signalState = 'green';
+      syncPropsPanel();
+      showToast(
+        node.signalMode === 'auto'
+          ? 'Lampu lalu lintas: Otomatis'
+          : node.signalMode === 'manual'
+            ? 'Lampu lalu lintas: Manual (pilih fase)'
+            : 'Persimpangan: Prioritas / Tanpa Lampu'
+      );
+    });
+  });
+  document.getElementById('btn-green-dec').addEventListener('click', () => {
     const node = roadGraph.nodes.get(uiState.selectedNodeId);
     if (!node) return;
-    node.signalMode = el.propSignalMode.value;
+    node.signalGreenSec = Math.max(5, (node.signalGreenSec || 9) - 1);
+    syncPropsPanel();
+  });
+  document.getElementById('btn-green-inc').addEventListener('click', () => {
+    const node = roadGraph.nodes.get(uiState.selectedNodeId);
+    if (!node) return;
+    node.signalGreenSec = Math.min(20, (node.signalGreenSec || 9) + 1);
     syncPropsPanel();
   });
   el.btnNextPhase.addEventListener('click', () => {
@@ -653,8 +677,9 @@ function initGameUI() {
     if (!node) return;
     const phases = roadGraph.getJunctionPhases(node.id);
     if (phases.length > 0) {
-      node.signalPhase = (node.signalPhase + 1) % phases.length;
-      node.signalState = 'green';
+      const base = node.pendingPhase !== null && node.pendingPhase !== undefined ? node.pendingPhase : node.signalPhase;
+      roadGraph.requestManualPhase(node.id, (base + 1) % phases.length);
+      syncPropsPanel();
     }
   });
   el.propNodeElev.querySelectorAll('button').forEach((btn) => {

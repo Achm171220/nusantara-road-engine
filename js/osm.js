@@ -7,7 +7,6 @@ import { createRNG, pointInPolygon } from './geometry.js';
 const METERS_PER_DEG_LAT = 111320;
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
   'https://lz4.overpass-api.de/api/interpreter',
 ];
 
