@@ -129,8 +129,11 @@ const el = {
   propRbRadius: document.getElementById('prop-rb-radius'),
   propRbLanes: document.getElementById('prop-rb-lanes'),
   nodeDegreeVal: document.getElementById('node-degree-val'),
-  propSignalMode: document.getElementById('prop-signal-mode'),
+  propSignalModeGroup: document.getElementById('prop-signal-mode-group'),
+  autoSignalRow: document.getElementById('auto-signal-row'),
+  propGreenSec: document.getElementById('prop-green-sec'),
   manualPhaseRow: document.getElementById('manual-phase-row'),
+  manualPhaseChips: document.getElementById('manual-phase-chips'),
   btnNextPhase: document.getElementById('btn-next-phase'),
   propNodeElev: document.getElementById('prop-node-elev'),
   btnDeleteNode: document.getElementById('btn-delete-node'),
@@ -776,10 +779,33 @@ function syncPropsPanel() {
   if (showNode) {
     const node = roadGraph.nodes.get(uiState.selectedNodeId);
     if (!node) return;
-    el.propsTitle.textContent = 'Properti Simpul / Persimpangan';
-    el.nodeDegreeVal.textContent = `${roadGraph.getNodeDegree(node.id)} ruas`;
-    el.propSignalMode.value = node.signalMode || 'auto';
-    el.manualPhaseRow.classList.toggle('hidden', node.signalMode !== 'manual');
+    const deg = roadGraph.getNodeDegree(node.id);
+    const phases = roadGraph.getJunctionPhases(node.id);
+    const mode = node.signalMode || 'auto';
+    el.propsTitle.textContent = 'Properti Simpul / Lampu Lalin';
+    el.nodeDegreeVal.textContent = phases.length >= 2 ? `${deg} ruas · ${phases.length} fase` : `${deg} ruas`;
+    el.propSignalModeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+    el.autoSignalRow.classList.toggle('hidden', mode !== 'auto' || phases.length < 2);
+    el.propGreenSec.textContent = `${node.signalGreenSec || 9} dtk`;
+    el.manualPhaseRow.classList.toggle('hidden', mode !== 'manual' || phases.length < 2);
+
+    if (mode === 'manual' && phases.length >= 2) {
+      el.manualPhaseChips.innerHTML = '';
+      const activeIdx = node.pendingPhase !== null && node.pendingPhase !== undefined ? node.pendingPhase : node.signalPhase % phases.length;
+      phases.forEach((_, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = `F${idx + 1}`;
+        b.title = `Aktifkan Hijau Fase ${idx + 1}`;
+        b.classList.toggle('active', idx === activeIdx);
+        b.addEventListener('click', () => {
+          roadGraph.requestManualPhase(node.id, idx);
+          syncPropsPanel();
+        });
+        el.manualPhaseChips.appendChild(b);
+      });
+    }
+
     el.propNodeElev.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.elev) === (node.elevation || 0)));
     return;
   }

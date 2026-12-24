@@ -494,12 +494,169 @@ export class GameRenderer {
     }
   }
 
+  _buildJunctionInfo(roadGraph, node, connected, elevation) {
+    let maxCarriage = 8;
+    let matchColor = '#464d52';
+    let hasSidewalk = false;
+    for (const s of connected) {
+      const sp = computeRoadGeometrySpec(s);
+      if (sp.carriagewayW >= maxCarriage || s.isRoundabout) {
+        if (sp.carriagewayW >= maxCarriage) maxCarriage = sp.carriagewayW;
+        matchColor = elevation < 0 ? '#2b3237' : (ROAD_TYPES[s.type] || ROAD_TYPES.local).asphalt;
+      }
+      if (s.sidewalk) hasSidewalk = true;
+    }
+
+    const arms = connected.map((s) => {
+      const isStart = s.n0 === node.id;
+      const tan = quadTangent(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.03 : 0.97);
+      const dir = isStart ? tan : { x: -tan.x, y: -tan.y };
+      const angle = Math.atan2(dir.y, dir.x);
+      const sp = computeRoadGeometrySpec(s);
+      return {
+        seg: s,
+        dir,
+        norm: { x: -dir.y, y: dir.x },
+        angle,
+        halfC: sp.carriagewayW * 0.5,
+        halfP: sp.pavedW * 0.5,
+        halfT: sp.totalW * 0.5,
+        isStart,
+        isRoundabout: Boolean(s.isRoundabout),
+      };
+    });
+    arms.sort((a, b) => a.angle - b.angle);
+
+    const apronR = maxCarriage * 0.56;
+    const baseSetback = node.roundaboutId
+      ? Math.max(apronR + 2.2, maxCarriage * 0.65)
+      : Math.max(apronR + 2.8, maxCarriage * 0.72);
+
+    for (const a of arms) {
+      a.setback = a.isRoundabout ? Math.min(baseSetback, 7.5) : baseSetback;
+    }
+
+    for (let i = 0; i < arms.length; i++) {
+      const a = arms[i];
+      const b = arms[(i + 1) % arms.length];
+      let delta = b.angle - a.angle;
+      if (delta <= 0) delta += Math.PI * 2;
+      if (delta < 1.35 && !(a.isRoundabout && b.isRoundabout)) {
+        const halfAng = Math.max(0.28, delta * 0.5);
+        const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) * 0.88 + 2.4;
+        const clamped = Math.min(baseSetback * 1.85, minNeeded);
+        if (!a.isRoundabout) a.setback = Math.max(a.setback, clamped);
+        if (!b.isRoundabout) b.setback = Math.max(b.setback, clamped);
+      }
+    }
+
+    return {
+      node,
+      arms,
+      maxCarriage,
+      matchColor,
+      hasSidewalk,
+      isRoundaboutNode: Boolean(node.roundaboutId),
+      isSignalized: !node.roundaboutId && node.signalMode !== 'priority' && connected.length >= 3,
+    };
+  }
+
+  _traceJunctionFilletPoly(ctx, jInfo, widthKey) {
+    const { node, arms } = jInfo;
+    ctx.beginPath();
+    for (let i = 0; i < arms.length; i++) {
+      const a = arms[i];
+      const b = arms[(i + 1) % arms.length];
+      const hwA = a[widthKey];
+      const hwB = b[widthKey];
+      let delta = b.angle - a.angle;
+      if (delta <= 0) delta += Math.PI * 2;
+
+      const pA = {
+        x: node.x + a.dir.x * a.setback + a.norm.x * hwA,
+        y: node.y + a.dir.y * a.setback + a.norm.y * hwA,
+      };
+      const pB = {
+        x: node.x + b.dir.x * b.setback - b.norm.x * hwB,
+        y: node.y + b.dir.y * b.setback - b.norm.y * hwB,
+      };
+
+      if (i === 0) ctx.moveTo(pA.x, pA.y);
+      else ctx.lineTo(pA.x, pA.y);
+
+      if (Math.abs(delta - Math.PI) < 0.24) {
+        ctx.lineTo(pB.x, pB.y);
+      } else {
+        const ctrlPt = this._computeCurbFilletCtrl(pA, a.dir, pB, b.dir, node, Math.max(a.setback, b.setback));
+        ctx.quadraticCurveTo(ctrlPt.x, ctrlPt.y, pB.x, pB.y);
+      }
+    }
+    ctx.closePath();
+  }
+
+  _drawJunctionEdgeCurves(ctx, jInfo) {
+    const { node, arms } = jInfo;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(236, 240, 237, 0.88)';
+    ctx.lineWidth = 0.35;
+    for (let i = 0; i < arms.length; i++) {
+      const a = arms[i];
+      const b = arms[(i + 1) % arms.length];
+      // Skip inner roundabout curb edge (central island sits flush there)
+      if (a.isRoundabout && b.isRoundabout) continue;
+      let delta = b.angle - a.angle;
+      if (delta <= 0) delta += Math.PI * 2;
+
+      const pA = {
+        x: node.x + a.dir.x * a.setback + a.norm.x * a.halfC,
+        y: node.y + a.dir.y * a.setback + a.norm.y * a.halfC,
+      };
+      const pB = {
+        x: node.x + b.dir.x * b.setback - b.norm.x * b.halfC,
+        y: node.y + b.dir.y * b.setback - b.norm.y * b.halfC,
+      };
+
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      if (Math.abs(delta - Math.PI) < 0.24) {
+        ctx.lineTo(pB.x, pB.y);
+      } else {
+        const ctrlPt = this._computeCurbFilletCtrl(pA, a.dir, pB, b.dir, node, Math.max(a.setback, b.setback));
+        ctx.quadraticCurveTo(ctrlPt.x, ctrlPt.y, pB.x, pB.y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   _drawRoadLayer(ctx, roadGraph, elevation, uiState) {
     const segs = [];
     for (const seg of roadGraph.segments.values()) {
       if ((seg.elevation || 0) === elevation) segs.push(seg);
     }
     if (segs.length === 0) return;
+
+    // Precompute unified junction & roundabout connection geometry + exact marking trims
+    const junctions = [];
+    const bendNodes = [];
+    const trimDistByEnd = new Map();
+
+    for (const node of roadGraph.nodes.values()) {
+      if ((node.elevation || 0) !== elevation) continue;
+      const connected = roadGraph.getNodeSegments(node.id).filter((s) => (s.elevation || 0) === elevation);
+      if (connected.length >= 3) {
+        const jInfo = this._buildJunctionInfo(roadGraph, node, connected, elevation);
+        junctions.push(jInfo);
+        for (const arm of jInfo.arms) {
+          if (!arm.isRoundabout) {
+            const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
+            trimDistByEnd.set(key, arm.setback);
+          }
+        }
+      } else if (connected.length === 2 && !node.roundaboutId) {
+        bendNodes.push({ node, connected });
+      }
+    }
 
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -523,7 +680,7 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Pass 1: Sidewalks & outer curbs (also fills junction aprons seamlessly!)
+    // PASS 1: Unified Sidewalks & Curbs (all segments + all junction fillets together -> zero seams!)
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
@@ -536,8 +693,16 @@ export class GameRenderer {
       ctx.lineWidth = spec.totalW + (seg.barrier ? 1.4 : 0);
       ctx.stroke();
     }
+    if (elevation >= 0) {
+      for (const jInfo of junctions) {
+        if (!jInfo.hasSidewalk) continue;
+        this._traceJunctionFilletPoly(ctx, jInfo, 'halfT');
+        ctx.fillStyle = '#c7ccc7';
+        ctx.fill();
+      }
+    }
 
-    // Pass 2: Paved shoulder / outer edge base
+    // PASS 2: Unified Asphalt Surface (segments + junction fillets + bend caps -> completely seamless!)
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
@@ -551,8 +716,39 @@ export class GameRenderer {
       ctx.lineWidth = spec.pavedW;
       ctx.stroke();
     }
+    for (const jInfo of junctions) {
+      this._traceJunctionFilletPoly(ctx, jInfo, 'halfP');
+      ctx.fillStyle = jInfo.matchColor;
+      ctx.fill();
+      if (this.asphaltPattern) {
+        ctx.fillStyle = this.asphaltPattern;
+        ctx.fill();
+      }
+    }
+    for (const { node, connected } of bendNodes) {
+      const dirs = connected.map((s) => {
+        const isStart = s.n0 === node.id;
+        const t = quadTangent(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.05 : 0.95);
+        return isStart ? t : { x: -t.x, y: -t.y };
+      });
+      const dot = Math.max(-1, Math.min(1, dirs[0].x * dirs[1].x + dirs[0].y * dirs[1].y));
+      if (Math.acos(dot) > Math.PI - 0.25) continue;
+      let maxP = 8;
+      let col = '#464d52';
+      for (const s of connected) {
+        const sp = computeRoadGeometrySpec(s);
+        if (sp.pavedW >= maxP) {
+          maxP = sp.pavedW;
+          col = elevation < 0 ? '#2b3237' : (ROAD_TYPES[s.type] || ROAD_TYPES.local).asphalt;
+        }
+      }
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, maxP * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // Pass 3: Subtle asphalt texture overlay & selection glow
+    // PASS 3: Subtle asphalt grain & selection highlight
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
@@ -561,13 +757,11 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.moveTo(n0.x, n0.y);
       ctx.quadraticCurveTo(seg.ctrl.x, seg.ctrl.y, n1.x, n1.y);
-
       if (this.asphaltPattern) {
         ctx.strokeStyle = this.asphaltPattern;
         ctx.lineWidth = spec.pavedW;
         ctx.stroke();
       }
-
       if (uiState.selectedSegId === seg.id) {
         ctx.strokeStyle = 'rgba(70, 204, 144, 0.36)';
         ctx.lineWidth = spec.totalW + 4;
@@ -579,157 +773,68 @@ export class GameRenderer {
       }
     }
 
-    // Pass 4: Road markings (edge lines, lane dividers, median, directional arrows, zebra)
+    // PASS 4: Road markings trimmed cleanly at junction & roundabout mouths!
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
-      this._drawSegmentMarkings(ctx, roadGraph, seg, n0, n1);
+      const trimS = trimDistByEnd.get(`${seg.id}_s`) || 0;
+      const trimE = trimDistByEnd.get(`${seg.id}_e`) || 0;
+      this._drawSegmentMarkings(ctx, roadGraph, seg, n0, n1, trimS, trimE);
     }
 
-    // Pass 5: Smooth junction aprons & corner caps (eliminates jagged spikes on bends & intersections)
-    for (const node of roadGraph.nodes.values()) {
-      if ((node.elevation || 0) !== elevation) continue;
-      const connected = roadGraph.getNodeSegments(node.id).filter((s) => (s.elevation || 0) === elevation);
-      if (connected.length < 2 || node.roundaboutId) continue;
+    // PASS 5: Unified Junction Markings (curved corner edge lines, Yellow Box, Zebra/Stop, Roundabout Yield)
+    for (const jInfo of junctions) {
+      // Crisp curved white outer edge lines seamlessly connecting approach edges around every corner
+      this._drawJunctionEdgeCurves(ctx, jInfo);
 
-      let maxCarriage = 8;
-      let matchColor = '#464d52';
-      let hasSidewalk = false;
-      for (const s of connected) {
-        const sp = computeRoadGeometrySpec(s);
-        if (sp.carriagewayW >= maxCarriage) {
-          maxCarriage = sp.carriagewayW;
-          matchColor = elevation < 0 ? '#2b3237' : (ROAD_TYPES[s.type] || ROAD_TYPES.local).asphalt;
+      if (jInfo.isRoundaboutNode) {
+        // Draw clean dashed Give Way / Yield line on non-roundabout approach entries
+        for (const arm of jInfo.arms) {
+          if (arm.isRoundabout) continue;
+          this._drawYieldLineAtRoundabout(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 0.8);
         }
-        if (s.sidewalk) hasSidewalk = true;
-      }
-
-      if (connected.length === 2) {
-        // Compute angle between the two segments at this node; skip straight continuations
-        const dirs = connected.map((s) => {
-          const isStart = s.n0 === node.id;
-          const t = quadTangent(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.05 : 0.95);
-          return isStart ? t : { x: -t.x, y: -t.y };
-        });
-        const dot = Math.max(-1, Math.min(1, dirs[0].x * dirs[1].x + dirs[0].y * dirs[1].y));
-        const angleBetween = Math.acos(dot); // PI = straight line
-        if (angleBetween > Math.PI - 0.28) continue;
-
-        ctx.fillStyle = matchColor;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, maxCarriage * 0.5, 0, Math.PI * 2);
-        ctx.fill();
         continue;
       }
 
-      // True intersection (degree >= 3): smooth curved corner fillets + Yellow Box + Zebra Cross + Stop Line
-      const isSignalized = !node.roundaboutId && node.signalMode !== 'priority' && connected.length >= 3;
-      const apronR = maxCarriage * 0.56;
-
-      // Sort arms counter-clockwise around the node to build smooth curved curb fillets between every pair
-      const arms = connected.map((s) => {
-        const isStart = s.n0 === node.id;
-        const pNear = quadPoint(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.08 : 0.92);
-        const tan = quadTangent(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.03 : 0.97);
-        const dir = isStart ? tan : { x: -tan.x, y: -tan.y };
-        const angle = Math.atan2(dir.y, dir.x);
-        const sp = computeRoadGeometrySpec(s);
-        return {
-          seg: s,
-          dir,
-          norm: { x: -dir.y, y: dir.x }, // right normal facing away from node
-          angle,
-          halfC: sp.carriagewayW * 0.5,
-          halfT: sp.totalW * 0.5,
-          pNear,
-          isStart,
-        };
-      });
-      arms.sort((a, b) => a.angle - b.angle);
-
-      // Compute adaptive setback distance per arm based on adjacent corner angles (perfect Y, T, X shapes!)
-      const baseSetback = Math.max(apronR + 2.8, maxCarriage * 0.72);
-      for (const a of arms) a.setback = baseSetback;
-
-      for (let i = 0; i < arms.length; i++) {
-        const a = arms[i];
-        const b = arms[(i + 1) % arms.length];
-        let delta = b.angle - a.angle;
-        if (delta <= 0) delta += Math.PI * 2;
-        if (delta < 1.35) {
-          // Acute corner (e.g. Y-junction): push setback out gently so curbs curve cleanly without spikes
-          const halfAng = Math.max(0.28, delta * 0.5);
-          const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) * 0.9 + 2.5;
-          const clamped = Math.min(baseSetback * 1.9, minNeeded);
-          a.setback = Math.max(a.setback, clamped);
-          b.setback = Math.max(b.setback, clamped);
-        }
+      if (jInfo.isSignalized && elevation >= 0) {
+        this._drawYellowBoxJunction(ctx, jInfo.node, jInfo.arms, jInfo.maxCarriage);
       }
 
-      const traceFilletPoly = (useTotalWidth) => {
-        ctx.beginPath();
-        for (let i = 0; i < arms.length; i++) {
-          const a = arms[i];
-          const b = arms[(i + 1) % arms.length];
-          const hwA = useTotalWidth ? a.halfT : a.halfC;
-          const hwB = useTotalWidth ? b.halfT : b.halfC;
-          let delta = b.angle - a.angle;
-          if (delta <= 0) delta += Math.PI * 2;
-
-          // Edge leaving arm A on its right side (+norm) toward arm B's left side (-norm)
-          const pA = {
-            x: node.x + a.dir.x * a.setback + a.norm.x * hwA,
-            y: node.y + a.dir.y * a.setback + a.norm.y * hwA,
-          };
-          const pB = {
-            x: node.x + b.dir.x * b.setback - b.norm.x * hwB,
-            y: node.y + b.dir.y * b.setback - b.norm.y * hwB,
-          };
-
-          if (i === 0) ctx.moveTo(pA.x, pA.y);
-          else ctx.lineTo(pA.x, pA.y);
-
-          // Opposing arms (~180°, e.g., flat back of a T-junction): clean straight curb edge!
-          if (Math.abs(delta - Math.PI) < 0.24) {
-            ctx.lineTo(pB.x, pB.y);
-          } else {
-            const ctrlPt = this._computeCurbFilletCtrl(pA, a.dir, pB, b.dir, node, Math.max(a.setback, b.setback));
-            ctx.quadraticCurveTo(ctrlPt.x, ctrlPt.y, pB.x, pB.y);
-          }
-        }
-        ctx.closePath();
-      };
-
-      // Outer rounded sidewalk apron (follows curved curb fillets)
-      if (hasSidewalk && elevation >= 0) {
-        traceFilletPoly(true);
-        ctx.fillStyle = '#c7ccc7';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(85, 96, 88, 0.24)';
-        ctx.lineWidth = 0.6;
-        ctx.stroke();
-      }
-
-      // Main asphalt junction polygon with smooth curved corners
-      traceFilletPoly(false);
-      ctx.fillStyle = matchColor;
-      ctx.fill();
-      if (this.asphaltPattern) {
-        ctx.fillStyle = this.asphaltPattern;
-        ctx.fill();
-      }
-
-      // Authentic Indonesian Yellow Box Junction inside signalized intersections
-      if (isSignalized && elevation >= 0) {
-        this._drawYellowBoxJunction(ctx, node, arms, maxCarriage);
-      }
-
-      // Crisp Zebra Crossings & Stop Lines (garis berhenti) aligned cleanly outside each arm's setback
-      for (const arm of arms) {
-        this._drawZebraAtNode(ctx, roadGraph, arm.seg, node, arm.setback + 1.8, isSignalized);
+      for (const arm of jInfo.arms) {
+        this._drawZebraAtNode(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 1.8, jInfo.isSignalized);
       }
     }
+  }
+
+  _drawYieldLineAtRoundabout(ctx, roadGraph, seg, node, distFromCenter) {
+    const n0 = roadGraph.nodes.get(seg.n0);
+    const n1 = roadGraph.nodes.get(seg.n1);
+    if (!n0 || !n1) return;
+    const spec = computeRoadGeometrySpec(seg);
+    const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+    const isStart = seg.n0 === node.id;
+    const t = isStart ? Math.min(0.35, distFromCenter / segLen) : Math.max(0.65, 1 - distFromCenter / segLen);
+    const p = quadPoint(n0, seg.ctrl, n1, t);
+    const tan = quadTangent(n0, seg.ctrl, n1, t);
+    const outAngle = isStart ? Math.atan2(tan.y, tan.x) : Math.atan2(-tan.y, -tan.x);
+
+    const inLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === -1 : l.dir === 1));
+    if (inLanes.length === 0) return;
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(outAngle);
+    ctx.strokeStyle = 'rgba(248, 250, 248, 0.92)';
+    ctx.lineWidth = 0.65;
+    ctx.setLineDash([1.1, 0.9]);
+    const yMin = Math.min(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) - l.width * 0.46));
+    const yMax = Math.max(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) + l.width * 0.46));
+    ctx.beginPath();
+    ctx.moveTo(0.4, yMin);
+    ctx.lineTo(0.4, yMax);
+    ctx.stroke();
+    ctx.restore();
   }
 
   _computeCurbFilletCtrl(pA, dirA, pB, dirB, node, maxReach) {
@@ -862,16 +967,22 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  _drawSegmentMarkings(ctx, roadGraph, seg, n0, n1) {
+  _drawSegmentMarkings(ctx, roadGraph, seg, n0, n1, trimStartMeters = 0, trimEndMeters = 0) {
     const spec = computeRoadGeometrySpec(seg);
     const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
     const steps = adaptiveQuadSteps(n0, seg.ctrl, n1, 22, 64);
 
+    // Compute exact normalized [tStart, tEnd] so markings stop cleanly at intersection/roundabout mouths
+    const approxLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+    const tStart = seg.isRoundabout ? 0 : Math.min(0.42, trimStartMeters / approxLen);
+    const tEnd = seg.isRoundabout ? 1 : Math.max(tStart + 0.04, 1 - Math.min(0.42, trimEndMeters / approxLen));
+
     const drawOffsetCurve = (offset, style, width, dash = []) => {
+      if (tEnd <= tStart + 0.01) return;
       ctx.save();
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
+        const t = tStart + ((tEnd - tStart) * i) / steps;
         const p = quadPoint(n0, seg.ctrl, n1, t);
         const n = quadNormal(n0, seg.ctrl, n1, t);
         const x = p.x + n.x * offset;

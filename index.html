@@ -322,20 +322,31 @@
       <!-- Junction / Traffic light settings -->
       <div id="props-node-section" class="hidden">
         <div class="prop-row">
-          <span class="prop-label">Status Simpul</span>
-          <span id="node-degree-val" class="mono-tag">4 ruas</span>
+          <span class="prop-label">Persimpangan</span>
+          <span id="node-degree-val" class="mono-tag">4 ruas · 4 fase</span>
         </div>
         <div class="prop-row">
-          <span class="prop-label">Pengaturan Arus</span>
-          <select id="prop-signal-mode" class="prop-select">
-            <option value="auto">Lampu Otomatis</option>
-            <option value="manual">Lampu Manual</option>
-            <option value="priority">Prioritas / Tanpa Lampu</option>
-          </select>
+          <span class="prop-label">Mode Lampu</span>
+          <div class="segmented" id="prop-signal-mode-group">
+            <button type="button" class="seg-btn active" data-mode="auto">Otomatis</button>
+            <button type="button" class="seg-btn" data-mode="manual">Manual</button>
+            <button type="button" class="seg-btn" data-mode="priority">Bebas</button>
+          </div>
         </div>
-        <div id="manual-phase-row" class="prop-row hidden">
-          <span class="prop-label">Fase Aktif</span>
-          <button id="btn-next-phase" class="btn btn-secondary btn-sm" type="button">Ganti Fase Hijau</button>
+        <div id="auto-signal-row" class="prop-row">
+          <span class="prop-label">Durasi Hijau</span>
+          <div class="stepper">
+            <button id="btn-green-dec" class="step-btn" type="button">−</button>
+            <span id="prop-green-sec" class="step-val">9 dtk</span>
+            <button id="btn-green-inc" class="step-btn" type="button">+</button>
+          </div>
+        </div>
+        <div id="manual-phase-row" class="prop-lane-preview hidden">
+          <div class="prop-row">
+            <span class="prop-label">Pilih Fase Hijau</span>
+            <button id="btn-next-phase" class="btn btn-secondary btn-sm" type="button">Putar Fase ↻</button>
+          </div>
+          <div id="manual-phase-chips" class="lane-quick-chips"></div>
         </div>
         <div class="prop-row">
           <span class="prop-label">Elevasi Simpul</span>

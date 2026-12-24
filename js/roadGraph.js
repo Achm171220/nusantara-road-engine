@@ -640,46 +640,52 @@ export class RoadGraph {
     return { type: 'free', x, y };
   }
 
-  // Determine how many signal phases a junction has based on connected approach angles
+  /**
+   * Build protected clockwise APILL phases (1 dedicated phase per incoming approach arm).
+   * Automatically adapts to 3-way (T/Y), 4-way (X), 5-way+, and ignores strictly outgoing one-way arms.
+   * Zero opposing-turn conflicts -> eliminates intersection stacking completely!
+   */
   getJunctionPhases(nodeId) {
     const segs = this.getNodeSegments(nodeId);
     if (segs.length <= 2) return [];
     const node = this.nodes.get(nodeId);
     if (!node) return [];
 
-    // Group roughly opposing approaches (within 35 deg of 180 deg) into same green phase
-    const approaches = segs.map((seg) => {
+    const incomingArms = [];
+    for (const seg of segs) {
       const isStart = seg.n0 === nodeId;
+      const spec = computeRoadGeometrySpec(seg);
+      // Does this segment have at least one lane entering this node?
+      const hasIncoming = spec.laneOffsets.some((l) => (isStart ? l.dir === -1 : l.dir === 1));
+      if (!hasIncoming) continue;
+
       const p = quadPoint(
         this.nodes.get(seg.n0),
         seg.ctrl,
         this.nodes.get(seg.n1),
-        isStart ? 0.12 : 0.88
+        isStart ? 0.14 : 0.86
       );
-      return {
-        segId: seg.id,
-        angle: Math.atan2(p.y - node.y, p.x - node.x),
-      };
-    });
-
-    const groups = [];
-    const used = new Set();
-    for (let i = 0; i < approaches.length; i++) {
-      if (used.has(i)) continue;
-      const group = [approaches[i].segId];
-      used.add(i);
-      for (let j = i + 1; j < approaches.length; j++) {
-        if (used.has(j)) continue;
-        let diff = Math.abs(approaches[i].angle - approaches[j].angle);
-        if (diff > Math.PI) diff = Math.PI * 2 - diff;
-        if (Math.abs(diff - Math.PI) < 0.65) {
-          group.push(approaches[j].segId);
-          used.add(j);
-        }
-      }
-      groups.push(group);
+      let angle = Math.atan2(p.y - node.y, p.x - node.x); // -PI..PI (North = -PI/2)
+      if (angle < -Math.PI * 0.5) angle += Math.PI * 2; // sort clockwise starting from North
+      incomingArms.push({ segId: seg.id, angle });
     }
-    return groups;
+
+    incomingArms.sort((a, b) => a.angle - b.angle);
+    return incomingArms.map((a) => [a.segId]);
+  }
+
+  requestManualPhase(nodeId, targetPhaseIdx) {
+    const node = this.nodes.get(nodeId);
+    if (!node) return;
+    const phases = this.getJunctionPhases(nodeId);
+    if (phases.length < 2) return;
+    const target = ((targetPhaseIdx % phases.length) + phases.length) % phases.length;
+    if (target === node.signalPhase && node.signalState === 'green') return;
+    node.pendingPhase = target;
+    if (node.signalState === 'green') {
+      node.signalState = 'yellow';
+      node.signalTimer = 0;
+    }
   }
 
   updateTrafficLights(dt, demandByNode = null) {
@@ -687,26 +693,43 @@ export class RoadGraph {
       const deg = this.getNodeDegree(node.id);
       if (deg < 3 || node.signalMode === 'priority' || node.roundaboutId) {
         node.signalState = 'green';
+        node.pendingPhase = null;
         continue;
       }
       const phases = this.getJunctionPhases(node.id);
       if (phases.length < 2) {
         node.signalState = 'green';
+        node.pendingPhase = null;
         continue;
       }
       node.signalPhase = node.signalPhase % phases.length;
+
+      const demand = demandByNode ? demandByNode.get(node.id) : null;
+      const boxOccupied = Boolean(demand && demand.boxOccupied);
+
+      // Manual mode: holds active green indefinitely, transitions safely via yellow -> allred when user switches phase
       if (node.signalMode === 'manual') {
-        node.signalState = 'green';
+        if (node.pendingPhase !== null && node.pendingPhase !== undefined) {
+          node.signalTimer += dt;
+          if (node.signalState === 'yellow' && node.signalTimer >= 1.6) {
+            node.signalState = 'allred';
+            node.signalTimer = 0;
+          } else if (node.signalState === 'allred' && ((!boxOccupied && node.signalTimer >= 0.7) || node.signalTimer >= 2.6)) {
+            node.signalPhase = node.pendingPhase % phases.length;
+            node.pendingPhase = null;
+            node.signalState = 'green';
+            node.signalTimer = 0;
+          }
+        } else {
+          node.signalState = 'green';
+        }
         continue;
       }
 
-      // Compute demand (queued/approaching vehicles per phase) if supplied by simulation
-      const demand = demandByNode ? demandByNode.get(node.id) : null;
+      // Automatic adaptive APILL mode
       let activeDemand = 0;
       let otherDemand = 0;
-      let boxOccupied = false;
       if (demand) {
-        boxOccupied = Boolean(demand.boxOccupied);
         for (let pi = 0; pi < phases.length; pi++) {
           let sum = 0;
           for (const segId of phases[pi]) sum += demand.bySeg.get(segId) || 0;
@@ -715,15 +738,16 @@ export class RoadGraph {
         }
       }
 
-      // Scale base green duration slightly by phase count (fewer arms -> snappier cycles)
-      const baseGreen = phases.length >= 3 ? SIGNAL_GREEN_TIME * 0.85 : SIGNAL_GREEN_TIME;
-      const minGreen = 4.0;
-      const maxGreen = baseGreen + 4.5;
-      const allRedDuration = Math.min(2.2, SIGNAL_ALL_RED_TIME + (deg >= 4 ? 0.55 : 0.35));
+      // Scale cycle cleanly to arm count (more arms -> brisker green per arm so wait stays fair)
+      const customGreen = node.signalGreenSec || SIGNAL_GREEN_TIME;
+      const armScale = phases.length <= 3 ? 0.92 : phases.length === 4 ? 0.78 : 0.68;
+      const baseGreen = Math.max(4.5, customGreen * armScale);
+      const minGreen = 3.2;
+      const maxGreen = baseGreen + 3.5;
+      const allRedDuration = Math.min(2.0, SIGNAL_ALL_RED_TIME + 0.45);
 
       node.signalTimer += dt;
       if (node.signalState === 'green') {
-        // Smart early switch if current phase is empty and another phase is waiting
         const emptyEarlySwitch = demand && node.signalTimer >= minGreen && activeDemand === 0 && otherDemand > 0;
         const normalEnd = node.signalTimer >= baseGreen && !(demand && activeDemand >= 2 && otherDemand <= activeDemand && node.signalTimer < maxGreen);
         if (emptyEarlySwitch || normalEnd || node.signalTimer >= maxGreen) {
@@ -734,9 +758,8 @@ export class RoadGraph {
         node.signalState = 'allred';
         node.signalTimer = 0;
       } else if (node.signalState === 'allred') {
-        // Keep all-red briefly until yellow box clears (capped at 2.8s so lights never stall)
-        if ((node.signalTimer >= allRedDuration && !boxOccupied) || node.signalTimer >= 2.8) {
-          // Pick next phase that has waiting demand, or simple round-robin
+        // Hold all-red until the yellow box is completely empty (capped at 3.2s)
+        if ((node.signalTimer >= allRedDuration && !boxOccupied) || node.signalTimer >= 3.2) {
           let nextPhase = (node.signalPhase + 1) % phases.length;
           if (demand && otherDemand > 0) {
             for (let step = 1; step < phases.length; step++) {
