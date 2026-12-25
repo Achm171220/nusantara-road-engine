@@ -250,39 +250,49 @@ export const VEHICLE_TYPES = {
 };
 
 export const REGION_PRESETS = [
-  { id: 'ubud', name: 'Ubud, Bali', lat: -8.5069, lon: 115.2625, biome: 'highland_rice', size: 2400 },
-  { id: 'bandung', name: 'Bandung, Jawa Barat', lat: -6.9175, lon: 107.6191, biome: 'basin_river', size: 2400 },
-  { id: 'yogyakarta', name: 'Yogyakarta', lat: -7.7956, lon: 110.3695, biome: 'volcanic_plain', size: 2400 },
-  { id: 'jakarta', name: 'Jakarta Selatan', lat: -6.2615, lon: 106.8106, biome: 'urban_river', size: 2400 },
-  { id: 'toba', name: 'Danau Toba, Sumut', lat: 2.6845, lon: 98.8562, biome: 'lake_coast', size: 3600 },
-  { id: 'semarang', name: 'Semarang, Jateng', lat: -6.9932, lon: 110.4203, biome: 'coastal_hills', size: 2400 },
-  { id: 'surabaya', name: 'Surabaya, Jatim', lat: -7.2575, lon: 112.7521, biome: 'delta_coast', size: 2400 },
-  { id: 'makassar', name: 'Makassar, Sulsel', lat: -5.1477, lon: 119.4327, biome: 'coastal_plain', size: 2400 },
-  { id: 'labuanbajo', name: 'Labuan Bajo, NTT', lat: -8.4964, lon: 119.8877, biome: 'coastal_islands', size: 2400 },
-  { id: 'bukittinggi', name: 'Bukittinggi, Sumbar', lat: -0.3056, lon: 100.3692, biome: 'canyon_hills', size: 2400 },
+  { id: 'jakarta', name: 'Jakarta Selatan', osmQuery: 'Kota Administrasi Jakarta Selatan, Indonesia', lat: -6.2615, lon: 106.8106, biome: 'urban_river', size: 3600 },
+  { id: 'ubud', name: 'Ubud, Bali', osmQuery: 'Kecamatan Ubud, Gianyar, Bali, Indonesia', lat: -8.5069, lon: 115.2625, biome: 'highland_rice', size: 3200 },
+  { id: 'bandung', name: 'Bandung, Jawa Barat', osmQuery: 'Kota Bandung, Jawa Barat, Indonesia', lat: -6.9175, lon: 107.6191, biome: 'basin_river', size: 3600 },
+  { id: 'yogyakarta', name: 'Yogyakarta', osmQuery: 'Kota Yogyakarta, Daerah Istimewa Yogyakarta, Indonesia', lat: -7.7956, lon: 110.3695, biome: 'volcanic_plain', size: 3200 },
+  { id: 'toba', name: 'Danau Toba, Sumut', osmQuery: 'Kabupaten Samosir, Sumatera Utara, Indonesia', lat: 2.6145, lon: 98.7862, biome: 'lake_coast', size: 3800 },
+  { id: 'semarang', name: 'Semarang, Jateng', osmQuery: 'Kota Semarang, Jawa Tengah, Indonesia', lat: -6.9932, lon: 110.4203, biome: 'coastal_hills', size: 3600 },
+  { id: 'surabaya', name: 'Surabaya, Jatim', osmQuery: 'Kota Surabaya, Jawa Timur, Indonesia', lat: -7.2575, lon: 112.7521, biome: 'delta_coast', size: 3600 },
+  { id: 'makassar', name: 'Makassar, Sulsel', osmQuery: 'Kota Makassar, Sulawesi Selatan, Indonesia', lat: -5.1477, lon: 119.4327, biome: 'coastal_plain', size: 3600 },
+  { id: 'labuanbajo', name: 'Labuan Bajo, NTT', osmQuery: 'Komodo, Manggarai Barat, Nusa Tenggara Timur, Indonesia', lat: -8.4964, lon: 119.8877, biome: 'coastal_islands', size: 3400 },
+  { id: 'bukittinggi', name: 'Bukittinggi, Sumbar', osmQuery: 'Kota Bukittinggi, Sumatera Barat, Indonesia', lat: -0.3056, lon: 100.3692, biome: 'canyon_hills', size: 3200 },
 ];
 
 export const TERRAIN_COLORS = {
+  outsideBg: '#b8c8ba',
+  outsideSea: '#9bc4d8',
+  outsideGrid: 'rgba(255, 255, 255, 0.16)',
+  boundaryHalo: 'rgba(255, 255, 255, 0.72)',
+  boundaryStroke: 'rgba(28, 86, 62, 0.78)',
   grassBase: '#cfe3be',
   grassAlt: '#c6ddb4',
-  villageLand: '#dfe8d5',
-  forest: '#96c78c',
-  forestDark: '#7eb675',
-  park: '#b8dfa9',
-  farmland: '#dce8a8',
-  farmlandStripe: '#cedb95',
-  water: '#8ac5de',
-  waterDeep: '#74b6d4',
-  waterEdge: '#66a4c2',
+  villageLand: '#dde6d2',
+  urbanLand: '#e2e5da',
+  orchard: '#aed494',
+  wetland: '#9dc9b4',
+  forest: '#8fc385',
+  forestDark: '#76b06d',
+  park: '#b4dda4',
+  farmland: '#dce8a6',
+  farmlandStripe: '#cad88d',
+  water: '#86c3dd',
+  waterDeep: '#6db2d1',
+  waterEdge: '#5e9ebb',
   coastSand: '#efe4bc',
-  hillLight: '#c4d8b0',
-  hillMid: '#b5cc9f',
-  hillHigh: '#a4be8d',
-  contourLine: 'rgba(84, 108, 72, 0.22)',
+  hillLight: '#c3d8ae',
+  hillMid: '#b4cc9d',
+  hillHigh: '#a3be8b',
+  contourLine: 'rgba(80, 106, 68, 0.24)',
+  labelText: 'rgba(34, 62, 46, 0.62)',
+  labelHalo: 'rgba(244, 248, 241, 0.75)',
 };
 
 // Camera bounds (pixels per meter)
-export const CAMERA_MIN_ZOOM = 0.22;
+export const CAMERA_MIN_ZOOM = 0.14;
 export const CAMERA_MAX_ZOOM = 6.5;
 
 // Traffic light timing (seconds)

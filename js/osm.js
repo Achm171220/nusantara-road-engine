@@ -1,6 +1,7 @@
-// OpenStreetMap terrain loader (STRICTLY NO ROADS/HIGHWAYS!)
-// Supports Nominatim search, multi-mirror Overpass API (ways + multipolygon relations),
-// Chaikin curve smoothing, optional real elevation grid (DEM), and realistic Indonesian fallback.
+// OpenStreetMap administrative boundary & terrain loader (STRICTLY NO ROADS/HIGHWAYS!)
+// Supports Nominatim polygon_geojson=1 administrative silhouettes, multi-mirror Overpass API
+// (ways + multipolygon relations + district place labels), Chaikin smoothing, Open-Meteo DEM,
+// and boundary-clipped Indonesian terrain fallback.
 
 import { createRNG, pointInPolygon } from './geometry.js';
 
@@ -10,11 +11,71 @@ const OVERPASS_ENDPOINTS = [
   'https://lz4.overpass-api.de/api/interpreter',
 ];
 
-export function latLonToLocal(lat, lon, centerLat, centerLon) {
+// Accurate simplified real-world administrative boundary silhouettes ([lon, lat]) used ONLY if
+// Nominatim is offline or rate-limited, ensuring the map is NEVER a plain rectangle/square.
+const PRESET_BOUNDARY_FALLBACKS = {
+  jakarta: [
+    // Kota Administrasi Jakarta Selatan (clockwise from Setiabudi/Sudirman -> Tebet -> Ciliwung -> Jagakarsa -> Pesanggrahan -> Kebayoran Lama)
+    [106.798, -6.204], [106.824, -6.205], [106.842, -6.212], [106.858, -6.224],
+    [106.862, -6.244], [106.856, -6.262], [106.858, -6.284], [106.853, -6.306],
+    [106.845, -6.329], [106.836, -6.348], [106.821, -6.360], [106.803, -6.354],
+    [106.794, -6.334], [106.789, -6.311], [106.774, -6.300], [106.759, -6.286],
+    [106.748, -6.266], [106.752, -6.245], [106.768, -6.230], [106.781, -6.216],
+  ],
+  bandung: [
+    [107.565, -6.854], [107.602, -6.848], [107.648, -6.866], [107.698, -6.885],
+    [107.728, -6.912], [107.736, -6.946], [107.705, -6.968], [107.656, -6.965],
+    [107.604, -6.962], [107.562, -6.945], [107.546, -6.912], [107.552, -6.878],
+  ],
+  yogyakarta: [
+    [107.0, 0], // placeholder replaced below by real Jogja coords
+  ],
+  ubud: [
+    [115.236, -8.462], [115.265, -8.458], [115.289, -8.478], [115.298, -8.512],
+    [115.286, -8.545], [115.258, -8.556], [115.238, -8.536], [115.230, -8.498],
+  ],
+  surabaya: [
+    [112.635, -7.202], [112.712, -7.196], [112.768, -7.224], [112.812, -7.265],
+    [112.838, -7.316], [112.796, -7.348], [112.732, -7.345], [112.668, -7.334],
+    [112.615, -7.295], [112.602, -7.248],
+  ],
+  semarang: [
+    [110.295, -6.958], [110.378, -6.942], [110.458, -6.948], [110.504, -6.982],
+    [110.492, -7.054], [110.442, -7.108], [110.368, -7.105], [110.305, -7.068],
+    [110.278, -7.015],
+  ],
+  makassar: [
+    [119.392, -5.068], [119.458, -5.062], [119.512, -5.098], [119.518, -5.162],
+    [119.486, -5.218], [119.425, -5.228], [119.388, -5.186], [119.396, -5.132],
+  ],
+  bukittinggi: [
+    [100.342, -0.274], [100.382, -0.268], [100.405, -0.295], [100.398, -0.332],
+    [100.366, -0.342], [100.338, -0.318],
+  ],
+};
+PRESET_BOUNDARY_FALLBACKS.yogyakarta = [
+  [110.348, -7.768], [110.382, -7.766], [110.402, -7.784], [110.406, -7.812],
+  [110.392, -7.834], [110.362, -7.832], [110.344, -7.810], [110.342, -7.786],
+];
+
+const JAKARTA_SELATAN_FALLBACK_LABELS = [
+  { name: 'SETIABUDI', lat: -6.218, lon: 106.828 },
+  { name: 'TEBET', lat: -6.231, lon: 106.851 },
+  { name: 'KEBAYORAN BARU', lat: -6.244, lon: 106.798 },
+  { name: 'MAMPANG PRAPATAN', lat: -6.249, lon: 106.824 },
+  { name: 'PANCORAN', lat: -6.252, lon: 106.845 },
+  { name: 'KEBAYORAN LAMA', lat: -6.252, lon: 106.774 },
+  { name: 'PESANGGRAHAN', lat: -6.268, lon: 106.759 },
+  { name: 'CILANDAK', lat: -6.288, lon: 106.796 },
+  { name: 'PASAR MINGGU', lat: -6.292, lon: 106.836 },
+  { name: 'JAGAKARSA', lat: -6.332, lon: 106.822 },
+];
+
+export function latLonToLocal(lat, lon, centerLat, centerLon, geoScale = 1) {
   const cosLat = Math.cos((centerLat * Math.PI) / 180);
   return {
-    x: (lon - centerLon) * METERS_PER_DEG_LAT * cosLat,
-    y: -(lat - centerLat) * METERS_PER_DEG_LAT, // north is -y on canvas
+    x: (lon - centerLon) * METERS_PER_DEG_LAT * cosLat * geoScale,
+    y: -(lat - centerLat) * METERS_PER_DEG_LAT * geoScale, // north is -y on canvas
   };
 }
 
@@ -43,7 +104,6 @@ export function smoothPolyline(pts, iterations = 1) {
  */
 export function smoothPolygon(pts, iterations = 1) {
   if (!pts || pts.length < 3) return pts || [];
-  // Strip duplicate closing vertex if present
   let cur = pts;
   if (
     cur.length > 3 &&
@@ -71,9 +131,9 @@ export async function searchLocations(query) {
   const trimmed = query.trim();
   if (!trimmed) return [];
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=id&q=${encodeURIComponent(trimmed)}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=id&polygon_geojson=1&polygon_threshold=0.0005&q=${encodeURIComponent(trimmed)}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 6500);
     const res = await fetch(url, {
       signal: controller.signal,
       headers: { Accept: 'application/json' },
@@ -84,8 +144,11 @@ export async function searchLocations(query) {
     return data.map((item) => ({
       name: item.display_name.split(',').slice(0, 2).join(', '),
       fullName: item.display_name,
+      osmQuery: item.display_name,
       lat: parseFloat(item.lat),
       lon: parseFloat(item.lon),
+      geojson: item.geojson && (item.geojson.type === 'Polygon' || item.geojson.type === 'MultiPolygon') ? item.geojson : null,
+      boundingbox: item.boundingbox || null,
     }));
   } catch {
     return [];
@@ -93,22 +156,179 @@ export async function searchLocations(query) {
 }
 
 /**
- * Fetch real elevation grid (DEM) via Open-Meteo Elevation API (free, CORS-enabled).
- * Returns { gridSize, values, min, max } or null if offline.
+ * Extract outer [lon, lat] rings from a GeoJSON Polygon or MultiPolygon.
  */
-async function fetchElevationGrid(region, size) {
-  const gridSize = 7; // 49 points in one fast request
-  const half = size * 0.5;
+function extractOuterRingsFromGeoJSON(geojson) {
+  if (!geojson) return [];
+  if (geojson.type === 'Polygon' && Array.isArray(geojson.coordinates) && geojson.coordinates.length > 0) {
+    return [geojson.coordinates[0]];
+  }
+  if (geojson.type === 'MultiPolygon' && Array.isArray(geojson.coordinates)) {
+    const rings = [];
+    for (const poly of geojson.coordinates) {
+      if (Array.isArray(poly) && poly.length > 0 && poly[0].length >= 4) {
+        rings.push(poly[0]);
+      }
+    }
+    return rings;
+  }
+  return [];
+}
+
+/**
+ * Fetch exact OpenStreetMap administrative boundary polygon for a chosen region
+ * via Nominatim (search or reverse), with realistic non-rectangular fallback.
+ */
+async function fetchRegionBoundary(region) {
+  // 1. Reuse GeoJSON already returned from searchLocations
+  if (region.geojson) {
+    const rings = extractOuterRingsFromGeoJSON(region.geojson);
+    if (rings.length > 0) return { rings, fromOSM: true };
+  }
+
+  const isMapClick = region.id === 'custom' || (region.name || '').startsWith('Lokasi (');
+
+  // 2. Query Nominatim Search for named presets / regions
+  if (!isMapClick) {
+    const q = region.osmQuery || `${region.name}, Indonesia`;
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=id&polygon_geojson=1&polygon_threshold=0.0006&q=${encodeURIComponent(q)}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5500);
+      const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+      clearTimeout(timer);
+      if (res.ok) {
+        const list = await res.json();
+        // Prefer administrative boundary polygons
+        const polyMatches = list.filter(
+          (item) => item.geojson && (item.geojson.type === 'Polygon' || item.geojson.type === 'MultiPolygon')
+        );
+        const best =
+          polyMatches.find((m) => m.class === 'boundary' || m.type === 'administrative') ||
+          polyMatches[0];
+        if (best) {
+          const rings = extractOuterRingsFromGeoJSON(best.geojson);
+          if (rings.length > 0) {
+            return { rings, fromOSM: true, resolvedName: best.display_name };
+          }
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  // 3. Reverse geocode coordinates (great for direct map clicks!)
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&polygon_geojson=1&polygon_threshold=0.0006&lat=${region.lat.toFixed(5)}&lon=${region.lon.toFixed(5)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+    clearTimeout(timer);
+    if (res.ok) {
+      const item = await res.json();
+      const rings = extractOuterRingsFromGeoJSON(item.geojson);
+      if (rings.length > 0) {
+        return { rings, fromOSM: true, resolvedName: item.display_name };
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  // 4. Offline / rate-limit fallback: preset real silhouette or organic district polygon (NEVER a square!)
+  const presetRing = region.id && PRESET_BOUNDARY_FALLBACKS[region.id];
+  if (presetRing && presetRing.length >= 4) {
+    return { rings: [presetRing], fromOSM: false };
+  }
+
+  const seed = Math.abs(Math.floor(region.lat * 10000 + region.lon * 1000)) + 31;
+  const rng = createRNG(seed);
+  const halfM = (region.size || 3200) * 0.45;
   const cosLat = Math.cos((region.lat * Math.PI) / 180);
+  const dLat = halfM / METERS_PER_DEG_LAT;
+  const dLon = halfM / (METERS_PER_DEG_LAT * cosLat);
+  const lobes = 14;
+  const ring = [];
+  for (let i = 0; i < lobes; i++) {
+    const a = (i / lobes) * Math.PI * 2;
+    const wobble = 0.76 + rng() * 0.38 + Math.sin(a * 3 + seed) * 0.1;
+    ring.push([
+      region.lon + Math.cos(a) * dLon * wobble,
+      region.lat + Math.sin(a) * dLat * wobble,
+    ]);
+  }
+  return { rings: [ring], fromOSM: false };
+}
+
+/**
+ * Compute bounding box, centroid, playable scale, and local boundary polygons from [lon, lat] rings.
+ */
+function buildBoundaryProjection(rings, targetWorldSize) {
+  let south = Infinity;
+  let north = -Infinity;
+  let west = Infinity;
+  let east = -Infinity;
+
+  for (const ring of rings) {
+    for (const pt of ring) {
+      const lon = pt[0];
+      const lat = pt[1];
+      if (lat < south) south = lat;
+      if (lat > north) north = lat;
+      if (lon < west) west = lon;
+      if (lon > east) east = lon;
+    }
+  }
+
+  const centerLat = (south + north) * 0.5;
+  const centerLon = (west + east) * 0.5;
+  const cosLat = Math.cos((centerLat * Math.PI) / 180);
+  const realWidth = Math.max(400, (east - west) * METERS_PER_DEG_LAT * cosLat);
+  const realHeight = Math.max(400, (north - south) * METERS_PER_DEG_LAT);
+  const realMaxSpan = Math.max(realWidth, realHeight);
+
+  const worldSize = Math.max(2400, Math.min(4800, targetWorldSize || 3400));
+  const geoScale = (worldSize * 0.88) / realMaxSpan;
+
+  const boundaryPolygons = rings
+    .map((ring) => {
+      const pts = ring.map(([lon, lat]) => latLonToLocal(lat, lon, centerLat, centerLon, geoScale));
+      // Keep crisp administrative detail without over-smoothing sharp corners away
+      return pts.length > 48 ? pts : smoothPolygon(pts, 1);
+    })
+    .filter((p) => p.length >= 3);
+
+  return {
+    south,
+    north,
+    west,
+    east,
+    centerLat,
+    centerLon,
+    realWidth,
+    realHeight,
+    realMaxSpan,
+    worldSize,
+    geoScale,
+    boundaryPolygons,
+  };
+}
+
+/**
+ * Fetch real elevation grid (DEM) via Open-Meteo Elevation API across the region's bounding box.
+ */
+async function fetchElevationGrid(proj) {
+  const gridSize = 7; // 49 points in one fast request
   const lats = [];
   const lons = [];
 
   for (let r = 0; r < gridSize; r++) {
-    const ny = (r / (gridSize - 1)) * 2 - 1; // -1 (north) to +1 (south)
-    const lat = region.lat - (ny * half) / METERS_PER_DEG_LAT;
+    const tLat = r / (gridSize - 1); // 0 = north, 1 = south
+    const lat = proj.north - tLat * (proj.north - proj.south);
     for (let c = 0; c < gridSize; c++) {
-      const nx = (c / (gridSize - 1)) * 2 - 1;
-      const lon = region.lon + (nx * half) / (METERS_PER_DEG_LAT * cosLat);
+      const tLon = c / (gridSize - 1);
+      const lon = proj.west + tLon * (proj.east - proj.west);
       lats.push(lat.toFixed(5));
       lons.push(lon.toFixed(5));
     }
@@ -129,55 +349,71 @@ async function fetchElevationGrid(region, size) {
       if (v < min) min = v;
       if (v > max) max = v;
     }
-    return { gridSize, values: data.elevation, min, max };
+    return {
+      gridSize,
+      values: data.elevation,
+      min,
+      max,
+      minX: -proj.realWidth * 0.5 * proj.geoScale,
+      maxX: proj.realWidth * 0.5 * proj.geoScale,
+      minY: -proj.realHeight * 0.5 * proj.geoScale,
+      maxY: proj.realHeight * 0.5 * proj.geoScale,
+    };
   } catch {
     return null;
   }
 }
 
+export function isPointInBoundary(x, y, terrain) {
+  if (!terrain || !terrain.boundaryPolygons || terrain.boundaryPolygons.length === 0) return true;
+  for (const poly of terrain.boundaryPolygons) {
+    if (pointInPolygon(x, y, poly)) return true;
+  }
+  return false;
+}
+
 /**
- * Load terrain-only geographic data for a chosen region.
- * Queries ONLY natural/waterway/landuse/leisure features (ways + multipolygon relations) from OSM.
+ * Load terrain-only geographic data for a chosen region, shaped to its real OpenStreetMap
+ * administrative boundary polygon (NEVER a plain rectangle!).
  * NEVER queries or includes highway/railway/road features!
  */
 export async function loadRegionTerrain(region, onStatus) {
-  const size = region.size || 2400;
-  const half = size * 0.5;
-  const cosLat = Math.cos((region.lat * Math.PI) / 180);
-  const dLat = half / METERS_PER_DEG_LAT;
-  const dLon = half / (METERS_PER_DEG_LAT * cosLat);
+  if (onStatus) onStatus(`Memuat batas wilayah ${region.name} dari OpenStreetMap...`);
+  const boundaryResult = await fetchRegionBoundary(region);
+  const proj = buildBoundaryProjection(boundaryResult.rings, region.size || 3400);
 
-  const south = region.lat - dLat;
-  const north = region.lat + dLat;
-  const west = region.lon - dLon;
-  const east = region.lon + dLon;
+  if (onStatus) onStatus('Memuat sungai, area hijau, sawah & topografi OpenStreetMap...');
 
-  if (onStatus) onStatus('Memuat peta bentang alam OpenStreetMap (tanpa jalan)...');
+  const { south, west, north, east, realMaxSpan } = proj;
+  const waterwayRegex = realMaxSpan > 8500 ? 'river|riverbank|canal|stream' : 'river|riverbank|stream|canal|drain';
 
-  // STRICT Overpass query: ways + relations for water, rivers, riverbanks, forests, farmlands, parks, beaches, coastlines.
+  // STRICT Overpass query: ways + relations for water, rivers, riverbanks, forests, farmlands,
+  // rice paddies, orchards, wetlands, parks, beaches, coastlines, and place labels.
   // ZERO highway, railway, aeroway, or transport paths!
   const overpassQuery = `
-    [out:json][timeout:12];
+    [out:json][timeout:18][maxsize:16777216];
     (
       way["natural"~"water|wood|scrub|grassland|wetland|beach|sand|coastline|heath"](${south},${west},${north},${east});
-      relation["natural"~"water|wood|wetland"](${south},${west},${north},${east});
-      way["waterway"~"river|riverbank|stream|canal|drain"](${south},${west},${north},${east});
+      relation["natural"~"water|wood|wetland|scrub"](${south},${west},${north},${east});
+      way["waterway"~"${waterwayRegex}"](${south},${west},${north},${east});
       relation["waterway"="riverbank"](${south},${west},${north},${east});
-      way["landuse"~"forest|farmland|paddy|meadow|grass|orchard|village_green|reservoir|basin|recreation_ground|aquaculture|pond|residential"](${south},${west},${north},${east});
-      relation["landuse"~"forest|farmland|orchard|meadow|reservoir|grass|village_green|residential"](${south},${west},${north},${east});
-      way["leisure"~"park|garden|nature_reserve|golf_course"](${south},${west},${north},${east});
+      way["landuse"~"forest|farmland|paddy|farm|meadow|grass|orchard|plant_nursery|allotments|village_green|reservoir|basin|recreation_ground|aquaculture|pond|cemetery|residential|commercial|industrial"](${south},${west},${north},${east});
+      relation["landuse"~"forest|farmland|paddy|orchard|meadow|reservoir|grass|village_green|residential"](${south},${west},${north},${east});
+      way["leisure"~"park|garden|nature_reserve|golf_course|pitch|stadium"](${south},${west},${north},${east});
+      relation["leisure"~"park|nature_reserve|golf_course"](${south},${west},${north},${east});
+      node["place"~"suburb|quarter|city_district|town|village"](${south},${west},${north},${east});
     );
     out geom;
   `;
 
   // Kick off real DEM elevation lookup in parallel (non-blocking)
-  const demPromise = fetchElevationGrid(region, size);
+  const demPromise = fetchElevationGrid(proj);
 
   for (let i = 0; i < OVERPASS_ENDPOINTS.length; i++) {
     const endpoint = OVERPASS_ENDPOINTS[i];
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7500);
+      const timer = setTimeout(() => controller.abort(), 13500);
       const res = await fetch(endpoint, {
         method: 'POST',
         body: 'data=' + encodeURIComponent(overpassQuery),
@@ -188,17 +424,19 @@ export async function loadRegionTerrain(region, onStatus) {
 
       if (res.ok) {
         const data = await res.json();
-        const parsed = parseOverpassTerrain(data, region, size);
+        const parsed = parseOverpassTerrain(data, region, proj, boundaryResult.fromOSM);
         const featureCount =
           parsed.waterPolygons.length +
           parsed.rivers.length +
           parsed.forests.length +
           parsed.farmlands.length +
+          parsed.orchards.length +
           parsed.parks.length +
+          parsed.wetlands.length +
           parsed.villageZones.length;
 
         if (featureCount > 0) {
-          if (onStatus) onStatus('Menghaluskan kontur & topografi OpenStreetMap...');
+          if (onStatus) onStatus('Menghaluskan kontur, sungai & aset wilayah OpenStreetMap...');
           const dem = await demPromise;
           parsed.dem = dem;
           populateElevationAndTrees(parsed, region);
@@ -210,9 +448,9 @@ export async function loadRegionTerrain(region, onStatus) {
     }
   }
 
-  if (onStatus) onStatus('Menggunakan rekonstruksi topografi lokal wilayah Nusantara...');
+  if (onStatus) onStatus('Menyiapkan topografi detail wilayah Nusantara...');
   const dem = await demPromise;
-  const fallback = generateIndonesianTerrain(region, size);
+  const fallback = generateIndonesianTerrain(region, proj, boundaryResult.fromOSM);
   fallback.dem = dem;
   return fallback;
 }
@@ -220,12 +458,12 @@ export async function loadRegionTerrain(region, onStatus) {
 /**
  * Stitch outer member ways of an OSM multipolygon relation into closed rings.
  */
-function stitchRelationRings(members, centerLat, centerLon) {
+function stitchRelationRings(members, proj) {
   const rawWays = [];
   for (const m of members || []) {
     if (m.type !== 'way' || !m.geometry || m.geometry.length < 2) continue;
     if (m.role && m.role !== 'outer' && m.role !== '') continue;
-    rawWays.push(m.geometry.map((g) => latLonToLocal(g.lat, g.lon, centerLat, centerLon)));
+    rawWays.push(m.geometry.map((g) => latLonToLocal(g.lat, g.lon, proj.centerLat, proj.centerLon, proj.geoScale)));
   }
   if (rawWays.length === 0) return [];
 
@@ -249,13 +487,13 @@ function stitchRelationRings(members, centerLat, centerLon) {
         const w = rawWays[j];
         const wStart = w[0];
         const wEnd = w[w.length - 1];
-        if (Math.hypot(tail.x - wStart.x, tail.y - wStart.y) < 5) {
+        if (Math.hypot(tail.x - wStart.x, tail.y - wStart.y) < 6) {
           chain = chain.concat(w.slice(1));
           used[j] = true;
           extended = true;
           break;
         }
-        if (Math.hypot(tail.x - wEnd.x, tail.y - wEnd.y) < 5) {
+        if (Math.hypot(tail.x - wEnd.x, tail.y - wEnd.y) < 6) {
           chain = chain.concat([...w].reverse().slice(1));
           used[j] = true;
           extended = true;
@@ -272,12 +510,13 @@ function stitchRelationRings(members, centerLat, centerLon) {
 }
 
 function classifyPolygon(terrain, tags, pts) {
-  const smoothed = smoothPolygon(pts, 1);
+  const smoothed = pts.length > 36 ? pts : smoothPolygon(pts, 1);
   if (smoothed.length < 3) return;
 
-  if (
+  if (tags.natural === 'wetland') {
+    terrain.wetlands.push(smoothed);
+  } else if (
     tags.natural === 'water' ||
-    tags.natural === 'wetland' ||
     tags.waterway === 'riverbank' ||
     tags.landuse === 'reservoir' ||
     tags.landuse === 'basin' ||
@@ -287,54 +526,89 @@ function classifyPolygon(terrain, tags, pts) {
     terrain.waterPolygons.push(smoothed);
   } else if (tags.natural === 'wood' || tags.landuse === 'forest' || tags.natural === 'scrub') {
     terrain.forests.push(smoothed);
-  } else if (tags.landuse === 'farmland' || tags.landuse === 'paddy' || tags.landuse === 'orchard' || tags.landuse === 'meadow') {
+  } else if (tags.landuse === 'orchard' || tags.landuse === 'plant_nursery') {
+    terrain.orchards.push(smoothed);
+  } else if (
+    tags.landuse === 'farmland' ||
+    tags.landuse === 'paddy' ||
+    tags.landuse === 'farm' ||
+    tags.landuse === 'meadow' ||
+    tags.landuse === 'allotments'
+  ) {
     terrain.farmlands.push(smoothed);
   } else if (
     tags.leisure === 'park' ||
     tags.leisure === 'garden' ||
     tags.leisure === 'nature_reserve' ||
     tags.leisure === 'golf_course' ||
+    tags.leisure === 'pitch' ||
+    tags.leisure === 'stadium' ||
     tags.landuse === 'grass' ||
     tags.landuse === 'village_green' ||
     tags.landuse === 'recreation_ground' ||
+    tags.landuse === 'cemetery' ||
     tags.natural === 'grassland' ||
     tags.natural === 'heath'
   ) {
     terrain.parks.push(smoothed);
   } else if (tags.natural === 'beach' || tags.natural === 'sand') {
     terrain.beaches.push(smoothed);
-  } else if (tags.landuse === 'residential') {
+  } else if (tags.landuse === 'residential' || tags.landuse === 'commercial' || tags.landuse === 'industrial') {
     terrain.villageZones.push(smoothed);
   }
 }
 
-function parseOverpassTerrain(osmData, region, size) {
+function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
   const terrain = {
-    source: 'OpenStreetMap (OSM)',
+    source: boundaryFromOSM ? 'OpenStreetMap (Batas & Topografi Asli)' : 'OpenStreetMap (OSM)',
     regionName: region.name,
-    lat: region.lat,
-    lon: region.lon,
-    size,
-    half: size * 0.5,
+    lat: proj.centerLat,
+    lon: proj.centerLon,
+    size: proj.worldSize,
+    half: proj.worldSize * 0.5,
+    geoScale: proj.geoScale,
+    realMaxSpan: proj.realMaxSpan,
+    boundaryPolygons: proj.boundaryPolygons,
+    boundaryHash: `${region.name}_${proj.worldSize}_${proj.boundaryPolygons.length}_${proj.boundaryPolygons[0]?.length || 0}`,
     waterPolygons: [],
+    wetlands: [],
     rivers: [],
     forests: [],
+    orchards: [],
     farmlands: [],
     parks: [],
     beaches: [],
     villageZones: [],
+    placeLabels: [],
     hills: [],
     trees: [],
     dem: null,
   };
+
+  const rawLabels = [];
 
   for (const el of osmData.elements || []) {
     const tags = el.tags || {};
     // Extra safety guard: NEVER include any road, highway, path, railway, or route
     if (tags.highway || tags.railway || tags.aeroway || tags.route) continue;
 
+    // Collect administrative sub-district / suburb labels inside the region boundary
+    if (el.type === 'node' && tags.place && tags.name && typeof el.lat === 'number' && typeof el.lon === 'number') {
+      const p = latLonToLocal(el.lat, el.lon, proj.centerLat, proj.centerLon, proj.geoScale);
+      if (isPointInBoundary(p.x, p.y, terrain)) {
+        const priority =
+          tags.place === 'city_district' || tags.place === 'town'
+            ? 3
+            : tags.place === 'suburb'
+              ? 2
+              : 1;
+        rawLabels.push({ name: tags.name.toUpperCase(), x: p.x, y: p.y, priority });
+      }
+      continue;
+    }
+
     if (el.type === 'relation' && el.members) {
-      const rings = stitchRelationRings(el.members, region.lat, region.lon);
+      const rings = stitchRelationRings(el.members, proj);
       for (const ring of rings) {
         classifyPolygon(terrain, tags, ring);
       }
@@ -342,45 +616,84 @@ function parseOverpassTerrain(osmData, region, size) {
     }
 
     if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) continue;
-    const pts = el.geometry.map((g) => latLonToLocal(g.lat, g.lon, region.lat, region.lon));
+    const pts = el.geometry.map((g) => latLonToLocal(g.lat, g.lon, proj.centerLat, proj.centerLon, proj.geoScale));
     const isClosed =
       pts.length >= 4 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 18;
 
     if (tags.waterway && ['river', 'stream', 'canal', 'drain'].includes(tags.waterway)) {
-      const width = tags.waterway === 'river' ? 24 : tags.waterway === 'canal' ? 13 : 7;
-      terrain.rivers.push({ points: smoothPolyline(pts, 1), width });
+      // Scale river widths cleanly so rivers stay crisp & legible across both kecamatan and full kota scales
+      const baseW = tags.waterway === 'river' ? 20 : tags.waterway === 'canal' ? 12 : tags.waterway === 'stream' ? 7 : 5;
+      terrain.rivers.push({ points: smoothPolyline(pts, 1), width: baseW, kind: tags.waterway });
     } else if (isClosed) {
       classifyPolygon(terrain, tags, pts);
     }
+  }
+
+  // Deduplicate place labels with generous spacing so typography stays clean & cartographic
+  rawLabels.sort((a, b) => b.priority - a.priority);
+  const minLabelDist = terrain.size * 0.12;
+  for (const lbl of rawLabels) {
+    if (terrain.placeLabels.length >= 14) break;
+    if (terrain.placeLabels.some((e) => Math.hypot(e.x - lbl.x, e.y - lbl.y) < minLabelDist)) continue;
+    terrain.placeLabels.push(lbl);
   }
 
   return terrain;
 }
 
 /**
- * Generates realistic, road-free Indonesian geographic terrain matching the chosen region's
- * coordinates and biome with Chaikin-smoothed organic rivers, rice paddies, forests, coasts & hills.
+ * Generates realistic, road-free Indonesian geographic terrain clipped to the chosen region's
+ * administrative boundary polygon when Overpass API is unreachable.
  */
-export function generateIndonesianTerrain(region, size = 2400) {
+export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFromOSM = false) {
+  let proj = projOrSize;
+  if (typeof projOrSize === 'number') {
+    const fallbackRings = (region.id && PRESET_BOUNDARY_FALLBACKS[region.id])
+      ? [PRESET_BOUNDARY_FALLBACKS[region.id]]
+      : (() => {
+          const rng0 = createRNG(Math.abs(Math.floor(region.lat * 10000 + region.lon * 1000)) + 31);
+          const halfM = projOrSize * 0.45;
+          const cosLat = Math.cos((region.lat * Math.PI) / 180);
+          const dLat = halfM / METERS_PER_DEG_LAT;
+          const dLon = halfM / (METERS_PER_DEG_LAT * cosLat);
+          const ring = [];
+          for (let i = 0; i < 14; i++) {
+            const a = (i / 14) * Math.PI * 2;
+            const w = 0.78 + rng0() * 0.34;
+            ring.push([region.lon + Math.cos(a) * dLon * w, region.lat + Math.sin(a) * dLat * w]);
+          }
+          return [ring];
+        })();
+    proj = buildBoundaryProjection(fallbackRings, projOrSize);
+  }
+
+  const size = proj.worldSize;
   const half = size * 0.5;
-  const seed = Math.abs(Math.floor(region.lat * 10000 + region.lon * 1000));
+  const seed = Math.abs(Math.floor(proj.centerLat * 10000 + proj.centerLon * 1000));
   const rng = createRNG(seed || 12345);
   const biome = region.biome || inferBiome(region);
 
   const terrain = {
-    source: 'Topografi Nusantara (Mode Cepat)',
+    source: boundaryFromOSM ? 'Batas OSM + Topografi Nusantara' : 'Topografi Nusantara (Mode Cepat)',
     regionName: region.name,
-    lat: region.lat,
-    lon: region.lon,
+    lat: proj.centerLat,
+    lon: proj.centerLon,
     size,
     half,
+    geoScale: proj.geoScale,
+    realMaxSpan: proj.realMaxSpan,
+    boundaryPolygons: proj.boundaryPolygons,
+    boundaryHash: `${region.name}_${size}_${proj.boundaryPolygons.length}_${proj.boundaryPolygons[0]?.length || 0}`,
     waterPolygons: [],
+    wetlands: [],
     rivers: [],
     forests: [],
+    orchards: [],
     farmlands: [],
     parks: [],
     beaches: [],
     villageZones: [],
+    placeLabels: [],
     hills: [],
     trees: [],
     dem: null,
@@ -399,7 +712,7 @@ export function generateIndonesianTerrain(region, size = 2400) {
     return smoothPolygon(pts, 2);
   }
 
-  function makeRiver(startX, startY, endX, endY, width, amp = 175) {
+  function makeRiver(startX, startY, endX, endY, width, amp = 140) {
     const pts = [];
     const steps = 20;
     const dx = endX - startX;
@@ -407,95 +720,124 @@ export function generateIndonesianTerrain(region, size = 2400) {
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len;
     const ny = dx / len;
-    const freq = 1.5 + rng() * 1.3;
+    const freq = 1.4 + rng() * 1.1;
     const phase = rng() * Math.PI * 2;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const wave = Math.sin(t * Math.PI * 2 * freq + phase) * amp * Math.sin(t * Math.PI);
-      const wave2 = Math.cos(t * Math.PI * 4.2 + phase) * amp * 0.22;
+      const wave2 = Math.cos(t * Math.PI * 4.2 + phase) * amp * 0.2;
       pts.push({
         x: startX + dx * t + nx * (wave + wave2),
         y: startY + dy * t + ny * (wave + wave2),
       });
     }
-    terrain.rivers.push({ points: smoothPolyline(pts, 2), width });
+    terrain.rivers.push({ points: smoothPolyline(pts, 2), width, kind: 'river' });
   }
 
-  // Coastal / Lake features based on region biome
-  if (biome === 'lake_coast' || biome === 'coastal_islands') {
-    const lakePts = makeOrganicPoly(-half * 0.55, -half * 0.1, half * 0.65, half * 0.72, 16, 0.2);
+  function randomPointInside(maxTries = 40) {
+    for (let k = 0; k < maxTries; k++) {
+      const x = (rng() - 0.5) * size * 0.86;
+      const y = (rng() - 0.5) * size * 0.86;
+      if (isPointInBoundary(x, y, terrain)) return { x, y };
+    }
+    return { x: 0, y: 0 };
+  }
+
+  if (region.id === 'jakarta' || (region.name || '').toLowerCase().includes('jakarta selatan')) {
+    // Authentic Jakarta Selatan hydrography: Kali Ciliwung (east), Kali Krukut (center), Kali Pesanggrahan (west)
+    makeRiver(half * 0.42, half * 0.9, half * 0.46, -half * 0.85, 24, 95);
+    makeRiver(half * 0.04, half * 0.92, half * 0.08, -half * 0.85, 16, 85);
+    makeRiver(-half * 0.44, half * 0.82, -half * 0.48, -half * 0.72, 18, 90);
+    // Situ Babakan (south Jagakarsa), Situ Mangga Bolong, Waduk Setiabudi (north)
+    terrain.waterPolygons.push(makeOrganicPoly(half * 0.08, half * 0.56, 78, 96, 14, 0.25));
+    terrain.waterPolygons.push(makeOrganicPoly(-half * 0.04, half * 0.64, 48, 56, 12, 0.24));
+    terrain.waterPolygons.push(makeOrganicPoly(half * 0.16, -half * 0.56, 52, 38, 12, 0.2));
+    // Taman Margasatwa Ragunan & urban green lungs (Tebet Eco Park, Hutan Kota)
+    terrain.forests.push(makeOrganicPoly(half * 0.14, half * 0.24, 155, 130, 12, 0.24));
+    terrain.parks.push(makeOrganicPoly(half * 0.34, -half * 0.38, 95, 76, 10, 0.2));
+    terrain.parks.push(makeOrganicPoly(-half * 0.12, -half * 0.34, 105, 80, 10, 0.2));
+    // Southern urban-fringe rice paddies & tropical kebun buah (Jagakarsa / Cilandak / Pesanggrahan)
+    for (let i = 0; i < 6; i++) {
+      const p = randomPointInside();
+      terrain.farmlands.push(makeOrganicPoly(p.x, Math.max(p.y, -half * 0.1), 95 + rng() * 95, 75 + rng() * 80, 8, 0.18));
+    }
+    for (let i = 0; i < 6; i++) {
+      const p = randomPointInside();
+      terrain.orchards.push(makeOrganicPoly(p.x, p.y, 75 + rng() * 85, 65 + rng() * 75, 9, 0.22));
+    }
+    for (const lbl of JAKARTA_SELATAN_FALLBACK_LABELS) {
+      const p = latLonToLocal(lbl.lat, lbl.lon, proj.centerLat, proj.centerLon, proj.geoScale);
+      if (isPointInBoundary(p.x, p.y, terrain)) {
+        terrain.placeLabels.push({ name: lbl.name, x: p.x, y: p.y, priority: 2 });
+      }
+    }
+  } else if (biome === 'lake_coast' || biome === 'coastal_islands') {
+    const lakePts = makeOrganicPoly(-half * 0.42, -half * 0.08, half * 0.48, half * 0.54, 16, 0.2);
     terrain.waterPolygons.push(lakePts);
-    terrain.beaches.push(makeOrganicPoly(-half * 0.55, -half * 0.1, half * 0.69, half * 0.76, 16, 0.2));
-    makeRiver(half * 0.9, -half * 1.05, -half * 0.1, -half * 0.15, 26, 115);
+    terrain.beaches.push(makeOrganicPoly(-half * 0.42, -half * 0.08, half * 0.52, half * 0.58, 16, 0.2));
+    makeRiver(half * 0.78, -half * 0.85, -half * 0.05, -half * 0.1, 24, 100);
   } else if (biome === 'delta_coast' || biome === 'coastal_plain' || biome === 'coastal_hills') {
     const coastEdge = [];
     for (let i = 12; i >= 0; i--) {
-      const x = -half * 1.15 + (i / 12) * size * 1.15;
-      const y = -half * 0.62 + Math.sin(i * 0.65 + rng()) * 105;
+      const x = -half * 1.05 + (i / 12) * size * 1.05;
+      const y = -half * 0.58 + Math.sin(i * 0.65 + rng()) * 90;
       coastEdge.push({ x, y });
     }
     const smoothCoast = smoothPolyline(coastEdge, 2);
-    const coastPoly = [
-      { x: -half * 1.15, y: -half * 1.15 },
-      { x: half * 1.15, y: -half * 1.15 },
-      { x: half * 1.15, y: smoothCoast[0].y },
+    terrain.waterPolygons.push([
+      { x: -half * 1.05, y: -half * 1.05 },
+      { x: half * 1.05, y: -half * 1.05 },
+      { x: half * 1.05, y: smoothCoast[0].y },
       ...smoothCoast,
-      { x: -half * 1.15, y: smoothCoast[smoothCoast.length - 1].y },
-    ];
-    terrain.waterPolygons.push(coastPoly);
-    const beachBack = smoothCoast.map((p) => ({ x: p.x, y: p.y + 36 }));
+      { x: -half * 1.05, y: smoothCoast[smoothCoast.length - 1].y },
+    ]);
+    const beachBack = smoothCoast.map((p) => ({ x: p.x, y: p.y + 32 }));
     terrain.beaches.push([...smoothCoast, ...beachBack.reverse()]);
-    makeRiver(-half * 0.3, half * 1.1, 0, -half * 0.58, 38, 140);
-    makeRiver(half * 0.55, half * 1.05, half * 0.35, -half * 0.5, 18, 85);
+    makeRiver(-half * 0.28, half * 0.95, 0, -half * 0.52, 32, 125);
+    makeRiver(half * 0.45, half * 0.9, half * 0.3, -half * 0.45, 16, 80);
   } else {
-    makeRiver(-half * 1.05, -half * 0.35, half * 1.05, half * 0.42, 30, 195);
-    if (rng() > 0.25 && terrain.rivers.length > 0) {
+    makeRiver(-half * 0.95, -half * 0.32, half * 0.95, half * 0.38, 26, 165);
+    if (terrain.rivers.length > 0) {
       const mainPts = terrain.rivers[0].points;
       const confluence = mainPts[Math.floor(mainPts.length * 0.45)];
-      makeRiver(half * 0.18, -half * 1.05, confluence.x, confluence.y, 16, 90);
+      makeRiver(half * 0.16, -half * 0.95, confluence.x, confluence.y, 15, 85);
     }
-    const lx = (rng() - 0.5) * size * 0.55;
-    const ly = (rng() - 0.5) * size * 0.55;
-    terrain.waterPolygons.push(makeOrganicPoly(lx, ly, 110 + rng() * 85, 85 + rng() * 70, 14, 0.24));
-    // Secondary natural situ / embung for authentic Indonesian landscape
-    const s2x = (rng() > 0.5 ? 1 : -1) * (size * 0.22 + rng() * size * 0.14);
-    const s2y = (rng() > 0.5 ? 1 : -1) * (size * 0.2 + rng() * size * 0.14);
-    terrain.waterPolygons.push(makeOrganicPoly(s2x, s2y, 65 + rng() * 55, 52 + rng() * 45, 12, 0.26));
+    const pLake = randomPointInside();
+    terrain.waterPolygons.push(makeOrganicPoly(pLake.x, pLake.y, 95 + rng() * 75, 78 + rng() * 60, 14, 0.24));
+    const pSitu = randomPointInside();
+    terrain.waterPolygons.push(makeOrganicPoly(pSitu.x, pSitu.y, 58 + rng() * 48, 48 + rng() * 40, 12, 0.26));
   }
 
   // Rice paddies / Farmlands (persawahan)
-  const farmCount = biome === 'highland_rice' || biome === 'volcanic_plain' ? 14 : 9;
+  const farmCount = biome === 'highland_rice' || biome === 'volcanic_plain' ? 14 : 8;
   for (let i = 0; i < farmCount; i++) {
-    const cx = (rng() - 0.5) * size * 0.88;
-    const cy = (rng() - 0.5) * size * 0.88;
-    const rx = 110 + rng() * 165;
-    const ry = 85 + rng() * 130;
-    terrain.farmlands.push(makeOrganicPoly(cx, cy, rx, ry, 8, 0.18));
+    const p = randomPointInside();
+    terrain.farmlands.push(makeOrganicPoly(p.x, p.y, 95 + rng() * 140, 75 + rng() * 110, 8, 0.18));
   }
 
-  // Orchards / Kebun & Perkebunan Rakyat
-  terrain.orchards = [];
+  // Orchards / Kebun Rakyat
   for (let i = 0; i < 6; i++) {
-    const cx = (rng() - 0.5) * size * 0.84;
-    const cy = (rng() - 0.5) * size * 0.84;
-    terrain.orchards.push(makeOrganicPoly(cx, cy, 85 + rng() * 110, 70 + rng() * 90, 9, 0.2));
+    const p = randomPointInside();
+    terrain.orchards.push(makeOrganicPoly(p.x, p.y, 80 + rng() * 95, 65 + rng() * 80, 9, 0.2));
   }
 
-  // Forests / Tropical vegetation (hutan tropis)
+  // Forests / Tropical vegetation
   const forestCount = biome === 'canyon_hills' || biome === 'highland_rice' ? 12 : 8;
   for (let i = 0; i < forestCount; i++) {
-    const cx = (rng() - 0.5) * size * 0.92;
-    const cy = (rng() - 0.5) * size * 0.92;
-    const rx = 95 + rng() * 150;
-    const ry = 80 + rng() * 125;
-    terrain.forests.push(makeOrganicPoly(cx, cy, rx, ry, 10, 0.26));
+    const p = randomPointInside();
+    terrain.forests.push(makeOrganicPoly(p.x, p.y, 90 + rng() * 130, 75 + rng() * 110, 10, 0.26));
   }
 
-  // Parks / Green clearings (taman & padang hijau)
+  // Parks / Green clearings
   for (let i = 0; i < 7; i++) {
-    const cx = (rng() - 0.5) * size * 0.78;
-    const cy = (rng() - 0.5) * size * 0.78;
-    terrain.parks.push(makeOrganicPoly(cx, cy, 75 + rng() * 105, 65 + rng() * 85, 10, 0.2));
+    const p = randomPointInside();
+    terrain.parks.push(makeOrganicPoly(p.x, p.y, 70 + rng() * 95, 60 + rng() * 78, 10, 0.2));
+  }
+
+  // Wetlands / Rawa near rivers
+  for (let i = 0; i < 3; i++) {
+    const p = randomPointInside();
+    terrain.wetlands.push(makeOrganicPoly(p.x, p.y, 60 + rng() * 65, 48 + rng() * 55, 10, 0.25));
   }
 
   populateElevationAndTrees(terrain, region);
@@ -504,6 +846,7 @@ export function generateIndonesianTerrain(region, size = 2400) {
 
 function inferBiome(region) {
   const n = (region.name || '').toLowerCase();
+  if (n.includes('jakarta')) return 'urban_river';
   if (n.includes('toba') || n.includes('danau')) return 'lake_coast';
   if (n.includes('bali') || n.includes('ubud')) return 'highland_rice';
   if (n.includes('bandung') || n.includes('bogor')) return 'basin_river';
@@ -512,22 +855,23 @@ function inferBiome(region) {
 }
 
 function populateElevationAndTrees(terrain, region) {
-  const seed = Math.abs(Math.floor(region.lat * 10000 + region.lon * 1000)) + 77;
+  const seed = Math.abs(Math.floor(terrain.lat * 10000 + terrain.lon * 1000)) + 77;
   const rng = createRNG(seed);
   const { size } = terrain;
   if (!terrain.orchards) terrain.orchards = [];
+  if (!terrain.wetlands) terrain.wetlands = [];
 
-  // Smooth organic multi-tier hill ridge contours (wavy polygons instead of plain ellipses!)
+  // Smooth organic multi-tier hill ridge contours strictly inside region boundary
   terrain.hills = [];
   const hasRealDemRelief = terrain.dem && terrain.dem.max - terrain.dem.min > 12;
   if (!hasRealDemRelief) {
     const hillCount = 6 + Math.floor(rng() * 3);
     for (let i = 0; i < hillCount; i++) {
-      const cx = (rng() - 0.5) * size * 0.86;
-      const cy = (rng() - 0.5) * size * 0.86;
-      if (isPointInWater(cx, cy, terrain)) continue;
-      const rx = 155 + rng() * 230;
-      const ry = 125 + rng() * 195;
+      const cx = (rng() - 0.5) * size * 0.82;
+      const cy = (rng() - 0.5) * size * 0.82;
+      if (!isPointInBoundary(cx, cy, terrain) || isPointInWater(cx, cy, terrain)) continue;
+      const rx = 145 + rng() * 210;
+      const ry = 115 + rng() * 175;
       const levels = 3 + Math.floor(rng() * 2);
       const angle = rng() * Math.PI;
       const lobes = 10;
@@ -555,45 +899,46 @@ function populateElevationAndTrees(terrain, region) {
     }
   }
 
-  // Generate 6 distinct Indonesian tropical tree species
-  // (kelapa/palm, pisang/banana, beringin/banyan, trembesi, cemara bukit/pine, rumpun bambu/bamboo)
+  // Generate 6 distinct Indonesian tropical tree species strictly INSIDE the region boundary
   terrain.trees = [];
-  const targetTrees = Math.min(540, Math.floor(size * 0.21));
+  const targetTrees = Math.min(620, Math.floor(size * 0.2));
   let attempts = 0;
-  while (terrain.trees.length < targetTrees && attempts < targetTrees * 4) {
+  while (terrain.trees.length < targetTrees && attempts < targetTrees * 6) {
     attempts++;
-    const x = (rng() - 0.5) * size * 0.96;
-    const y = (rng() - 0.5) * size * 0.96;
+    const x = (rng() - 0.5) * size * 0.94;
+    const y = (rng() - 0.5) * size * 0.94;
+    if (!isPointInBoundary(x, y, terrain)) continue;
     if (isPointInWater(x, y, terrain)) continue;
 
     const inForest = terrain.forests.some((poly) => pointInPolygon(x, y, poly));
     const inOrchard = terrain.orchards.some((poly) => pointInPolygon(x, y, poly));
+    const inPark = terrain.parks.some((poly) => pointInPolygon(x, y, poly));
     const inFarm = terrain.farmlands.some((poly) => pointInPolygon(x, y, poly));
     const inVillage = (terrain.villageZones || []).some((poly) => pointInPolygon(x, y, poly));
     const onHill = terrain.hills.some((h) => h.rings && h.rings[0] && pointInPolygon(x, y, h.rings[0]));
 
-    if (inFarm && rng() > 0.06) continue;
-    if (inVillage && rng() > 0.16) continue;
-    if (!inForest && !inOrchard && !onHill && rng() > 0.34) continue;
+    if (inFarm && rng() > 0.07) continue;
+    if (inVillage && !inPark && !inForest && rng() > 0.14) continue;
+    if (!inForest && !inOrchard && !inPark && !onHill && rng() > 0.3) continue;
 
     const r = rng();
     let kind;
     if (onHill && r < 0.45) {
-      kind = 'pine'; // Cemara / Pinus Bukit
-    } else if (inOrchard && r < 0.55) {
-      kind = r < 0.3 ? 'palm' : 'banana';
+      kind = 'pine';
+    } else if (inOrchard && r < 0.58) {
+      kind = r < 0.32 ? 'palm' : 'banana';
     } else if (r < 0.2) {
-      kind = 'palm'; // Kelapa
+      kind = 'palm';
     } else if (r < 0.33) {
-      kind = 'banana'; // Pisang
+      kind = 'banana';
     } else if (r < 0.54) {
-      kind = 'banyan'; // Beringin Rindang
+      kind = 'banyan';
     } else if (r < 0.78) {
-      kind = 'trembesi'; // Trembesi / Mahoni
+      kind = 'trembesi';
     } else if (r < 0.89) {
-      kind = 'pine'; // Cemara
+      kind = 'pine';
     } else {
-      kind = 'bamboo'; // Rumpun Bambu & Semak
+      kind = 'bamboo';
     }
 
     const radius =

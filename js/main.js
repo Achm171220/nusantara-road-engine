@@ -365,10 +365,13 @@ function initRegionUI() {
         selectedRegion = {
           id: item.id || 'search',
           name: item.name,
+          osmQuery: item.osmQuery || item.fullName || item.name,
           lat: item.lat,
           lon: item.lon,
           biome: item.biome,
-          size: Number(el.areaSizeSelect.value) || 2400,
+          geojson: item.geojson || null,
+          boundingbox: item.boundingbox || null,
+          size: Number(el.areaSizeSelect.value) || 3400,
         };
         el.regionSearch.value = item.name;
         el.searchResults.classList.add('hidden');

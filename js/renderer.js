@@ -43,130 +43,242 @@ export class GameRenderer {
     this.terrainCache = null;
   }
 
+  _traceBoundaryPolygons(ctx, boundaryPolygons) {
+    ctx.beginPath();
+    for (const poly of boundaryPolygons || []) {
+      if (!poly || poly.length < 3) continue;
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) {
+        ctx.lineTo(poly[i].x, poly[i].y);
+      }
+      ctx.closePath();
+    }
+  }
+
   _ensureTerrainCache(terrain) {
     if (!terrain) return;
+    const cacheHash = terrain.boundaryHash || `${terrain.regionName}_${terrain.size}`;
     if (
       this.terrainCache &&
       this.terrainCacheMeta &&
-      this.terrainCacheMeta.regionName === terrain.regionName &&
-      this.terrainCacheMeta.size === terrain.size &&
+      this.terrainCacheMeta.cacheHash === cacheHash &&
       this.terrainCacheMeta.showContours === this.showContours
     ) {
       return;
     }
 
-    const res = 2048; // crisp cached terrain bitmap
+    const res = 2048; // crisp cached terrain bitmap (transparent outside administrative boundary!)
     const off = document.createElement('canvas');
     off.width = res;
     off.height = res;
     const c = off.getContext('2d');
 
     const scale = res / terrain.size;
+    const hasBoundary = Array.isArray(terrain.boundaryPolygons) && terrain.boundaryPolygons.length > 0;
+
     c.save();
     c.scale(scale, scale);
     c.translate(terrain.half, terrain.half);
 
-    // Base crisp OSM-inspired Indonesian countryside ground
+    // 1. Soft elevated diorama drop-shadow beneath the real administrative region silhouette
+    if (hasBoundary) {
+      c.save();
+      c.shadowColor = 'rgba(26, 48, 36, 0.24)';
+      c.shadowBlur = 24;
+      c.shadowOffsetX = 0;
+      c.shadowOffsetY = 12;
+      this._traceBoundaryPolygons(c, terrain.boundaryPolygons);
+      c.fillStyle = TERRAIN_COLORS.grassBase;
+      c.fill();
+      c.restore();
+
+      // Clip ALL terrain layers strictly to the exact OSM administrative boundary shape!
+      c.save();
+      this._traceBoundaryPolygons(c, terrain.boundaryPolygons);
+      c.clip();
+    }
+
+    // 2. Base crisp OSM-inspired Indonesian ground inside the boundary
     c.fillStyle = TERRAIN_COLORS.grassBase;
     c.fillRect(-terrain.half, -terrain.half, terrain.size, terrain.size);
 
-    // Subtle DEM elevation tint & smooth topographic contour lines (real elevation data!)
+    // 3. Real DEM elevation tint & smooth topographic contour lines
     if (terrain.dem && terrain.dem.max - terrain.dem.min > 6) {
       this._drawDemTerrain(c, terrain);
     }
 
-    // Smooth organic hills when DEM relief is flat/unavailable
-    for (const hill of terrain.hills) {
-      for (let lvl = 0; lvl < hill.levels; lvl++) {
-        const frac = 1 - lvl / (hill.levels + 0.35);
-        c.save();
-        c.translate(hill.cx, hill.cy);
-        c.rotate(hill.angle);
-        c.beginPath();
-        c.ellipse(0, 0, hill.rx * frac, hill.ry * frac, 0, 0, Math.PI * 2);
-        c.fillStyle = lvl === 0 ? TERRAIN_COLORS.hillLight : lvl === 1 ? TERRAIN_COLORS.hillMid : TERRAIN_COLORS.hillHigh;
-        c.fill();
-        if (this.showContours) {
-          c.strokeStyle = TERRAIN_COLORS.contourLine;
-          c.lineWidth = 1.6;
-          c.stroke();
+    // 4. Smooth organic multi-tier hills (wavy rings instead of plain ellipses!)
+    for (const hill of terrain.hills || []) {
+      if (hill.rings && hill.rings.length > 0) {
+        for (let lvl = 0; lvl < hill.rings.length; lvl++) {
+          this._traceSmoothPoly(c, hill.rings[lvl]);
+          c.fillStyle = lvl === 0 ? TERRAIN_COLORS.hillLight : lvl === 1 ? TERRAIN_COLORS.hillMid : TERRAIN_COLORS.hillHigh;
+          c.fill();
+          if (this.showContours) {
+            c.strokeStyle = TERRAIN_COLORS.contourLine;
+            c.lineWidth = 1.6;
+            c.stroke();
+          }
         }
-        c.restore();
+      } else {
+        for (let lvl = 0; lvl < hill.levels; lvl++) {
+          const frac = 1 - lvl / (hill.levels + 0.35);
+          c.save();
+          c.translate(hill.cx, hill.cy);
+          c.rotate(hill.angle);
+          c.beginPath();
+          c.ellipse(0, 0, hill.rx * frac, hill.ry * frac, 0, 0, Math.PI * 2);
+          c.fillStyle = lvl === 0 ? TERRAIN_COLORS.hillLight : lvl === 1 ? TERRAIN_COLORS.hillMid : TERRAIN_COLORS.hillHigh;
+          c.fill();
+          if (this.showContours) {
+            c.strokeStyle = TERRAIN_COLORS.contourLine;
+            c.lineWidth = 1.6;
+            c.stroke();
+          }
+          c.restore();
+        }
       }
     }
 
-    // Soft open residential/village ground clearings from OSM (zero roads!)
+    // 5. Soft open urban/village land clearings from OSM (zero roads!)
     for (const poly of terrain.villageZones || []) {
       this._traceSmoothPoly(c, poly);
       c.fillStyle = TERRAIN_COLORS.villageLand;
       c.fill();
-      c.strokeStyle = 'rgba(130, 150, 122, 0.22)';
-      c.lineWidth = 1.2;
+      c.strokeStyle = 'rgba(130, 148, 124, 0.22)';
+      c.lineWidth = 1.1;
       c.stroke();
     }
 
-    // Rice paddies / Farmlands (persawahan) with subtle terraced stripes
-    for (const poly of terrain.farmlands) {
+    // 6. Rice paddies / Farmlands (persawahan) with terraced irrigation bunds
+    for (const poly of terrain.farmlands || []) {
       c.save();
       this._traceSmoothPoly(c, poly);
       c.fillStyle = TERRAIN_COLORS.farmland;
       c.fill();
       c.clip();
       c.strokeStyle = TERRAIN_COLORS.farmlandStripe;
-      c.lineWidth = 2.4;
-      const minX = Math.min(...poly.map((p) => p.x));
-      const maxX = Math.max(...poly.map((p) => p.x));
-      const minY = Math.min(...poly.map((p) => p.y));
-      const maxY = Math.max(...poly.map((p) => p.y));
-      for (let y = minY; y < maxY; y += 20) {
+      c.lineWidth = 2.2;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of poly) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      for (let y = minY; y < maxY; y += 18) {
         c.beginPath();
-        c.moveTo(minX - 20, y);
-        c.lineTo(maxX + 20, y + 6);
+        c.moveTo(minX - 18, y);
+        c.lineTo(maxX + 18, y + 5);
+        c.stroke();
+      }
+      c.strokeStyle = 'rgba(148, 168, 86, 0.24)';
+      c.lineWidth = 1.1;
+      for (let x = minX; x < maxX; x += 38) {
+        c.beginPath();
+        c.moveTo(x, minY - 12);
+        c.lineTo(x + 4, maxY + 12);
         c.stroke();
       }
       c.restore();
       this._traceSmoothPoly(c, poly);
-      c.strokeStyle = 'rgba(138, 160, 82, 0.35)';
-      c.lineWidth = 1.4;
+      c.strokeStyle = 'rgba(132, 156, 78, 0.38)';
+      c.lineWidth = 1.3;
       c.stroke();
     }
 
-    // Parks & green reserves
-    for (const poly of terrain.parks) {
+    // 7. Orchards & tropical plantations (kebun rakyat) with subtle planted-grove texture
+    for (const poly of terrain.orchards || []) {
+      c.save();
       this._traceSmoothPoly(c, poly);
-      c.fillStyle = TERRAIN_COLORS.park;
+      c.fillStyle = TERRAIN_COLORS.orchard;
       c.fill();
-      c.strokeStyle = 'rgba(96, 152, 86, 0.25)';
+      c.clip();
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of poly) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      c.fillStyle = 'rgba(98, 148, 76, 0.34)';
+      for (let y = minY + 10; y < maxY; y += 22) {
+        for (let x = minX + 10; x < maxX; x += 22) {
+          c.beginPath();
+          c.arc(x + ((y / 22) % 2) * 8, y, 4.2, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      c.restore();
+      this._traceSmoothPoly(c, poly);
+      c.strokeStyle = 'rgba(84, 136, 70, 0.32)';
       c.lineWidth = 1.2;
       c.stroke();
     }
 
-    // Forests / dense tropical vegetation zones
-    for (const poly of terrain.forests) {
+    // 8. Wetlands & marshes (rawa / mangrove)
+    for (const poly of terrain.wetlands || []) {
+      c.save();
       this._traceSmoothPoly(c, poly);
-      c.fillStyle = TERRAIN_COLORS.forest;
+      c.fillStyle = TERRAIN_COLORS.wetland;
       c.fill();
-      c.strokeStyle = 'rgba(72, 124, 76, 0.34)';
-      c.lineWidth = 1.8;
+      c.clip();
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of poly) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      c.strokeStyle = 'rgba(72, 132, 128, 0.38)';
+      c.lineWidth = 1.4;
+      for (let y = minY + 8; y < maxY; y += 14) {
+        for (let x = minX + 8; x < maxX; x += 24) {
+          c.beginPath();
+          c.moveTo(x, y);
+          c.lineTo(x + 9, y);
+          c.stroke();
+        }
+      }
+      c.restore();
+    }
+
+    // 9. Parks & green reserves (taman kota, kebun raya, RTH)
+    for (const poly of terrain.parks || []) {
+      this._traceSmoothPoly(c, poly);
+      c.fillStyle = TERRAIN_COLORS.park;
+      c.fill();
+      c.strokeStyle = 'rgba(88, 148, 82, 0.3)';
+      c.lineWidth = 1.2;
       c.stroke();
     }
 
-    // Beaches / Coastal sand
-    for (const poly of terrain.beaches) {
+    // 10. Forests / dense tropical vegetation zones
+    for (const poly of terrain.forests || []) {
+      this._traceSmoothPoly(c, poly);
+      c.fillStyle = TERRAIN_COLORS.forest;
+      c.fill();
+      c.strokeStyle = 'rgba(66, 118, 70, 0.36)';
+      c.lineWidth = 1.6;
+      c.stroke();
+    }
+
+    // 11. Beaches / Coastal sand
+    for (const poly of terrain.beaches || []) {
       this._traceSmoothPoly(c, poly);
       c.fillStyle = TERRAIN_COLORS.coastSand;
       c.fill();
     }
 
-    // Rivers & Waterways (smooth quadratic curves with authentic OSM water casing)
-    for (const river of terrain.rivers) {
+    // 12. Rivers, Canals & Streams (smooth curves with authentic OSM water casing & banks)
+    for (const river of terrain.rivers || []) {
       if (river.points.length < 2) continue;
       c.lineCap = 'round';
       c.lineJoin = 'round';
       // Soft shoreline bank
       this._traceSmoothLine(c, river.points);
-      c.strokeStyle = 'rgba(232, 224, 186, 0.85)';
-      c.lineWidth = river.width + 6;
+      c.strokeStyle = 'rgba(232, 224, 186, 0.82)';
+      c.lineWidth = river.width + 5.5;
       c.stroke();
       // Crisp OSM water casing
       c.strokeStyle = TERRAIN_COLORS.waterEdge;
@@ -178,31 +290,63 @@ export class GameRenderer {
       c.stroke();
       // Deep center current
       c.strokeStyle = TERRAIN_COLORS.waterDeep;
-      c.lineWidth = Math.max(2.5, river.width * 0.4);
+      c.lineWidth = Math.max(2.2, river.width * 0.38);
       c.stroke();
     }
 
-    // Lakes, reservoirs, riverbanks & sea polygons
-    for (const poly of terrain.waterPolygons) {
+    // 13. Lakes, Situ, Waduk, Riverbanks & Sea polygons
+    for (const poly of terrain.waterPolygons || []) {
       this._traceSmoothPoly(c, poly);
       c.fillStyle = TERRAIN_COLORS.water;
       c.fill();
       c.strokeStyle = TERRAIN_COLORS.waterEdge;
-      c.lineWidth = 2.6;
+      c.lineWidth = 2.4;
       c.stroke();
     }
 
-    // Subtle world boundary frame
-    c.strokeStyle = 'rgba(30, 56, 40, 0.28)';
-    c.lineWidth = 5;
-    c.strokeRect(-terrain.half + 2.5, -terrain.half + 2.5, terrain.size - 5, terrain.size - 5);
+    // 14. Subtle cartographic sub-district / kecamatan labels from OpenStreetMap
+    if (terrain.placeLabels && terrain.placeLabels.length > 0) {
+      c.save();
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.lineJoin = 'round';
+      for (const lbl of terrain.placeLabels) {
+        const fontSize = lbl.priority >= 3 ? 28 : lbl.priority === 2 ? 23 : 19;
+        c.font = `700 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        c.strokeStyle = TERRAIN_COLORS.labelHalo;
+        c.lineWidth = 5;
+        c.strokeText(lbl.name, lbl.x, lbl.y);
+        c.fillStyle = TERRAIN_COLORS.labelText;
+        c.fillText(lbl.name, lbl.x, lbl.y);
+      }
+      c.restore();
+    }
+
+    if (hasBoundary) {
+      c.restore(); // End administrative boundary clip
+
+      // 15. Crisp OpenStreetMap-style administrative boundary border (NO rectangular box!)
+      c.save();
+      this._traceBoundaryPolygons(c, terrain.boundaryPolygons);
+      c.lineJoin = 'round';
+      c.lineCap = 'round';
+      c.strokeStyle = TERRAIN_COLORS.boundaryHalo;
+      c.lineWidth = 9;
+      c.stroke();
+
+      c.strokeStyle = TERRAIN_COLORS.boundaryStroke;
+      c.lineWidth = 3.8;
+      c.setLineDash([16, 8]);
+      c.stroke();
+      c.setLineDash([]);
+      c.restore();
+    }
 
     c.restore();
 
     this.terrainCache = off;
     this.terrainCacheMeta = {
-      regionName: terrain.regionName,
-      size: terrain.size,
+      cacheHash,
       showContours: this.showContours,
     };
   }
@@ -211,7 +355,12 @@ export class GameRenderer {
     const { gridSize, values, min, max } = terrain.dem;
     const range = max - min;
     if (range <= 1) return;
-    const step = terrain.size / (gridSize - 1);
+    const minX = terrain.dem.minX ?? -terrain.half;
+    const maxX = terrain.dem.maxX ?? terrain.half;
+    const minY = terrain.dem.minY ?? -terrain.half;
+    const maxY = terrain.dem.maxY ?? terrain.half;
+    const stepX = (maxX - minX) / (gridSize - 1);
+    const stepY = (maxY - minY) / (gridSize - 1);
 
     // Soft elevation tint cells
     for (let r = 0; r < gridSize - 1; r++) {
@@ -224,7 +373,7 @@ export class GameRenderer {
         const norm = (avg - min) / range;
         if (norm > 0.35) {
           c.fillStyle = `rgba(116, 146, 94, ${((norm - 0.35) * 0.28).toFixed(3)})`;
-          c.fillRect(-terrain.half + col * step, -terrain.half + r * step, step + 1, step + 1);
+          c.fillRect(minX + col * stepX, minY + r * stepY, stepX + 1, stepY + 1);
         }
       }
     }
@@ -240,11 +389,11 @@ export class GameRenderer {
     for (let lvl = startLvl; lvl < max; lvl += contourStep) {
       c.beginPath();
       for (let r = 0; r < gridSize - 1; r++) {
-        const y0 = -terrain.half + r * step;
-        const y1 = y0 + step;
+        const y0 = minY + r * stepY;
+        const y1 = y0 + stepY;
         for (let col = 0; col < gridSize - 1; col++) {
-          const x0 = -terrain.half + col * step;
-          const x1 = x0 + step;
+          const x0 = minX + col * stepX;
+          const x1 = x0 + stepX;
           const v00 = values[r * gridSize + col];
           const v10 = values[r * gridSize + col + 1];
           const v11 = values[(r + 1) * gridSize + col + 1];
@@ -320,8 +469,8 @@ export class GameRenderer {
     const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Outer background beyond world bounds (matches soft sea/horizon tone)
-    ctx.fillStyle = '#5a8fa9';
+    // Seamless cartographic outside-region backdrop (zero harsh rectangular canvas frame!)
+    ctx.fillStyle = TERRAIN_COLORS.outsideBg;
     ctx.fillRect(0, 0, camera.viewWidth, camera.viewHeight);
 
     // APPLY SINGLE UNIFIED CAMERA TRANSFORM (zero parallax!)
