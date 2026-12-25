@@ -151,7 +151,7 @@ export class RoadGraph {
       id,
       x,
       y,
-      elevation,
+      elevation: clamp(Math.round(elevation || 0), -2, 2),
       signalMode: 'auto', // 'auto' | 'manual' | 'priority'
       signalPhase: 0,
       signalState: 'green', // 'green' | 'yellow' | 'allred'
@@ -161,6 +161,24 @@ export class RoadGraph {
     this.nodes.set(id, node);
     this.version++;
     return node;
+  }
+
+  getSegmentElevations(seg) {
+    const n0 = this.nodes.get(seg.n0);
+    const n1 = this.nodes.get(seg.n1);
+    const e0 = n0 ? (n0.elevation || 0) : (seg.elevation || 0);
+    const e1 = n1 ? (n1.elevation || 0) : (seg.elevation || 0);
+    const minE = Math.min(e0, e1);
+    const maxE = Math.max(e0, e1);
+    const isSloped = e0 !== e1;
+    // Elevated ramps render on their higher level (above ground); subterranean ramps tuck cleanly under ground
+    const renderLayer = isSloped ? (maxE > 0 ? maxE : minE) : e0;
+    return { e0, e1, minE, maxE, avgE: (e0 + e1) * 0.5, isSloped, renderLayer };
+  }
+
+  getSegmentElevationAt(seg, t) {
+    const { e0, e1 } = this.getSegmentElevations(seg);
+    return e0 + (e1 - e0) * clamp(t, 0, 1);
   }
 
   addSegment(n0Id, n1Id, config = {}, ctrl = null) {
@@ -183,6 +201,7 @@ export class RoadGraph {
       ? [...config.laneDirs]
       : defaultLaneDirs(lanes, direction);
 
+    const avgElev = ((n0.elevation || 0) + (n1.elevation || 0)) * 0.5;
     const seg = {
       id: this._id('s'),
       n0: n0Id,
@@ -197,7 +216,7 @@ export class RoadGraph {
       shoulder: config.shoulder ?? preset.shoulder,
       barrier: config.barrier ?? preset.barrier,
       busway: config.busway ?? preset.busway,
-      elevation: config.elevation ?? preset.elevation ?? 0,
+      elevation: avgElev,
       speedLimit: config.speedLimit ?? preset.speedLimit,
       isRoundabout: Boolean(config.isRoundabout),
       roundaboutId: config.roundaboutId || null,
@@ -210,7 +229,8 @@ export class RoadGraph {
 
   /**
    * Insert a road segment and AUTOMATICALLY split & form real junctions wherever it
-   * crosses existing segments at the same elevation (including roundabouts).
+   * crosses existing segments at matching physical height (allowing flyovers, stack interchanges,
+   * sloped ramps, and underpasses to pass cleanly over/under without false intersections!).
    */
   insertSegmentWithIntersections(n0Id, n1Id, config = {}, ctrl = null) {
     if (n0Id === n1Id) return [];
@@ -218,13 +238,17 @@ export class RoadGraph {
     const n1 = this.nodes.get(n1Id);
     if (!n0 || !n1) return [];
 
-    const elev = config.elevation ?? (ROAD_TYPES[config.type]?.elevation ?? 0);
+    const e0 = n0.elevation || 0;
+    const e1 = n1.elevation || 0;
+    const minNewE = Math.min(e0, e1);
+    const maxNewE = Math.max(e0, e1);
     const segCtrl = ctrl ? { x: ctrl.x, y: ctrl.y } : { x: (n0.x + n1.x) * 0.5, y: (n0.y + n1.y) * 0.5 };
 
-    // Collect intersections with all existing same-elevation segments
+    // Collect intersections ONLY where physical elevations actually meet (< 0.45 level vertical separation)
     const crossings = [];
     for (const other of this.segments.values()) {
-      if ((other.elevation || 0) !== elev) continue;
+      const oEl = this.getSegmentElevations(other);
+      if (oEl.maxE < minNewE - 0.45 || oEl.minE > maxNewE + 0.45) continue;
       // Ignore segments that already share an endpoint node with this new segment
       if (other.n0 === n0Id || other.n1 === n0Id || other.n0 === n1Id || other.n1 === n1Id) continue;
       const o0 = this.nodes.get(other.n0);
@@ -233,6 +257,9 @@ export class RoadGraph {
 
       const hits = findQuadIntersections(n0, segCtrl, n1, o0, other.ctrl, o1, 28);
       for (const h of hits) {
+        const newElevHere = e0 + (e1 - e0) * h.tA;
+        const otherElevHere = oEl.e0 + (oEl.e1 - oEl.e0) * h.tB;
+        if (Math.abs(newElevHere - otherElevHere) >= 0.45) continue;
         crossings.push({
           tNew: h.tA,
           tOther: h.tB,
@@ -321,9 +348,10 @@ export class RoadGraph {
     const lastSeg = this.addSegment(remStartNodeId, n1Id, config, remP1);
     if (lastSeg) addedSegs.push(lastSeg);
 
-    // If a non-roundabout ground road crossed straight through an existing roundabout,
+    // If a non-roundabout GROUND road crossed straight through an existing roundabout,
     // remove any sub-segment sitting inside the central island so it connects cleanly to the ring!
-    if (!config.isRoundabout && elev === 0 && this.roundabouts.length > 0) {
+    // (Flyovers +1/+2 and Underpasses -1/-2 can freely pass over or under roundabouts!)
+    if (!config.isRoundabout && e0 === 0 && e1 === 0 && this.roundabouts.length > 0) {
       for (let i = addedSegs.length - 1; i >= 0; i--) {
         const s = addedSegs[i];
         const s0 = this.nodes.get(s.n0);
@@ -477,7 +505,8 @@ export class RoadGraph {
       }
     }
 
-    const midNode = this.addNode(mx, my, seg.elevation);
+    const midElev = Math.round((n0.elevation || 0) + ((n1.elevation || 0) - (n0.elevation || 0)) * ct);
+    const midNode = this.addNode(mx, my, midElev);
     if (seg.isRoundabout) {
       midNode.signalMode = 'priority';
       midNode.roundaboutId = seg.roundaboutId;
@@ -646,12 +675,15 @@ export class RoadGraph {
     let best = null;
     let bestD = maxDist;
     for (const seg of this.segments.values()) {
-      if (elevationFilter !== null && seg.elevation !== elevationFilter) continue;
       const n0 = this.nodes.get(seg.n0);
       const n1 = this.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
       const res = closestPointOnQuad(n0, seg.ctrl, n1, x, y, 28);
+      if (elevationFilter !== null) {
+        const segElev = this.getSegmentElevationAt(seg, res.t);
+        if (Math.abs(segElev - elevationFilter) > 0.55) continue;
+      }
       const hitRadius = Math.max(maxDist, spec.totalW * 0.55);
       if (res.dist < hitRadius && res.dist < bestD + hitRadius * 0.5) {
         bestD = res.dist;
@@ -663,24 +695,43 @@ export class RoadGraph {
 
   /**
    * Snap pointer position to an existing node or midpoint on an existing road segment.
+   * Prefers matching elevation, and smoothly falls back to cross-elevation nodes/segments
+   * so players can effortlessly pull sloped ramps between Ground (0), Flyover (+1/+2), and Underpass (-1/-2).
    */
-  findSnapPoint(x, y, snapRadius = 15, excludeNodeId = null, elevation = 0) {
-    // Priority 1: Snap to existing node (prefer matching elevation)
-    let bestNode = null;
-    let bestNodeD = snapRadius;
+  findSnapPoint(x, y, snapRadius = 15, excludeNodeId = null, elevation = 0, allowCrossElev = true) {
+    // Priority 1a: Snap to existing node at matching elevation
+    let bestSameNode = null;
+    let bestSameD = snapRadius;
+    let bestCrossNode = null;
+    let bestCrossD = snapRadius * 0.9;
     for (const node of this.nodes.values()) {
       if (node.id === excludeNodeId) continue;
       const d = dist(node.x, node.y, x, y);
-      if (d < bestNodeD) {
-        bestNodeD = d;
-        bestNode = node;
+      const nElev = node.elevation || 0;
+      if (nElev === elevation) {
+        if (d < bestSameD) {
+          bestSameD = d;
+          bestSameNode = node;
+        }
+      } else if (allowCrossElev && Math.abs(nElev - elevation) <= 2 && d < bestCrossD) {
+        bestCrossD = d;
+        bestCrossNode = node;
       }
     }
-    if (bestNode) {
-      return { type: 'node', x: bestNode.x, y: bestNode.y, node: bestNode };
+    if (bestSameNode) {
+      return { type: 'node', x: bestSameNode.x, y: bestSameNode.y, node: bestSameNode };
+    }
+    if (bestCrossNode) {
+      return {
+        type: 'node',
+        x: bestCrossNode.x,
+        y: bestCrossNode.y,
+        node: bestCrossNode,
+        crossElev: true,
+      };
     }
 
-    // Priority 2: Snap to existing segment at the same elevation (will split on commit!)
+    // Priority 2a: Snap to existing segment at matching elevation (will split on commit!)
     const segHit = this.findNearestSegment(x, y, snapRadius * 0.9, elevation);
     if (segHit && segHit.t > 0.06 && segHit.t < 0.94) {
       return {
@@ -690,6 +741,24 @@ export class RoadGraph {
         seg: segHit.seg,
         t: segHit.t,
       };
+    }
+
+    // Priority 2b: Cross-elevation segment snap (allows pulling a ramp directly onto a flyover/underpass!)
+    if (allowCrossElev) {
+      const anyHit = this.findNearestSegment(x, y, snapRadius * 0.72, null);
+      if (anyHit && anyHit.t > 0.08 && anyHit.t < 0.92 && !anyHit.seg.isRoundabout) {
+        const hitElev = Math.round(this.getSegmentElevationAt(anyHit.seg, anyHit.t));
+        if (Math.abs(hitElev - elevation) <= 1) {
+          return {
+            type: 'segment',
+            x: anyHit.point.x,
+            y: anyHit.point.y,
+            seg: anyHit.seg,
+            t: anyHit.t,
+            crossElev: true,
+          };
+        }
+      }
     }
 
     return { type: 'free', x, y };

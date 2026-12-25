@@ -1591,12 +1591,64 @@ export class GameRenderer {
     }
   }
 
+  _drawTunnelPortals(ctx, roadGraph) {
+    ctx.save();
+    for (const seg of roadGraph.segments.values()) {
+      const el = roadGraph.getSegmentElevations(seg);
+      if (!el.isSloped || el.minE >= 0) continue;
+      // Draw crisp concrete tunnel portal where a sloped ramp enters underground (at t where elevation crosses -0.45)
+      const n0 = roadGraph.nodes.get(seg.n0);
+      const n1 = roadGraph.nodes.get(seg.n1);
+      if (!n0 || !n1) continue;
+      const spec = computeRoadGeometrySpec(seg);
+      const tCross = (-0.42 - el.e0) / (el.e1 - el.e0);
+      if (tCross <= 0.06 || tCross >= 0.94) continue;
+
+      const p = quadPoint(n0, seg.ctrl, n1, tCross);
+      const tan = quadTangent(n0, seg.ctrl, n1, tCross);
+      // Point +x into the tunnel (toward lower elevation)
+      const intoSign = el.e1 < el.e0 ? 1 : -1;
+      const ang = Math.atan2(tan.y * intoSign, tan.x * intoSign);
+      const halfW = spec.pavedW * 0.5 + 1.4;
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(ang);
+
+      // Dark recessed tunnel mouth shadow
+      ctx.fillStyle = 'rgba(14, 18, 22, 0.72)';
+      ctx.fillRect(0, -halfW + 0.6, 5.2, (halfW - 0.6) * 2);
+
+      // Concrete retaining wing-walls leading down into the portal
+      ctx.fillStyle = '#bcc4be';
+      ctx.fillRect(-7.5, -halfW - 0.9, 8.5, 1.5);
+      ctx.fillRect(-7.5, halfW - 0.6, 8.5, 1.5);
+
+      // Concrete portal lintel / arch beam spanning over the tunnel entrance
+      ctx.fillStyle = '#dce2dd';
+      ctx.fillRect(-1.2, -halfW - 1.1, 3.0, (halfW + 1.1) * 2);
+      ctx.strokeStyle = '#6c7670';
+      ctx.lineWidth = 0.5;
+      ctx.strokeRect(-1.2, -halfW - 1.1, 3.0, (halfW + 1.1) * 2);
+
+      // Subtle yellow-black Indonesian clearance warning bar on lintel
+      ctx.fillStyle = '#f2c14e';
+      ctx.fillRect(-0.5, -halfW + 1.2, 1.2, (halfW - 1.2) * 2);
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   _drawRoadLayer(ctx, roadGraph, elevation, uiState) {
     const segs = [];
     for (const seg of roadGraph.segments.values()) {
-      if ((seg.elevation || 0) === elevation) segs.push(seg);
+      const el = roadGraph.getSegmentElevations(seg);
+      if (el.renderLayer === elevation) segs.push(seg);
     }
     if (segs.length === 0) return;
+
+    const segIdSet = new Set(segs.map((s) => s.id));
 
     // Precompute unified junction, bend & roundabout connection geometry + exact marking trims
     const junctions = [];
@@ -1607,7 +1659,7 @@ export class GameRenderer {
 
     for (const node of roadGraph.nodes.values()) {
       if ((node.elevation || 0) !== elevation) continue;
-      const connected = roadGraph.getNodeSegments(node.id).filter((s) => (s.elevation || 0) === elevation);
+      const connected = roadGraph.getNodeSegments(node.id).filter((s) => segIdSet.has(s.id));
       if (connected.length >= 3) {
         const jInfo = this._buildJunctionInfo(roadGraph, node, connected, elevation);
         junctions.push(jInfo);
@@ -1639,27 +1691,73 @@ export class GameRenderer {
       this._traceSubQuad(ctx, n0, seg.ctrl, n1, btS, 1 - btE);
     };
 
+    ctx.save();
+    if (elevation < 0) {
+      ctx.globalAlpha = elevation <= -2 ? 0.68 : 0.84;
+    }
+
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Flyover soft shadow underneath
+    // Elevated layers (+1, +2): depth-scaled grounded shadow, concrete piers (tiang pancang), and sloped oprit walls
     if (elevation > 0) {
+      const shX = 5.5 * elevation;
+      const shY = 7.5 * elevation;
       ctx.save();
-      ctx.translate(6, 8);
+      ctx.translate(shX, shY);
       for (const seg of segs) {
         const n0 = roadGraph.nodes.get(seg.n0);
         const n1 = roadGraph.nodes.get(seg.n1);
         if (!n0 || !n1) continue;
         const spec = computeRoadGeometrySpec(seg);
         traceSegBody(seg, n0, n1);
-        ctx.strokeStyle = 'rgba(12, 24, 18, 0.28)';
-        ctx.lineWidth = spec.totalW + 2;
+        ctx.strokeStyle = elevation >= 2 ? 'rgba(10, 20, 16, 0.24)' : 'rgba(12, 24, 18, 0.28)';
+        ctx.lineWidth = spec.totalW + (elevation >= 2 ? 4.5 : 2.2);
         ctx.stroke();
       }
       for (const bInfo of bendInfos) {
         this._traceBendFilletPoly(ctx, bInfo, 'halfOuter');
-        ctx.fillStyle = 'rgba(12, 24, 18, 0.28)';
+        ctx.fillStyle = 'rgba(12, 24, 18, 0.26)';
         ctx.fill();
+      }
+      ctx.restore();
+
+      // Concrete Flyover Piers (Tiang Pancang) & Sloped Oprit Retaining Walls
+      ctx.save();
+      for (const seg of segs) {
+        const n0 = roadGraph.nodes.get(seg.n0);
+        const n1 = roadGraph.nodes.get(seg.n1);
+        if (!n0 || !n1) continue;
+        const spec = computeRoadGeometrySpec(seg);
+        const el = roadGraph.getSegmentElevations(seg);
+        const approxLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+
+        // Sloped ramp concrete oprit retaining walls along the lower half of a 0 <-> +1 ramp
+        if (el.isSloped && el.minE === 0) {
+          traceSegBody(seg, n0, n1);
+          ctx.strokeStyle = '#adb5af';
+          ctx.lineWidth = spec.totalW + 2.8;
+          ctx.stroke();
+        }
+
+        // Flyover concrete column piers every ~30m where elevation >= 0.65
+        const pierCount = Math.floor(approxLen / 30);
+        for (let k = 1; k <= pierCount; k++) {
+          const t = k / (pierCount + 1);
+          if (el.e0 + (el.e1 - el.e0) * t < 0.65) continue;
+          const p = quadPoint(n0, seg.ctrl, n1, t);
+          const tan = quadTangent(n0, seg.ctrl, n1, t);
+          const ang = Math.atan2(tan.y, tan.x);
+          ctx.save();
+          ctx.translate(p.x + shX * 0.42, p.y + shY * 0.42);
+          ctx.rotate(ang);
+          ctx.fillStyle = '#9aa39d';
+          ctx.fillRect(-1.8, -spec.pavedW * 0.38, 3.6, spec.pavedW * 0.76);
+          ctx.strokeStyle = '#626b66';
+          ctx.lineWidth = 0.5;
+          ctx.strokeRect(-1.8, -spec.pavedW * 0.38, 3.6, spec.pavedW * 0.76);
+          ctx.restore();
+        }
       }
       ctx.restore();
     }
@@ -1781,6 +1879,7 @@ export class GameRenderer {
         this._drawZebraAtNode(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 1.8, jInfo.isSignalized);
       }
     }
+    ctx.restore();
   }
 
   _drawYieldLineAtRoundabout(ctx, roadGraph, seg, node, distFromCenter) {
@@ -2542,16 +2641,30 @@ export class GameRenderer {
       ctx.setLineDash([4, 4]);
       ctx.stroke();
 
-      // Live auto-intersection crossing preview indicators!
-      const elev = buildConfig.elevation || 0;
+      // Live elevation-aware auto-intersection crossing preview indicators!
+      const startElev = buildStart.elevation ?? (buildStart.node ? (buildStart.node.elevation || 0) : (buildConfig.elevation || 0));
+      const endElev =
+        snapPoint && snapPoint.node
+          ? (snapPoint.node.elevation || 0)
+          : snapPoint && snapPoint.seg
+            ? Math.round(roadGraph.getSegmentElevationAt(snapPoint.seg, snapPoint.t))
+            : (buildConfig.elevation || 0);
+      const minPE = Math.min(startElev, endElev);
+      const maxPE = Math.max(startElev, endElev);
+
       const previewHits = [];
       for (const other of roadGraph.segments.values()) {
-        if ((other.elevation || 0) !== elev) continue;
+        const oEl = roadGraph.getSegmentElevations(other);
+        if (oEl.maxE < minPE - 0.45 || oEl.minE > maxPE + 0.45) continue;
         const o0 = roadGraph.nodes.get(other.n0);
         const o1 = roadGraph.nodes.get(other.n1);
         if (!o0 || !o1) continue;
         const hits = findQuadIntersections(buildStart, ctrl, end, o0, other.ctrl, o1, 20);
-        for (const h of hits) previewHits.push(h);
+        for (const h of hits) {
+          const eNew = startElev + (endElev - startElev) * h.tA;
+          const eOth = oEl.e0 + (oEl.e1 - oEl.e0) * h.tB;
+          if (Math.abs(eNew - eOth) < 0.45) previewHits.push(h);
+        }
       }
       ctx.setLineDash([]);
       for (const h of previewHits) {
@@ -2570,28 +2683,43 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.arc(buildStart.x, buildStart.y, 4.2 * invScale, 0, Math.PI * 2);
       ctx.fill();
-      drawPinLabel(buildStart.x, buildStart.y, 'AWAL', '#1d6b4c');
+      drawPinLabel(buildStart.x, buildStart.y, startElev !== 0 ? `AWAL (${startElev > 0 ? '+' : ''}${startElev})` : 'AWAL', '#1d6b4c');
 
+      const endTag = snapPoint && snapPoint.label
+        ? snapPoint.label
+        : snapPoint && snapPoint.type !== 'free'
+          ? (endElev !== startElev ? `RAMP (${endElev > 0 ? '+' : ''}${endElev})` : 'SAMBUNG')
+          : (endElev !== 0 ? `AKHIR (${endElev > 0 ? '+' : ''}${endElev})` : 'AKHIR');
       if (tool === 'curve' && curveStage === 1) {
         drawPinLabel(end.x, end.y, 'KONTROL', '#c78c18');
       } else if (tool === 'curve' && curveStage === 2) {
         drawPinLabel(ctrl.x, ctrl.y, 'KONTROL', '#c78c18');
-        drawPinLabel(end.x, end.y, snapPoint && snapPoint.type !== 'free' ? 'SAMBUNG' : 'AKHIR', '#2c6fb8');
+        drawPinLabel(end.x, end.y, endTag, '#2c6fb8');
       } else {
-        drawPinLabel(end.x, end.y, snapPoint && snapPoint.type !== 'free' ? 'SAMBUNG' : 'AKHIR', '#2c6fb8');
+        drawPinLabel(end.x, end.y, endTag, '#2c6fb8');
       }
 
-      // Distance & angle tooltip in world space
-      const len = Math.round(dist(buildStart.x, buildStart.y, end.x, end.y));
+      // Distance, angle & live elevation/slope gradient tooltip in world space
+      const len = Math.max(1, Math.round(dist(buildStart.x, buildStart.y, end.x, end.y)));
       const angDeg = Math.round((Math.atan2(end.y - buildStart.y, end.x - buildStart.x) * 180) / Math.PI);
       const mid = quadPoint(buildStart, ctrl, end, 0.5);
+      const dElev = endElev - startElev;
+      const gradePct = dElev !== 0 ? ((Math.abs(dElev) * 5.5) / len) * 100 : 0;
+      const isSteep = gradePct > 14;
+      let elevInfo = '';
+      if (dElev !== 0) {
+        const arrow = dElev > 0 ? '↗' : '↘';
+        elevInfo = ` · ${arrow} ${startElev > 0 ? '+' : ''}${startElev}→${endElev > 0 ? '+' : ''}${endElev} (${gradePct.toFixed(1)}%)`;
+      } else if (endElev !== 0) {
+        elevInfo = ` · Lv ${endElev > 0 ? '+' : ''}${endElev}`;
+      }
       ctx.font = `600 ${Math.max(10, 12 / camera.zoom)}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(18, 36, 28, 0.88)';
+      ctx.fillStyle = isSteep ? 'rgba(166, 46, 36, 0.92)' : 'rgba(18, 36, 28, 0.88)';
       const xInfo = previewHits.length > 0 ? ` · +${previewHits.length} simpang` : '';
       const angInfo = snappedAngleDeg !== null && snappedAngleDeg !== undefined ? ` · ${snappedAngleDeg}° ✓` : ` · ${angDeg}°`;
-      const label = `${len} m${angInfo} · ${buildConfig.lanes} lajur${xInfo}`;
-      const tw = ctx.measureText(label).width + 12;
+      const label = `${len} m${angInfo}${elevInfo}${xInfo}`;
+      const tw = ctx.measureText(label).width + 14;
       const th = Math.max(14, 18 / camera.zoom);
       ctx.fillRect(mid.x - tw * 0.5, mid.y - th - 6 / camera.zoom, tw, th);
       ctx.fillStyle = '#fff';

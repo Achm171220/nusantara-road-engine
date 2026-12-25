@@ -577,7 +577,11 @@ export class TrafficSimulation {
       // Smooth angular interpolation to avoid micro-snapping at connector seams
       const da = angleDiff(v.angle, newPose.angle);
       v.angle = v.angle + da * Math.min(1, dt * 16);
-      v.elevation = lerp(v.elevation, v.lane.elevation || 0, Math.min(1, dt * 8));
+      const sFrac = v.lane.lut.length > 0.1 ? clamp(v.s / v.lane.lut.length, 0, 1) : 0;
+      const eStart = v.lane.startElev ?? v.lane.elevation ?? 0;
+      const eEnd = v.lane.endElev ?? v.lane.elevation ?? 0;
+      const targetElev = eStart + (eEnd - eStart) * sFrac;
+      v.elevation = lerp(v.elevation, targetElev, Math.min(1, dt * 12));
 
       sumSpeed += v.speed;
     }

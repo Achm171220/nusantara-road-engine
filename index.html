@@ -212,6 +212,11 @@
         <span class="tool-txt">Geser</span>
       </button>
       <div class="tool-sep" aria-hidden="true"></div>
+      <div class="elev-quick-pill" title="Elevasi Jalan: PgUp / PgDn atau [ / ] (-2 s/d +2)">
+        <button id="btn-elev-down" class="elev-step-btn" type="button" aria-label="Turunkan elevasi">−</button>
+        <span id="dock-elev-badge" class="elev-val">0m</span>
+        <button id="btn-elev-up" class="elev-step-btn" type="button" aria-label="Naikkan elevasi">+</button>
+      </div>
       <button id="btn-toggle-props" class="tool-btn props-trigger-btn" type="button" title="Atur Lajur, Arah & Properti Jalan (P)">
         <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.8" fill="currentColor"/><circle cx="13" cy="10" r="1.8" fill="currentColor"/><circle cx="8" cy="14" r="1.8" fill="currentColor"/></svg>
         <span class="tool-txt">Lajur</span>
@@ -270,9 +275,11 @@
         <div class="prop-row">
           <span class="prop-label">Elevasi</span>
           <div class="segmented" id="prop-elev-group">
-            <button type="button" class="seg-btn" data-elev="-1" title="Underpass">-1</button>
-            <button type="button" class="seg-btn active" data-elev="0" title="Permukaan">0</button>
-            <button type="button" class="seg-btn" data-elev="1" title="Flyover">+1</button>
+            <button type="button" class="seg-btn" data-elev="-2" title="Terowongan Dalam (-11m)">-2</button>
+            <button type="button" class="seg-btn" data-elev="-1" title="Underpass (-5.5m)">-1</button>
+            <button type="button" class="seg-btn active" data-elev="0" title="Permukaan (0m)">0</button>
+            <button type="button" class="seg-btn" data-elev="1" title="Flyover (+5.5m)">+1</button>
+            <button type="button" class="seg-btn" data-elev="2" title="Simpang Susun (+11m)">+2</button>
           </div>
         </div>
 
@@ -351,9 +358,11 @@
         <div class="prop-row">
           <span class="prop-label">Elevasi Simpul</span>
           <div class="segmented" id="prop-node-elev">
+            <button type="button" class="seg-btn" data-elev="-2">-2</button>
             <button type="button" class="seg-btn" data-elev="-1">-1</button>
             <button type="button" class="seg-btn" data-elev="0">0</button>
             <button type="button" class="seg-btn" data-elev="1">+1</button>
+            <button type="button" class="seg-btn" data-elev="2">+2</button>
           </div>
         </div>
         <div class="selected-actions">

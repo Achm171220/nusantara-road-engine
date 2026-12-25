@@ -103,6 +103,9 @@ const el = {
   modeTools: document.getElementById('mode-tools'),
   roadTypeStrip: document.getElementById('road-type-strip'),
   btnToggleProps: document.getElementById('btn-toggle-props'),
+  btnElevDown: document.getElementById('btn-elev-down'),
+  btnElevUp: document.getElementById('btn-elev-up'),
+  dockElevBadge: document.getElementById('dock-elev-badge'),
 
   propsPanel: document.getElementById('props-panel'),
   propsTitle: document.getElementById('props-title'),
@@ -156,6 +159,15 @@ function rebuildLaneGraph() {
   laneGraph.rebuild(roadGraph);
   sim.syncWithLaneGraph();
   updateHistoryButtons();
+}
+
+function syncDockElevation() {
+  if (!el.dockElevBadge) return;
+  const v = Math.round(uiState.buildConfig.elevation || 0);
+  const meters = v * 5.5;
+  el.dockElevBadge.textContent = v === 0 ? '0m' : `${v > 0 ? '+' : ''}${Number.isInteger(meters) ? meters : meters.toFixed(1)}m`;
+  el.dockElevBadge.classList.toggle('elev-up', v > 0);
+  el.dockElevBadge.classList.toggle('elev-down', v < 0);
 }
 
 function updateHistoryButtons() {
@@ -685,15 +697,39 @@ function initGameUI() {
       syncPropsPanel();
     }
   });
+  const setBuildElevation = (nextElev) => {
+    const clamped = Math.max(-2, Math.min(2, Math.round(nextElev)));
+    if (uiState.selectedSegId) {
+      updateConfigField({ elevation: clamped });
+    } else {
+      uiState.buildConfig.elevation = clamped;
+      syncPropsPanel();
+    }
+    syncDockElevation();
+    const label =
+      clamped === 0
+        ? 'Permukaan (0m)'
+        : clamped > 0
+          ? `Flyover Lv +${clamped} (+${(clamped * 5.5).toFixed(1)}m)`
+          : `Underpass Lv ${clamped} (${(clamped * 5.5).toFixed(1)}m)`;
+    showToast(`Elevasi: ${label}`, 1400);
+  };
+  el.btnElevDown.addEventListener('click', () => setBuildElevation((uiState.buildConfig.elevation || 0) - 1));
+  el.btnElevUp.addEventListener('click', () => setBuildElevation((uiState.buildConfig.elevation || 0) + 1));
+
   el.propNodeElev.querySelectorAll('button').forEach((btn) => {
     btn.addEventListener('click', () => {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
       if (!node) return;
       roadGraph.pushHistory();
-      node.elevation = Number(btn.dataset.elev);
+      node.elevation = Math.max(-2, Math.min(2, Number(btn.dataset.elev)));
+      // Keep neighbor node elevations intact -> connected segments automatically become smooth sloped ramps!
       for (const s of roadGraph.getNodeSegments(node.id)) {
-        s.elevation = node.elevation;
+        const sn0 = roadGraph.nodes.get(s.n0);
+        const sn1 = roadGraph.nodes.get(s.n1);
+        if (sn0 && sn1) s.elevation = ((sn0.elevation || 0) + (sn1.elevation || 0)) * 0.5;
       }
+      roadGraph.version++;
       rebuildLaneGraph();
       syncPropsPanel();
     });
@@ -845,7 +881,8 @@ function syncPropsPanel() {
   el.propLanesVal.textContent = cfg.lanes;
   el.laneQuickChips.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.lanes) === cfg.lanes));
   el.propDirGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.dir === cfg.direction));
-  el.propElevGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.elev) === (cfg.elevation || 0)));
+  el.propElevGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.elev) === Math.round(cfg.elevation || 0)));
+  syncDockElevation();
   el.propMedian.checked = Boolean(cfg.median);
   el.propSidewalk.checked = Boolean(cfg.sidewalk);
   el.propShoulder.checked = Boolean(cfg.shoulder);
@@ -1076,9 +1113,17 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     return;
   }
 
+  const getSnapElevation = (sObj, fallbackElev) => {
+    if (!sObj) return fallbackElev;
+    if (sObj.node) return sObj.node.elevation || 0;
+    if (sObj.seg) return Math.round(roadGraph.getSegmentElevationAt(sObj.seg, sObj.t));
+    return fallbackElev;
+  };
+
   if (uiState.tool === 'straight') {
     if (!uiState.buildStart) {
-      uiState.buildStart = { x: snap.x, y: snap.y, snap };
+      const startElev = getSnapElevation(snap, elev);
+      uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
       updateBuildHint();
     } else {
       if (dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y) < 8) {
@@ -1087,17 +1132,23 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         return;
       }
       roadGraph.pushHistory();
-      const n0 = resolveSnapNode(uiState.buildStart.snap, elev);
-      const n1 = resolveSnapNode(snap, elev);
+      const startElev = uiState.buildStart.elevation ?? elev;
+      const endElev = getSnapElevation(snap, elev);
+      const n0 = resolveSnapNode(uiState.buildStart.snap, startElev);
+      const n1 = resolveSnapNode(snap, endElev);
       if (n0 && n1 && n0.id !== n1.id) {
         const added = roadGraph.insertSegmentWithIntersections(n0.id, n1.id, { ...uiState.buildConfig });
         rebuildLaneGraph();
-        if (added.length > 1) {
+        if (n0.elevation !== n1.elevation) {
+          showToast(`Ramp miring Lv ${n0.elevation > 0 ? '+' : ''}${n0.elevation} → ${n1.elevation > 0 ? '+' : ''}${n1.elevation} terbentuk!`);
+        } else if (added.length > 1) {
           showToast(`+${added.length - 1} persimpangan terbentuk otomatis`);
         }
       }
-      // Continue chaining cleanly from the new node (like TheoTown / CS2!)
-      uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 } };
+      // Continue chaining cleanly from the new node at its elevation (like CS2 / Trafficity!)
+      uiState.buildConfig.elevation = n1.elevation || 0;
+      syncDockElevation();
+      uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 }, elevation: n1.elevation || 0 };
       updateBuildHint();
     }
     return;
@@ -1105,7 +1156,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
 
   if (uiState.tool === 'curve') {
     if (uiState.curveStage === 0) {
-      uiState.buildStart = { x: snap.x, y: snap.y, snap };
+      const startElev = getSnapElevation(snap, elev);
+      uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
       uiState.curveCtrl = null;
       uiState.curveStage = 1;
     } else if (uiState.curveStage === 1) {
@@ -1114,16 +1166,22 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     } else {
       if (dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y) >= 8) {
         roadGraph.pushHistory();
-        const n0 = resolveSnapNode(uiState.buildStart.snap, elev);
-        const n1 = resolveSnapNode(snap, elev);
+        const startElev = uiState.buildStart.elevation ?? elev;
+        const endElev = getSnapElevation(snap, elev);
+        const n0 = resolveSnapNode(uiState.buildStart.snap, startElev);
+        const n1 = resolveSnapNode(snap, endElev);
         if (n0 && n1 && n0.id !== n1.id) {
           const added = roadGraph.insertSegmentWithIntersections(n0.id, n1.id, { ...uiState.buildConfig }, uiState.curveCtrl);
           rebuildLaneGraph();
-          if (added.length > 1) {
+          if (n0.elevation !== n1.elevation) {
+            showToast(`Ramp lengkung Lv ${n0.elevation > 0 ? '+' : ''}${n0.elevation} → ${n1.elevation > 0 ? '+' : ''}${n1.elevation} terbentuk!`);
+          } else if (added.length > 1) {
             showToast(`+${added.length - 1} persimpangan terbentuk otomatis`);
           }
         }
-        uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 } };
+        uiState.buildConfig.elevation = n1.elevation || 0;
+        syncDockElevation();
+        uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 }, elevation: n1.elevation || 0 };
       } else {
         uiState.buildStart = null;
       }
@@ -1262,6 +1320,18 @@ function initInput() {
       el.moreMenuPop.classList.add('hidden');
       clearSelection();
       updateBuildHint();
+    } else if (e.key === 'PageUp' || e.key === ']') {
+      e.preventDefault();
+      const next = Math.min(2, (uiState.buildConfig.elevation || 0) + 1);
+      uiState.buildConfig.elevation = next;
+      syncPropsPanel();
+      showToast(`Elevasi: ${next === 0 ? 'Permukaan (0m)' : next > 0 ? `Flyover Lv +${next}` : `Underpass Lv ${next}`}`, 1200);
+    } else if (e.key === 'PageDown' || e.key === '[') {
+      e.preventDefault();
+      const next = Math.max(-2, (uiState.buildConfig.elevation || 0) - 1);
+      uiState.buildConfig.elevation = next;
+      syncPropsPanel();
+      showToast(`Elevasi: ${next === 0 ? 'Permukaan (0m)' : next > 0 ? `Flyover Lv +${next}` : `Underpass Lv ${next}`}`, 1200);
     } else if (e.key === '1') setTool('straight');
     else if (e.key === '2') setTool('curve');
     else if (e.key === '3') setTool('roundabout');

@@ -78,6 +78,8 @@ export class LaneGraph {
 
         const fromNode = dir === 1 ? n0.id : n1.id;
         const toNode = dir === 1 ? n1.id : n0.id;
+        const startElev = dir === 1 ? (n0.elevation || 0) : (n1.elevation || 0);
+        const endElev = dir === 1 ? (n1.elevation || 0) : (n0.elevation || 0);
         const id = `${seg.id}_L${lSpec.index}_${dir > 0 ? 'f' : 'r'}`;
 
         const lane = {
@@ -87,7 +89,9 @@ export class LaneGraph {
           laneIndex: lSpec.index,
           dir,
           busway: Boolean(seg.busway),
-          elevation: seg.elevation || 0,
+          startElev,
+          endElev,
+          elevation: (startElev + endElev) * 0.5,
           speedLimitMS: (seg.speedLimit || 45) / 3.6,
           fromNode,
           toNode,
@@ -290,7 +294,9 @@ export class LaneGraph {
             outSegId: outLane.segId,
             fromLaneId: inLane.id,
             toLaneId: outLane.id,
-            elevation: Math.round((inLane.elevation + outLane.elevation) * 0.5),
+            startElev: node.elevation || 0,
+            endElev: node.elevation || 0,
+            elevation: node.elevation || 0,
             speedLimitMS: Math.min(
               inLane.speedLimitMS,
               outLane.speedLimitMS,
