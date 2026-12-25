@@ -1661,13 +1661,23 @@ export class GameRenderer {
       strokeCurve(dashA[i].off, dashB[i].off, 'rgba(244, 246, 244, 0.85)', 0.24, [3.2, 3.6]);
     }
 
-    // 4. Continuous curved raised median
+    // 4. Continuous curved raised median matching chosen avenue style (trees / lamps / concrete)
     if (armA.spec.hasMedian && armB.spec.hasMedian && armA.spec.medianOffset !== null && armB.spec.medianOffset !== null) {
       const medOffA = armA.spec.medianOffset * (armA.isStart ? 1 : -1);
       const medOffB = armB.spec.medianOffset * (armB.isStart ? -1 : 1);
       const medW = (armA.spec.medianW + armB.spec.medianW) * 0.5;
-      strokeCurve(medOffA, medOffB, '#c9cfc9', medW);
-      strokeCurve(medOffA, medOffB, '#639e56', Math.max(0.5, medW - 0.6));
+      const mStyle = armA.seg.medianStyle || (armA.seg.type === 'toll' ? 'concrete' : 'trees');
+      if (mStyle === 'concrete') {
+        strokeCurve(medOffA, medOffB, '#889194', medW);
+        strokeCurve(medOffA, medOffB, '#bec5c7', Math.max(0.6, medW - 0.5));
+        strokeCurve(medOffA, medOffB, '#dce2e4', Math.max(0.3, medW * 0.25));
+      } else if (mStyle === 'lamps') {
+        strokeCurve(medOffA, medOffB, '#c8ceca', medW);
+        strokeCurve(medOffA, medOffB, '#9da6a1', Math.max(0.55, medW - 0.6));
+      } else {
+        strokeCurve(medOffA, medOffB, '#c9cfc9', medW);
+        strokeCurve(medOffA, medOffB, '#639e56', Math.max(0.5, medW - 0.6));
+      }
     }
 
     // 5. Underpass subtle dashed roof edge
@@ -2787,10 +2797,25 @@ export class GameRenderer {
       }
     }
 
-    // Raised median strip with tropical green hint
+    // Raised Avenue / Median strip — 3 player-selectable styles: 'trees' (Pepohonan), 'lamps' (Lampu), 'concrete' (Beton)
+    const mStyle = seg.medianStyle || (seg.type === 'toll' ? 'concrete' : 'trees');
     if (spec.hasMedian && spec.medianOffset !== null) {
-      drawOffsetCurve(spec.medianOffset, '#c9cfc9', spec.medianW);
-      drawOffsetCurve(spec.medianOffset, '#639e56', Math.max(0.5, spec.medianW - 0.6));
+      if (mStyle === 'concrete') {
+        // Precast concrete Jersey barrier median with bevel ridge & block joints
+        drawOffsetCurve(spec.medianOffset, '#848d91', spec.medianW);
+        drawOffsetCurve(spec.medianOffset, '#bcc4c7', Math.max(0.6, spec.medianW - 0.45));
+        drawOffsetCurve(spec.medianOffset, '#dce3e6', Math.max(0.28, spec.medianW * 0.24));
+        drawOffsetCurve(spec.medianOffset, 'rgba(72, 80, 84, 0.45)', Math.max(0.6, spec.medianW - 0.55), [0.4, 4.8]);
+      } else if (mStyle === 'lamps') {
+        // Architectural stone median plaza for double-arm PJU street lamps
+        drawOffsetCurve(spec.medianOffset, '#ccd2ce', spec.medianW);
+        drawOffsetCurve(spec.medianOffset, '#9ea7a2', Math.max(0.55, spec.medianW - 0.55));
+        drawOffsetCurve(spec.medianOffset, 'rgba(235, 240, 237, 0.35)', 0.25, [2.2, 3.8]);
+      } else {
+        // Tropical manicured green avenue median (Pepohonan)
+        drawOffsetCurve(spec.medianOffset, '#c9cfc9', spec.medianW);
+        drawOffsetCurve(spec.medianOffset, '#5f9e53', Math.max(0.5, spec.medianW - 0.55));
+      }
     }
 
     // Underpass subtle dashed subterranean roof edge hint
@@ -2819,6 +2844,202 @@ export class GameRenderer {
         ctx.closePath();
         ctx.fill();
         ctx.restore();
+      }
+    }
+
+    // Road-furniture details: Avenue Trees / Concrete Reflectors & Road-Type PJU Street Lamps (generous spacing, never crowded!)
+    if (!seg.isRoundabout && !seg.isSlipRoad && (seg.elevation || 0) >= 0) {
+      this._drawSegmentFurnitureAndLamps(ctx, seg, n0, n1, spec, trimStartMeters, trimEndMeters, mStyle);
+    }
+  }
+
+  _drawSegmentFurnitureAndLamps(ctx, seg, n0, n1, spec, trimStart, trimEnd, mStyle) {
+    const approxLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+    const startPad = Math.max(trimStart + 10, 12);
+    const endPad = Math.max(trimEnd + 10, 12);
+    const usableLen = approxLen - startPad - endPad;
+    if (usableLen < 16) return;
+
+    const sampleAtDist = (d) => {
+      const t = Math.max(0.03, Math.min(0.97, d / approxLen));
+      const p = quadPoint(n0, seg.ctrl, n1, t);
+      const n = quadNormal(n0, seg.ctrl, n1, t);
+      const tan = quadTangent(n0, seg.ctrl, n1, t);
+      return { p, n, tan, ang: Math.atan2(tan.y, tan.x) };
+    };
+
+    // Helper: crisp top-down PJU street lamp (single-arm roadside or double-arm center median)
+    const drawLamp = (x, y, ang, armDir, isDouble, style) => {
+      const armLen = style === 'highway' ? 3.2 : style === 'major' ? 2.8 : style === 'local' ? 1.9 : 2.35;
+      const headR = style === 'highway' ? 1.05 : style === 'local' ? 0.72 : 0.88;
+      const glowR = style === 'highway' ? 4.4 : style === 'local' ? 2.8 : 3.5;
+      const glowColor =
+        style === 'local'
+          ? 'rgba(255, 224, 140, 0.22)'
+          : style === 'collector'
+            ? 'rgba(255, 242, 198, 0.20)'
+            : 'rgba(222, 244, 255, 0.20)';
+      const headColor = style === 'local' ? '#fff3c4' : '#f4fbff';
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(ang);
+
+      const drawHead = (dy) => {
+        // Soft subtle luminaire glow halo
+        ctx.fillStyle = glowColor;
+        ctx.beginPath();
+        ctx.arc(0, dy, glowR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Metallic cantilevered arm
+        ctx.strokeStyle = '#5a656a';
+        ctx.lineWidth = 0.42;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, dy);
+        ctx.stroke();
+
+        // Sleek cobra-head housing + bright LED/sodium lens
+        ctx.fillStyle = '#3b4449';
+        ctx.beginPath();
+        ctx.ellipse(0, dy, headR * 0.75, headR * 1.15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = headColor;
+        ctx.beginPath();
+        ctx.arc(0, dy, headR * 0.56, 0, Math.PI * 2);
+        ctx.fill();
+      };
+
+      if (isDouble) {
+        drawHead(-armLen);
+        drawHead(armLen);
+      } else {
+        drawHead(armDir * armLen);
+      }
+
+      // Steel pole base cap
+      ctx.fillStyle = '#353e42';
+      ctx.beginPath();
+      ctx.arc(0, 0, 0.65, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#adb8bc';
+      ctx.beginPath();
+      ctx.arc(0, 0, 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    // 1. AVENUE / MEDIAN DECORATIONS (when road has a median)
+    if (spec.hasMedian && spec.medianOffset !== null) {
+      if (mStyle === 'trees') {
+        // Neat tropical avenue trees & ornamental shrubs along the green median
+        const treeSpacing = 22;
+        const count = Math.max(1, Math.floor(usableLen / treeSpacing) + 1);
+        const step = count > 1 ? usableLen / (count - 1) : 0;
+        const startD = count > 1 ? startPad : approxLen * 0.5;
+        for (let k = 0; k < count; k++) {
+          const { p, n } = sampleAtDist(startD + k * step);
+          const tx = p.x + n.x * spec.medianOffset;
+          const ty = p.y + n.y * spec.medianOffset;
+          const r = k % 2 === 0 ? Math.min(2.15, spec.medianW * 0.85) : Math.min(1.65, spec.medianW * 0.68);
+          ctx.save();
+          // Ground shadow
+          ctx.fillStyle = 'rgba(18, 36, 20, 0.22)';
+          ctx.beginPath();
+          ctx.arc(tx + 0.55, ty + 0.65, r, 0, Math.PI * 2);
+          ctx.fill();
+          // Outer lush tropical canopy
+          ctx.fillStyle = k % 2 === 0 ? '#367d3f' : '#439249';
+          ctx.beginPath();
+          ctx.arc(tx, ty, r, 0, Math.PI * 2);
+          ctx.fill();
+          // Sunlit crown highlight
+          ctx.fillStyle = k % 2 === 0 ? '#57ab57' : '#6cc165';
+          ctx.beginPath();
+          ctx.arc(tx - r * 0.24, ty - r * 0.24, r * 0.56, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (mStyle === 'lamps') {
+        // Grand Indonesian Double-Arm PJU Street Lamps along the center median (wide spacing!)
+        const spacing = seg.type === 'toll' ? 56 : 44;
+        const count = Math.max(1, Math.floor(usableLen / spacing) + 1);
+        const step = count > 1 ? usableLen / (count - 1) : 0;
+        const startD = count > 1 ? startPad : approxLen * 0.5;
+        const lampType = seg.type === 'toll' ? 'highway' : 'major';
+        for (let k = 0; k < count; k++) {
+          const { p, n, ang } = sampleAtDist(startD + k * step);
+          const lx = p.x + n.x * spec.medianOffset;
+          const ly = p.y + n.y * spec.medianOffset;
+          drawLamp(lx, ly, ang, 1, true, lampType);
+        }
+      } else if (mStyle === 'concrete') {
+        // Subtle amber highway cat's-eye reflectors along concrete Jersey barrier
+        const refSpacing = 24;
+        const count = Math.max(1, Math.floor(usableLen / refSpacing) + 1);
+        const step = count > 1 ? usableLen / (count - 1) : 0;
+        const startD = count > 1 ? startPad : approxLen * 0.5;
+        ctx.save();
+        ctx.fillStyle = '#f5be41';
+        for (let k = 0; k < count; k++) {
+          const { p, n } = sampleAtDist(startD + k * step);
+          const rx = p.x + n.x * spec.medianOffset;
+          const ry = p.y + n.y * spec.medianOffset;
+          ctx.beginPath();
+          ctx.arc(rx, ry, 0.38, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 2. ROADSIDE PJU STREET LAMPS (tailored by road type, generous non-crowded spacing!)
+    // Skip roadside lamps if the road already has double-arm center median PJU lamps!
+    const hasCenterLamps = spec.hasMedian && mStyle === 'lamps';
+    if (hasCenterLamps) return;
+
+    const roadType = seg.type || 'local';
+    const spacingByType = {
+      local: 54,
+      collector: 46,
+      oneway: 48,
+      busway: 48,
+      arterial: 48,
+      avenue: 48,
+      toll: 58,
+      flyover: 54,
+      ramp: 56,
+    };
+    const lampSpacing = spacingByType[roadType] || 50;
+    const count = Math.max(1, Math.floor(usableLen / lampSpacing) + 1);
+    const step = count > 1 ? usableLen / (count - 1) : 0;
+    const startD = count > 1 ? startPad : approxLen * 0.5;
+
+    // Position pole cleanly on outer sidewalk/verge right outside the paved carriageway
+    const poleOff = spec.pavedW * 0.5 + (spec.sidewalkW > 0 ? Math.min(1.0, spec.sidewalkW * 0.45) : 0.75);
+    const lampVisualStyle =
+      roadType === 'toll' || roadType === 'ramp' || roadType === 'flyover'
+        ? 'highway'
+        : roadType === 'arterial' || roadType === 'avenue' || roadType === 'busway'
+          ? 'major'
+          : roadType === 'collector'
+            ? 'collector'
+            : 'local';
+
+    for (let k = 0; k < count; k++) {
+      const { p, n, ang } = sampleAtDist(startD + k * step);
+      if (roadType === 'toll' && spec.hasMedian && spec.medianOffset !== null) {
+        // Toll road with concrete/tree median: place tall PJU cleanly on outer verge staggered
+        const side = k % 2 === 0 ? -1 : 1;
+        drawLamp(p.x + n.x * side * poleOff, p.y + n.y * side * poleOff, ang, -side, false, 'highway');
+      } else if (roadType === 'oneway') {
+        // One-way road: neat single-side outer kerb PJU lamps
+        drawLamp(p.x - n.x * poleOff, p.y - n.y * poleOff, ang, 1, false, lampVisualStyle);
+      } else {
+        // Alternating left/right staggered PJU lamps (authentic Indonesian street lighting, never cluttered!)
+        const side = k % 2 === 0 ? -1 : 1;
+        drawLamp(p.x + n.x * side * poleOff, p.y + n.y * side * poleOff, ang, -side, false, lampVisualStyle);
       }
     }
   }

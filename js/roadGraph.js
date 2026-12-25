@@ -548,6 +548,7 @@ export class RoadGraph {
     seg.direction = direction;
     seg.laneDirs = laneDirs;
     seg.median = config.median ?? preset.median;
+    seg.medianStyle = config.medianStyle ?? (preset.id === 'toll' ? 'concrete' : seg.medianStyle || 'trees');
     seg.sidewalk = config.sidewalk ?? preset.sidewalk;
     seg.shoulder = config.shoulder ?? preset.shoulder;
     seg.barrier = config.barrier ?? preset.barrier;
@@ -606,6 +607,7 @@ export class RoadGraph {
       direction,
       laneDirs,
       median: config.median ?? preset.median,
+      medianStyle: config.medianStyle ?? (preset.id === 'toll' ? 'concrete' : 'trees'),
       sidewalk: config.sidewalk ?? preset.sidewalk,
       shoulder: config.shoulder ?? preset.shoulder,
       barrier: config.barrier ?? preset.barrier,
@@ -913,6 +915,7 @@ export class RoadGraph {
       direction: seg.direction,
       laneDirs: [...seg.laneDirs],
       median: seg.median,
+      medianStyle: seg.medianStyle || (seg.type === 'toll' ? 'concrete' : 'trees'),
       sidewalk: seg.sidewalk,
       shoulder: seg.shoulder,
       barrier: seg.barrier,

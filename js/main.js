@@ -32,6 +32,7 @@ const uiState = {
     direction: 'both',
     laneDirs: defaultLaneDirs(2, 'both'),
     median: false,
+    medianStyle: 'trees', // 'trees' | 'lamps' | 'concrete'
     sidewalk: true,
     shoulder: false,
     barrier: false,
@@ -163,6 +164,8 @@ const el = {
   propDirGroup: document.getElementById('prop-dir-group'),
   propElevGroup: document.getElementById('prop-elev-group'),
   propMedian: document.getElementById('prop-median'),
+  propMedianStyleRow: document.getElementById('prop-median-style-row'),
+  propMedianStyleGroup: document.getElementById('prop-median-style-group'),
   propSidewalk: document.getElementById('prop-sidewalk'),
   propShoulder: document.getElementById('prop-shoulder'),
   propBarrier: document.getElementById('prop-barrier'),
@@ -864,6 +867,16 @@ function initGameUI() {
   });
 
   el.propMedian.addEventListener('change', () => updateConfigField({ median: el.propMedian.checked }));
+  if (el.propMedianStyleGroup) {
+    el.propMedianStyleGroup.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const style = btn.dataset.mstyle || 'trees';
+        updateConfigField({ median: true, medianStyle: style });
+        const names = { trees: 'Pepohonan', lamps: 'Lampu PJU', concrete: 'Beton Pembatas' };
+        showToast(`Jenis Avenue: ${names[style] || style}`, 1400);
+      });
+    });
+  }
   el.propSidewalk.addEventListener('change', () => updateConfigField({ sidewalk: el.propSidewalk.checked }));
   el.propShoulder.addEventListener('change', () => updateConfigField({ shoulder: el.propShoulder.checked }));
   el.propBarrier.addEventListener('change', () => updateConfigField({ barrier: el.propBarrier.checked }));
@@ -1076,6 +1089,7 @@ function clearSelection() {
 function applyRoadTypePreset(typeId) {
   const preset = ROAD_TYPES[typeId];
   if (!preset) return;
+  const defaultMedianStyle = preset.id === 'toll' ? 'concrete' : (uiState.buildConfig.medianStyle || 'trees');
   if (uiState.selectedSegId) {
     roadGraph.pushHistory();
     roadGraph.updateSegmentProps(uiState.selectedSegId, {
@@ -1083,6 +1097,7 @@ function applyRoadTypePreset(typeId) {
       lanes: preset.defaultLanes,
       direction: preset.defaultDir,
       median: preset.median,
+      medianStyle: defaultMedianStyle,
       sidewalk: preset.sidewalk,
       shoulder: preset.shoulder,
       barrier: preset.barrier,
@@ -1097,6 +1112,7 @@ function applyRoadTypePreset(typeId) {
       direction: preset.defaultDir,
       laneDirs: defaultLaneDirs(preset.defaultLanes, preset.defaultDir),
       median: preset.median,
+      medianStyle: defaultMedianStyle,
       sidewalk: preset.sidewalk,
       shoulder: preset.shoulder,
       barrier: preset.barrier,
@@ -1193,6 +1209,15 @@ function syncPropsPanel() {
   el.propElevGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.elev) === Math.round(cfg.elevation || 0)));
   syncDockElevation();
   el.propMedian.checked = Boolean(cfg.median);
+  if (el.propMedianStyleRow) {
+    el.propMedianStyleRow.classList.toggle('hidden', !cfg.median);
+  }
+  if (el.propMedianStyleGroup) {
+    const activeStyle = cfg.medianStyle || (cfg.type === 'toll' ? 'concrete' : 'trees');
+    el.propMedianStyleGroup.querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mstyle === activeStyle);
+    });
+  }
   el.propSidewalk.checked = Boolean(cfg.sidewalk);
   el.propShoulder.checked = Boolean(cfg.shoulder);
   el.propBarrier.checked = Boolean(cfg.barrier);
