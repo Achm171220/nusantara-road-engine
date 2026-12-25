@@ -373,19 +373,52 @@ export function isPointInBoundary(x, y, terrain) {
 }
 
 /**
+ * Returns true ONLY if the entire quadratic Bezier road curve stays inside the selected region boundary.
+ */
+export function isCurveInBoundary(p0, ctrl, p1, terrain, samples = 14) {
+  if (!terrain || !terrain.boundaryPolygons || terrain.boundaryPolygons.length === 0) return true;
+  if (!p0 || !p1) return false;
+  const c = ctrl || { x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5 };
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    const mt = 1 - t;
+    const x = mt * mt * p0.x + 2 * mt * t * c.x + t * t * p1.x;
+    const y = mt * mt * p0.y + 2 * mt * t * c.y + t * t * p1.y;
+    if (!isPointInBoundary(x, y, terrain)) return false;
+  }
+  return true;
+}
+
+/**
+ * Returns true ONLY if a circle (e.g., roundabout + outer shoulder) fits completely inside the region boundary.
+ */
+export function isCircleInBoundary(cx, cy, radius, terrain, samples = 16) {
+  if (!terrain || !terrain.boundaryPolygons || terrain.boundaryPolygons.length === 0) return true;
+  if (!isPointInBoundary(cx, cy, terrain)) return false;
+  for (let i = 0; i < samples; i++) {
+    const a = (i / samples) * Math.PI * 2;
+    if (!isPointInBoundary(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius, terrain)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Load terrain-only geographic data for a chosen region, shaped to its real OpenStreetMap
  * administrative boundary polygon (NEVER a plain rectangle!).
  * NEVER queries or includes highway/railway/road features!
+ * Preserves REAL OSM rivers & situ/lakes only — never invents fake rivers if the region has none.
  */
 export async function loadRegionTerrain(region, onStatus) {
   if (onStatus) onStatus(`Memuat batas wilayah ${region.name} dari OpenStreetMap...`);
   const boundaryResult = await fetchRegionBoundary(region);
   const proj = buildBoundaryProjection(boundaryResult.rings, region.size || 3400);
 
-  if (onStatus) onStatus('Memuat sungai, area hijau, sawah & topografi OpenStreetMap...');
+  if (onStatus) onStatus('Memuat sungai, situ, area hijau, sawah & topografi OpenStreetMap...');
 
   const { south, west, north, east, realMaxSpan } = proj;
-  const waterwayRegex = realMaxSpan > 8500 ? 'river|riverbank|canal|stream' : 'river|riverbank|stream|canal|drain';
+  const waterwayRegex = realMaxSpan > 8500 ? 'river|riverbank|canal' : 'river|riverbank|canal|stream';
 
   // STRICT Overpass query: ways + relations for water, rivers, riverbanks, forests, farmlands,
   // rice paddies, orchards, wetlands, parks, beaches, coastlines, and place labels.
@@ -402,6 +435,19 @@ export async function loadRegionTerrain(region, onStatus) {
       way["leisure"~"park|garden|nature_reserve|golf_course|pitch|stadium"](${south},${west},${north},${east});
       relation["leisure"~"park|nature_reserve|golf_course"](${south},${west},${north},${east});
       node["place"~"suburb|quarter|city_district|town|village"](${south},${west},${north},${east});
+    );
+    out geom;
+  `;
+
+  // Lightweight water-only backup query in case full query times out on a dense metro area
+  const waterOnlyQuery = `
+    [out:json][timeout:12][maxsize:8388608];
+    (
+      way["natural"="water"](${south},${west},${north},${east});
+      relation["natural"="water"](${south},${west},${north},${east});
+      way["waterway"~"${waterwayRegex}"](${south},${west},${north},${east});
+      relation["waterway"="riverbank"](${south},${west},${north},${east});
+      way["landuse"~"reservoir|basin|pond"](${south},${west},${north},${east});
     );
     out geom;
   `;
@@ -424,19 +470,9 @@ export async function loadRegionTerrain(region, onStatus) {
 
       if (res.ok) {
         const data = await res.json();
-        const parsed = parseOverpassTerrain(data, region, proj, boundaryResult.fromOSM);
-        const featureCount =
-          parsed.waterPolygons.length +
-          parsed.rivers.length +
-          parsed.forests.length +
-          parsed.farmlands.length +
-          parsed.orchards.length +
-          parsed.parks.length +
-          parsed.wetlands.length +
-          parsed.villageZones.length;
-
-        if (featureCount > 0) {
-          if (onStatus) onStatus('Menghaluskan kontur, sungai & aset wilayah OpenStreetMap...');
+        if (data && Array.isArray(data.elements)) {
+          const parsed = parseOverpassTerrain(data, region, proj, boundaryResult.fromOSM);
+          if (onStatus) onStatus('Menghaluskan kontur, sungai asli & aset wilayah OpenStreetMap...');
           const dem = await demPromise;
           parsed.dem = dem;
           populateElevationAndTrees(parsed, region);
@@ -448,9 +484,40 @@ export async function loadRegionTerrain(region, onStatus) {
     }
   }
 
+  // Full Overpass query timed out on all mirrors — try lightweight water-only OSM query
+  // so real rivers/situ are still 100% faithful to the chosen region!
+  let osmWaterData = null;
+  for (let i = 0; i < OVERPASS_ENDPOINTS.length; i++) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8500);
+      const res = await fetch(OVERPASS_ENDPOINTS[i], {
+        method: 'POST',
+        body: 'data=' + encodeURIComponent(waterOnlyQuery),
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && Array.isArray(data.elements)) {
+          osmWaterData = parseOverpassTerrain(data, region, proj, boundaryResult.fromOSM);
+          break;
+        }
+      }
+    } catch {
+      // Try next mirror
+    }
+  }
+
   if (onStatus) onStatus('Menyiapkan topografi detail wilayah Nusantara...');
   const dem = await demPromise;
   const fallback = generateIndonesianTerrain(region, proj, boundaryResult.fromOSM);
+  if (osmWaterData) {
+    fallback.rivers = osmWaterData.rivers;
+    fallback.waterPolygons = osmWaterData.waterPolygons;
+    fallback.source = 'OpenStreetMap (Perairan Asli + Topografi)';
+  }
   fallback.dem = dem;
   return fallback;
 }
@@ -620,12 +687,26 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
     const isClosed =
       pts.length >= 4 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 18;
 
-    if (tags.waterway && ['river', 'stream', 'canal', 'drain'].includes(tags.waterway)) {
-      // Scale river widths cleanly so rivers stay crisp & legible across both kecamatan and full kota scales
-      const baseW = tags.waterway === 'river' ? 20 : tags.waterway === 'canal' ? 12 : tags.waterway === 'stream' ? 7 : 5;
-      terrain.rivers.push({ points: smoothPolyline(pts, 1), width: baseW, kind: tags.waterway });
+    if (tags.waterway && ['river', 'stream', 'canal'].includes(tags.waterway)) {
+      if (tags.tunnel === 'yes' || tags.covered === 'yes' || tags.culvert === 'yes') continue;
+      if (!pts.some((p) => isPointInBoundary(p.x, p.y, terrain))) continue;
+      const scaleFactor = Math.max(0.65, Math.min(1.25, (proj.geoScale || 0.35) * 2.2));
+      const baseW =
+        tags.waterway === 'river'
+          ? 16 * scaleFactor
+          : tags.waterway === 'canal'
+            ? 10 * scaleFactor
+            : 5.5 * scaleFactor;
+      terrain.rivers.push({
+        points: smoothPolyline(pts, 1),
+        width: baseW,
+        kind: tags.waterway,
+        name: tags.name || '',
+      });
     } else if (isClosed) {
-      classifyPolygon(terrain, tags, pts);
+      if (pts.some((p) => isPointInBoundary(p.x, p.y, terrain))) {
+        classifyPolygon(terrain, tags, pts);
+      }
     }
   }
 
@@ -712,28 +793,6 @@ export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFro
     return smoothPolygon(pts, 2);
   }
 
-  function makeRiver(startX, startY, endX, endY, width, amp = 140) {
-    const pts = [];
-    const steps = 20;
-    const dx = endX - startX;
-    const dy = endY - startY;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len;
-    const ny = dx / len;
-    const freq = 1.4 + rng() * 1.1;
-    const phase = rng() * Math.PI * 2;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const wave = Math.sin(t * Math.PI * 2 * freq + phase) * amp * Math.sin(t * Math.PI);
-      const wave2 = Math.cos(t * Math.PI * 4.2 + phase) * amp * 0.2;
-      pts.push({
-        x: startX + dx * t + nx * (wave + wave2),
-        y: startY + dy * t + ny * (wave + wave2),
-      });
-    }
-    terrain.rivers.push({ points: smoothPolyline(pts, 2), width, kind: 'river' });
-  }
-
   function randomPointInside(maxTries = 40) {
     for (let k = 0; k < maxTries; k++) {
       const x = (rng() - 0.5) * size * 0.86;
@@ -743,69 +802,18 @@ export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFro
     return { x: 0, y: 0 };
   }
 
+  // Offline greenery only — NEVER invent fake rivers or situ!
+  // Real rivers, canals, lakes, and situ come strictly from OpenStreetMap data.
   if (region.id === 'jakarta' || (region.name || '').toLowerCase().includes('jakarta selatan')) {
-    // Authentic Jakarta Selatan hydrography: Kali Ciliwung (east), Kali Krukut (center), Kali Pesanggrahan (west)
-    makeRiver(half * 0.42, half * 0.9, half * 0.46, -half * 0.85, 24, 95);
-    makeRiver(half * 0.04, half * 0.92, half * 0.08, -half * 0.85, 16, 85);
-    makeRiver(-half * 0.44, half * 0.82, -half * 0.48, -half * 0.72, 18, 90);
-    // Situ Babakan (south Jagakarsa), Situ Mangga Bolong, Waduk Setiabudi (north)
-    terrain.waterPolygons.push(makeOrganicPoly(half * 0.08, half * 0.56, 78, 96, 14, 0.25));
-    terrain.waterPolygons.push(makeOrganicPoly(-half * 0.04, half * 0.64, 48, 56, 12, 0.24));
-    terrain.waterPolygons.push(makeOrganicPoly(half * 0.16, -half * 0.56, 52, 38, 12, 0.2));
-    // Taman Margasatwa Ragunan & urban green lungs (Tebet Eco Park, Hutan Kota)
     terrain.forests.push(makeOrganicPoly(half * 0.14, half * 0.24, 155, 130, 12, 0.24));
     terrain.parks.push(makeOrganicPoly(half * 0.34, -half * 0.38, 95, 76, 10, 0.2));
     terrain.parks.push(makeOrganicPoly(-half * 0.12, -half * 0.34, 105, 80, 10, 0.2));
-    // Southern urban-fringe rice paddies & tropical kebun buah (Jagakarsa / Cilandak / Pesanggrahan)
-    for (let i = 0; i < 6; i++) {
-      const p = randomPointInside();
-      terrain.farmlands.push(makeOrganicPoly(p.x, Math.max(p.y, -half * 0.1), 95 + rng() * 95, 75 + rng() * 80, 8, 0.18));
-    }
-    for (let i = 0; i < 6; i++) {
-      const p = randomPointInside();
-      terrain.orchards.push(makeOrganicPoly(p.x, p.y, 75 + rng() * 85, 65 + rng() * 75, 9, 0.22));
-    }
     for (const lbl of JAKARTA_SELATAN_FALLBACK_LABELS) {
       const p = latLonToLocal(lbl.lat, lbl.lon, proj.centerLat, proj.centerLon, proj.geoScale);
       if (isPointInBoundary(p.x, p.y, terrain)) {
         terrain.placeLabels.push({ name: lbl.name, x: p.x, y: p.y, priority: 2 });
       }
     }
-  } else if (biome === 'lake_coast' || biome === 'coastal_islands') {
-    const lakePts = makeOrganicPoly(-half * 0.42, -half * 0.08, half * 0.48, half * 0.54, 16, 0.2);
-    terrain.waterPolygons.push(lakePts);
-    terrain.beaches.push(makeOrganicPoly(-half * 0.42, -half * 0.08, half * 0.52, half * 0.58, 16, 0.2));
-    makeRiver(half * 0.78, -half * 0.85, -half * 0.05, -half * 0.1, 24, 100);
-  } else if (biome === 'delta_coast' || biome === 'coastal_plain' || biome === 'coastal_hills') {
-    const coastEdge = [];
-    for (let i = 12; i >= 0; i--) {
-      const x = -half * 1.05 + (i / 12) * size * 1.05;
-      const y = -half * 0.58 + Math.sin(i * 0.65 + rng()) * 90;
-      coastEdge.push({ x, y });
-    }
-    const smoothCoast = smoothPolyline(coastEdge, 2);
-    terrain.waterPolygons.push([
-      { x: -half * 1.05, y: -half * 1.05 },
-      { x: half * 1.05, y: -half * 1.05 },
-      { x: half * 1.05, y: smoothCoast[0].y },
-      ...smoothCoast,
-      { x: -half * 1.05, y: smoothCoast[smoothCoast.length - 1].y },
-    ]);
-    const beachBack = smoothCoast.map((p) => ({ x: p.x, y: p.y + 32 }));
-    terrain.beaches.push([...smoothCoast, ...beachBack.reverse()]);
-    makeRiver(-half * 0.28, half * 0.95, 0, -half * 0.52, 32, 125);
-    makeRiver(half * 0.45, half * 0.9, half * 0.3, -half * 0.45, 16, 80);
-  } else {
-    makeRiver(-half * 0.95, -half * 0.32, half * 0.95, half * 0.38, 26, 165);
-    if (terrain.rivers.length > 0) {
-      const mainPts = terrain.rivers[0].points;
-      const confluence = mainPts[Math.floor(mainPts.length * 0.45)];
-      makeRiver(half * 0.16, -half * 0.95, confluence.x, confluence.y, 15, 85);
-    }
-    const pLake = randomPointInside();
-    terrain.waterPolygons.push(makeOrganicPoly(pLake.x, pLake.y, 95 + rng() * 75, 78 + rng() * 60, 14, 0.24));
-    const pSitu = randomPointInside();
-    terrain.waterPolygons.push(makeOrganicPoly(pSitu.x, pSitu.y, 58 + rng() * 48, 48 + rng() * 40, 12, 0.26));
   }
 
   // Rice paddies / Farmlands (persawahan)

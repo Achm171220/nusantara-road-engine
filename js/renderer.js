@@ -11,7 +11,7 @@ import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
 import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon } from './geometry.js';
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry } from './roadGraph.js';
 import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING } from './slipRoads.js';
-import { isPointInWater, isPointInBoundary } from './osm.js';
+import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -559,7 +559,7 @@ export class GameRenderer {
     }
 
     // 9. Interactive construction preview (straight, curve, roundabout, snap indicator)
-    this._drawBuildPreview(ctx, roadGraph, uiState, camera);
+    this._drawBuildPreview(ctx, roadGraph, uiState, camera, terrain);
   }
 
   _syncRoadTerrainInteractions(terrain, roadGraph) {
@@ -761,6 +761,7 @@ export class GameRenderer {
               { x: pB.x + nB.x * side * (baseOff + depth), y: pB.y + nB.y * side * (baseOff + depth) },
               { x: pA.x + nA.x * side * (baseOff + depth), y: pA.y + nA.y * side * (baseOff + depth) },
             ];
+            if (!quadPts.every((qp) => isPointInBoundary(qp.x, qp.y, terrain))) continue;
             this.roadsidePlots.push({
               kind: crossesFarm ? 'sawah' : 'green',
               pts: quadPts,
@@ -809,8 +810,8 @@ export class GameRenderer {
           const bx = p.x + n.x * side * off;
           const by = p.y + n.y * side * off;
 
-          if (!isPointInBoundary(terrain, bx, by)) continue;
-          if (isPointInWater(terrain, bx, by, 7)) continue;
+          if (!isPointInBoundary(bx, by, terrain)) continue;
+          if (isPointInWater(bx, by, terrain)) continue;
 
           // Ensure building never overlaps ANY road segment in the network!
           let overlapsRoad = false;
@@ -3185,7 +3186,7 @@ export class GameRenderer {
     }
   }
 
-  _drawBuildPreview(ctx, roadGraph, uiState, camera) {
+  _drawBuildPreview(ctx, roadGraph, uiState, camera, terrain = null) {
     const { tool, buildStart, curveCtrl, curveStage, pointerWorld, snapPoint, buildConfig, rbRadius, rbLanes, showGrid, snappedAngleDeg } = uiState;
     const invScale = 1 / Math.sqrt(Math.max(0.35, camera.zoom));
 
@@ -3223,14 +3224,18 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Snap indicator
+    // Snap indicator (red warning if pointer is outside the selected region boundary!)
     if (snapPoint && (tool === 'straight' || tool === 'curve')) {
+      const snapInBounds = isPointInBoundary(snapPoint.x, snapPoint.y, terrain);
       ctx.save();
       ctx.beginPath();
-      ctx.arc(snapPoint.x, snapPoint.y, (snapPoint.type === 'free' ? 3.5 : 7.5) * invScale, 0, Math.PI * 2);
-      ctx.strokeStyle = snapPoint.type === 'free' ? 'rgba(255,255,255,0.8)' : '#32d988';
+      ctx.arc(snapPoint.x, snapPoint.y, (snapPoint.type === 'free' ? 4.2 : 7.5) * invScale, 0, Math.PI * 2);
+      ctx.strokeStyle = !snapInBounds ? '#e5484d' : snapPoint.type === 'free' ? 'rgba(255,255,255,0.8)' : '#32d988';
       ctx.lineWidth = 2.4 * invScale;
       ctx.stroke();
+      if (!snapInBounds && !buildStart) {
+        drawPinLabel(snapPoint.x, snapPoint.y - 4 * invScale, '⚠ DI LUAR WILAYAH', '#c93338');
+      }
       ctx.restore();
     }
 
@@ -3240,10 +3245,11 @@ export class GameRenderer {
       const isCentered = snapPoint && (snapPoint.type === 'rb-node' || snapPoint.type === 'rb-road');
       const spec = computeRoadGeometrySpec({ lanes: rbLanes, direction: 'forward', median: false, sidewalk: false, shoulder: true });
       const innerR = Math.max(6, rbRadius - spec.pavedW * 0.5 - 0.6);
+      const rbInBounds = isCircleInBoundary(center.x, center.y, rbRadius + spec.pavedW * 0.5 + 2, terrain);
 
       ctx.save();
       // Center alignment crosshair axes
-      ctx.strokeStyle = isCentered ? 'rgba(50, 217, 136, 0.85)' : 'rgba(29, 107, 76, 0.4)';
+      ctx.strokeStyle = !rbInBounds ? 'rgba(229, 72, 77, 0.78)' : isCentered ? 'rgba(50, 217, 136, 0.85)' : 'rgba(29, 107, 76, 0.4)';
       ctx.lineWidth = 1.4 * invScale;
       ctx.setLineDash([5 / camera.zoom, 4 / camera.zoom]);
       const cross = rbRadius + 16;
@@ -3258,19 +3264,19 @@ export class GameRenderer {
       // Asphalt ring preview
       ctx.beginPath();
       ctx.arc(center.x, center.y, rbRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = isCentered ? 'rgba(42, 60, 52, 0.72)' : 'rgba(29, 107, 76, 0.48)';
+      ctx.strokeStyle = !rbInBounds ? 'rgba(229, 72, 77, 0.52)' : isCentered ? 'rgba(42, 60, 52, 0.72)' : 'rgba(29, 107, 76, 0.48)';
       ctx.lineWidth = spec.pavedW;
       ctx.stroke();
 
       // Dashed centerline ring
-      ctx.strokeStyle = isCentered ? '#32d988' : '#f5c451';
+      ctx.strokeStyle = !rbInBounds ? '#ff999c' : isCentered ? '#32d988' : '#f5c451';
       ctx.lineWidth = 1.4 * invScale;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
 
       // Central Jakarta island preview
-      ctx.fillStyle = 'rgba(115, 184, 100, 0.7)';
+      ctx.fillStyle = !rbInBounds ? 'rgba(229, 72, 77, 0.28)' : 'rgba(115, 184, 100, 0.7)';
       ctx.beginPath();
       ctx.arc(center.x, center.y, innerR, 0, Math.PI * 2);
       ctx.fill();
@@ -3279,13 +3285,13 @@ export class GameRenderer {
       ctx.stroke();
 
       // Center dot + alignment badge
-      ctx.fillStyle = isCentered ? '#32d988' : '#fff';
+      ctx.fillStyle = !rbInBounds ? '#e5484d' : isCentered ? '#32d988' : '#fff';
       ctx.beginPath();
       ctx.arc(center.x, center.y, 3.5 * invScale, 0, Math.PI * 2);
       ctx.fill();
 
-      const badgeText = isCentered ? snapPoint.label : `BUNDARAN · R ${rbRadius}m`;
-      drawPinLabel(center.x, center.y - rbRadius - spec.pavedW * 0.5, badgeText, isCentered ? '#1d6b4c' : '#3a4a42');
+      const badgeText = !rbInBounds ? '⚠ DI LUAR WILAYAH' : isCentered ? snapPoint.label : `BUNDARAN · R ${rbRadius}m`;
+      drawPinLabel(center.x, center.y - rbRadius - spec.pavedW * 0.5, badgeText, !rbInBounds ? '#c93338' : isCentered ? '#1d6b4c' : '#3a4a42');
 
       ctx.restore();
       return;
@@ -3511,6 +3517,7 @@ export class GameRenderer {
         ctx.stroke();
       }
 
+      const roadInBounds = isCurveInBoundary(buildStart, ctrl, end, terrain, 14);
       ctx.lineCap = 'round';
       if (uiState.parallelMode) {
         // Parallel Road Mode (Fase 2): preview TWO opposing one-way carriageways simultaneously!
@@ -3532,13 +3539,13 @@ export class GameRenderer {
             end.x + n1.x * side * halfGap,
             end.y + n1.y * side * halfGap
           );
-          ctx.strokeStyle = 'rgba(29, 107, 76, 0.32)';
+          ctx.strokeStyle = roadInBounds ? 'rgba(29, 107, 76, 0.32)' : 'rgba(229, 72, 77, 0.45)';
           ctx.lineWidth = singleSpec.totalW + 2;
           ctx.stroke();
-          ctx.strokeStyle = 'rgba(65, 74, 80, 0.85)';
+          ctx.strokeStyle = roadInBounds ? 'rgba(65, 74, 80, 0.85)' : 'rgba(201, 51, 56, 0.65)';
           ctx.lineWidth = singleSpec.pavedW;
           ctx.stroke();
-          ctx.strokeStyle = '#32d988';
+          ctx.strokeStyle = roadInBounds ? '#32d988' : '#ffd2d4';
           ctx.lineWidth = 0.65;
           ctx.setLineDash([4, 4]);
           ctx.stroke();
@@ -3548,15 +3555,15 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.moveTo(buildStart.x, buildStart.y);
         ctx.quadraticCurveTo(ctrl.x, ctrl.y, end.x, end.y);
-        ctx.strokeStyle = 'rgba(29, 107, 76, 0.35)';
+        ctx.strokeStyle = roadInBounds ? 'rgba(29, 107, 76, 0.35)' : 'rgba(229, 72, 77, 0.45)';
         ctx.lineWidth = spec.totalW + 2.5;
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(65, 74, 80, 0.88)';
+        ctx.strokeStyle = roadInBounds ? 'rgba(65, 74, 80, 0.88)' : 'rgba(201, 51, 56, 0.65)';
         ctx.lineWidth = spec.pavedW;
         ctx.stroke();
 
-        ctx.strokeStyle = '#f5c451';
+        ctx.strokeStyle = roadInBounds ? '#f5c451' : '#ffd2d4';
         ctx.lineWidth = 0.65;
         ctx.setLineDash([4, 4]);
         ctx.stroke();
@@ -3607,18 +3614,21 @@ export class GameRenderer {
       ctx.fill();
       drawPinLabel(buildStart.x, buildStart.y, startElev !== 0 ? `AWAL (${startElev > 0 ? '+' : ''}${startElev})` : 'AWAL', '#1d6b4c');
 
-      const endTag = snapPoint && snapPoint.label
-        ? snapPoint.label
-        : snapPoint && snapPoint.type !== 'free'
-          ? (endElev !== startElev ? `RAMP (${endElev > 0 ? '+' : ''}${endElev})` : 'SAMBUNG')
-          : (endElev !== 0 ? `AKHIR (${endElev > 0 ? '+' : ''}${endElev})` : 'AKHIR');
+      const endTag = !roadInBounds
+        ? '⚠ DI LUAR WILAYAH'
+        : snapPoint && snapPoint.label
+          ? snapPoint.label
+          : snapPoint && snapPoint.type !== 'free'
+            ? (endElev !== startElev ? `RAMP (${endElev > 0 ? '+' : ''}${endElev})` : 'SAMBUNG')
+            : (endElev !== 0 ? `AKHIR (${endElev > 0 ? '+' : ''}${endElev})` : 'AKHIR');
+      const endPinColor = !roadInBounds ? '#c93338' : '#2c6fb8';
       if (tool === 'curve' && curveStage === 1) {
-        drawPinLabel(end.x, end.y, 'KONTROL', '#c78c18');
+        drawPinLabel(end.x, end.y, !roadInBounds ? '⚠ DI LUAR WILAYAH' : 'KONTROL', !roadInBounds ? '#c93338' : '#c78c18');
       } else if (tool === 'curve' && curveStage === 2) {
         drawPinLabel(ctrl.x, ctrl.y, 'KONTROL', '#c78c18');
-        drawPinLabel(end.x, end.y, endTag, '#2c6fb8');
+        drawPinLabel(end.x, end.y, endTag, endPinColor);
       } else {
-        drawPinLabel(end.x, end.y, endTag, '#2c6fb8');
+        drawPinLabel(end.x, end.y, endTag, endPinColor);
       }
 
       // Distance, angle, parallel & live elevation/slope gradient tooltip in world space

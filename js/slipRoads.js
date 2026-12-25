@@ -17,6 +17,7 @@ import {
   angleDiff,
 } from './geometry.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
+import { isPointInBoundary } from './osm.js';
 
 export const MIN_ANCHOR_SPACING = 16; // Minimum distance (m) between two slip anchors on the same segment & side
 export const MIN_SLIP_LENGTH = 14; // Minimum chord length (m) between start and end anchor
@@ -170,7 +171,7 @@ export function snapSlipAnchor(roadGraph, wx, wy, targetElev = 0, maxDist = 26) 
  * - Prevents degenerate / too-short / self-overlapping / sharp U-turn geometry
  * Returns { valid: boolean, reason: string | null }
  */
-export function validateSlipRoadCandidate(roadGraph, startAnchor, endAnchor, ignoreSlipId = null) {
+export function validateSlipRoadCandidate(roadGraph, startAnchor, endAnchor, ignoreSlipId = null, terrain = null) {
   if (!startAnchor || !endAnchor) {
     return { valid: false, reason: 'Pilih titik awal & akhir pada lajur jalan' };
   }
@@ -179,6 +180,10 @@ export function validateSlipRoadCandidate(roadGraph, startAnchor, endAnchor, ign
   const b = endAnchor.tx !== undefined ? endAnchor : evaluateSlipAnchor(roadGraph, endAnchor);
   if (!a || !b) {
     return { valid: false, reason: 'Anchor tidak terhubung ke jalan valid' };
+  }
+
+  if (terrain && (!isPointInBoundary(a.x, a.y, terrain) || !isPointInBoundary(b.x, b.y, terrain))) {
+    return { valid: false, reason: 'Anchor harus di dalam batas wilayah' };
   }
 
   if (Math.abs(a.elevation - b.elevation) > 0.5) {
@@ -223,6 +228,18 @@ export function validateSlipRoadCandidate(roadGraph, startAnchor, endAnchor, ign
         }
         if (ev.segId === b.segId && ev.dir === b.dir && dist(ev.x, ev.y, b.x, b.y) < MIN_ANCHOR_SPACING) {
           return { valid: false, reason: `Titik akhir terlalu dekat dengan Slip Road lain (<${MIN_ANCHOR_SPACING}m)` };
+        }
+      }
+    }
+  }
+
+  // Ensure the entire curved Slip Road stays strictly inside the selected region boundary
+  if (terrain) {
+    const sg = computeIndependentSlipGeometry(roadGraph, { startAnchor: a, endAnchor: b });
+    if (sg && sg.rampPts) {
+      for (let i = 0; i < sg.rampPts.length; i += 2) {
+        if (!isPointInBoundary(sg.rampPts[i].x, sg.rampPts[i].y, terrain)) {
+          return { valid: false, reason: 'Slip Road keluar dari batas wilayah' };
         }
       }
     }

@@ -6,7 +6,7 @@ import { RoadGraph, computeRoadGeometrySpec, defaultLaneDirs } from './roadGraph
 import { LaneGraph } from './laneGraph.js';
 import { TrafficSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
-import { loadRegionTerrain, searchLocations } from './osm.js';
+import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad } from './slipRoads.js';
@@ -1411,6 +1411,11 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   if (uiState.tool === 'roundabout') {
     const cx = snap.x;
     const cy = snap.y;
+    const rbSpec = computeRoadGeometrySpec({ lanes: uiState.rbLanes, direction: 'forward', median: false, sidewalk: false, shoulder: true });
+    if (!isCircleInBoundary(cx, cy, uiState.rbRadius + rbSpec.pavedW * 0.5 + 2, currentTerrain)) {
+      showToast('⚠ Bundaran harus berada di dalam batas peta wilayah!', 1800);
+      return;
+    }
     roadGraph.addRoundabout(cx, cy, uiState.rbRadius, uiState.rbLanes, uiState.buildConfig.type === 'local' ? 'collector' : 'arterial');
     rebuildLaneGraph();
     showToast(
@@ -1616,6 +1621,10 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         showToast('Klik pada lajur jalan untuk memasang Start Anchor Node', 1700);
         return;
       }
+      if (!isPointInBoundary(anc.x, anc.y, currentTerrain)) {
+        showToast('⚠ Slip Road hanya dapat dibangun di dalam batas wilayah!', 1800);
+        return;
+      }
       uiState.slipStartAnchor = anc;
       uiState.slipValidation = null;
       updateBuildHint();
@@ -1627,7 +1636,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       return;
     }
 
-    const val = validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc);
+    const val = validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc, null, currentTerrain);
     if (!val.valid) {
       uiState.slipValidation = val;
       showToast(`⚠ ${val.reason}`, 2000);
@@ -1652,6 +1661,10 @@ function handleWorldClick(wx, wy, shiftKey = false) {
 
   if (uiState.tool === 'straight') {
     if (!uiState.buildStart) {
+      if (!isPointInBoundary(snap.x, snap.y, currentTerrain)) {
+        showToast('⚠ Jalan hanya dapat dibangun di dalam batas peta wilayah!', 1800);
+        return;
+      }
       const startElev = getSnapElevation(snap, elev);
       uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
       updateBuildHint();
@@ -1660,11 +1673,15 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         finishRoadChain();
         return;
       }
+      const midCtrl = { x: (uiState.buildStart.x + snap.x) * 0.5, y: (uiState.buildStart.y + snap.y) * 0.5 };
+      if (!isCurveInBoundary(uiState.buildStart, midCtrl, snap, currentTerrain, 14)) {
+        showToast('⚠ Jalan tidak boleh keluar dari batas peta wilayah!', 1800);
+        return;
+      }
       const connectedToExisting = snap.type === 'node' || snap.type === 'segment' || snap.type === 'roundabout';
       const startElev = uiState.buildStart.elevation ?? elev;
       const endElev = getSnapElevation(snap, elev);
       if (uiState.parallelMode) {
-        const midCtrl = { x: (uiState.buildStart.x + snap.x) * 0.5, y: (uiState.buildStart.y + snap.y) * 0.5 };
         commitParallelPair(uiState.buildStart, midCtrl, snap, startElev, endElev);
         uiState.buildConfig.elevation = endElev;
         syncDockElevation();
@@ -1703,15 +1720,27 @@ function handleWorldClick(wx, wy, shiftKey = false) {
 
   if (uiState.tool === 'curve') {
     if (uiState.curveStage === 0) {
+      if (!isPointInBoundary(snap.x, snap.y, currentTerrain)) {
+        showToast('⚠ Jalan hanya dapat dibangun di dalam batas peta wilayah!', 1800);
+        return;
+      }
       const startElev = getSnapElevation(snap, elev);
       uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
       uiState.curveCtrl = null;
       uiState.curveStage = 1;
     } else if (uiState.curveStage === 1) {
+      if (!isPointInBoundary(wx, wy, currentTerrain)) {
+        showToast('⚠ Titik lengkungan harus di dalam batas peta wilayah!', 1800);
+        return;
+      }
       uiState.curveCtrl = { x: wx, y: wy };
       uiState.curveStage = 2;
     } else {
       if (dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y) >= 8) {
+        if (!isCurveInBoundary(uiState.buildStart, uiState.curveCtrl, snap, currentTerrain, 16)) {
+          showToast('⚠ Jalan lengkung tidak boleh keluar dari batas peta wilayah!', 1800);
+          return;
+        }
         const connectedToExisting = snap.type === 'node' || snap.type === 'segment' || snap.type === 'roundabout';
         const startElev = uiState.buildStart.elevation ?? elev;
         const endElev = getSnapElevation(snap, elev);
@@ -1895,26 +1924,32 @@ function initInput() {
     uiState.pointerWorld = world;
 
     if (uiState.draggingNodeId) {
-      roadGraph.moveNode(uiState.draggingNodeId, world.x, world.y);
+      if (isPointInBoundary(world.x, world.y, currentTerrain)) {
+        roadGraph.moveNode(uiState.draggingNodeId, world.x, world.y);
+      }
       return;
     }
 
     const elev = uiState.buildConfig.elevation || 0;
-    // Engage drag-to-build seamlessly if user pulls > 22px on Straight or Slip tool
+    // Engage drag-to-build seamlessly if user pulls > 22px on Straight or Slip tool (strictly inside boundary!)
     if (dragBuildOrigin && !dragBuildOrigin.startedDrag && dist(dragBuildOrigin.screenX, dragBuildOrigin.screenY, e.clientX, e.clientY) > 22) {
       dragBuildOrigin.startedDrag = true;
       if (uiState.tool === 'slip') {
         const startAnc = snapSlipAnchor(roadGraph, dragBuildOrigin.worldX, dragBuildOrigin.worldY, elev, Math.max(24, 30 / camera.zoom));
-        if (startAnc) {
+        if (startAnc && isPointInBoundary(startAnc.x, startAnc.y, currentTerrain)) {
           uiState.slipStartAnchor = startAnc;
           uiState.slipValidation = null;
           updateBuildHint();
         }
       } else {
         const startSnap = computeSmartSnap(dragBuildOrigin.worldX, dragBuildOrigin.worldY, elev, e.shiftKey);
-        const sElev = startSnap.node ? (startSnap.node.elevation || 0) : startSnap.seg ? Math.round(roadGraph.getSegmentElevationAt(startSnap.seg, startSnap.t)) : elev;
-        uiState.buildStart = { x: startSnap.x, y: startSnap.y, snap: startSnap, elevation: sElev };
-        updateBuildHint();
+        if (isPointInBoundary(startSnap.x, startSnap.y, currentTerrain)) {
+          const sElev = startSnap.node ? (startSnap.node.elevation || 0) : startSnap.seg ? Math.round(roadGraph.getSegmentElevationAt(startSnap.seg, startSnap.t)) : elev;
+          uiState.buildStart = { x: startSnap.x, y: startSnap.y, snap: startSnap, elevation: sElev };
+          updateBuildHint();
+        } else {
+          showToast('⚠ Jalan hanya dapat dibangun di dalam batas peta wilayah!', 1600);
+        }
       }
     }
 
@@ -1922,7 +1957,7 @@ function initInput() {
       const anc = snapSlipAnchor(roadGraph, world.x, world.y, elev, Math.max(24, 30 / camera.zoom));
       uiState.slipHoverAnchor = anc;
       uiState.slipValidation = uiState.slipStartAnchor
-        ? validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc)
+        ? validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc, null, currentTerrain)
         : null;
       uiState.snapPoint = null;
     } else {
