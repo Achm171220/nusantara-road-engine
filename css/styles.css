@@ -1966,3 +1966,50 @@ select:focus {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== Phase 5: TheoTown-Style RCI Demand & Zone Brush ==================== */
+.rci-pill {
+  padding: 0 7px !important;
+}
+.rci-mini-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 15px;
+}
+.rci-track {
+  width: 4px;
+  height: 14px;
+  background: rgba(18, 36, 28, 0.12);
+  border-radius: 99px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.rci-fill {
+  display: block;
+  width: 100%;
+  border-radius: 99px;
+  transition: height 0.25s ease;
+}
+.rci-r { background: #22c55e; }
+.rci-c { background: #3b82f6; }
+.rci-i { background: #eab308; }
+
+.zone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.zdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.zdot-r { background: #22c55e; }
+.zdot-c { background: #3b82f6; }
+.zdot-i { background: #eab308; }
+.zdot-p { background: #14b8a6; }
+.zdot-x { background: #ef4444; border-radius: 50%; }

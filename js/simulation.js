@@ -9,9 +9,10 @@ import { sampleLUT, angleDiff, clamp, lerp, SpatialHashGrid } from './geometry.j
 const MAX_VEHICLES_CAP = 180;
 
 export class TrafficSimulation {
-  constructor(roadGraph, laneGraph) {
+  constructor(roadGraph, laneGraph, zoneManager = null) {
     this.roadGraph = roadGraph;
     this.laneGraph = laneGraph;
+    this.zoneManager = zoneManager;
 
     this.vehicles = [];
     this.pool = [];
@@ -204,7 +205,8 @@ export class TrafficSimulation {
     const spawns = this.laneGraph.spawnLanes;
     if (!spawns || spawns.length === 0) return false;
 
-    const targetMax = Math.min(MAX_VEHICLES_CAP, Math.max(12, Math.floor(spawns.length * 10)));
+    const popBoost = this.zoneManager ? Math.min(48, Math.floor((this.zoneManager.stats.population || 0) * 0.14)) : 0;
+    const targetMax = Math.min(MAX_VEHICLES_CAP, Math.max(12, Math.floor(spawns.length * 10) + popBoost));
     if (this.vehicles.length >= targetMax) return false;
 
     // Try a few random open dead-end lanes
@@ -212,7 +214,11 @@ export class TrafficSimulation {
       const lane = spawns[Math.floor(Math.random() * spawns.length)];
       if (!lane || lane.lut.length < 10) continue;
 
-      const typeId = this._weightedTypes[Math.floor(Math.random() * this._weightedTypes.length)];
+      let typeId = this._weightedTypes[Math.floor(Math.random() * this._weightedTypes.length)];
+      // Zone-driven traffic mix: active Industrial zones generate extra logistics trucks!
+      if (this.zoneManager && (this.zoneManager.stats.iCells || 0) >= 2 && Math.random() < 0.16) {
+        typeId = 'truck';
+      }
       const spec = VEHICLE_TYPES[typeId];
       // Respect busway preference: buses dominate busway lanes
       if (lane.busway && typeId !== 'bus' && Math.random() > 0.1) continue;

@@ -384,6 +384,17 @@
         <span class="stat-dot-cong" aria-hidden="true"></span>
         <span id="stat-congestion" class="stat-value">0%</span>
       </div>
+      <div class="stat-pill" title="Populasi Kota (Zona Penduduk)">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="5.2" r="2.4"/><path d="M3.5 13c.6-2.5 2.4-3.6 4.5-3.6s3.9 1.1 4.5 3.6" stroke-linecap="round"/></svg>
+        <span id="stat-population" class="stat-value">0</span>
+      </div>
+      <div class="stat-pill rci-pill" title="Permintaan Zona (Penduduk / Komersil / Industri)">
+        <div class="rci-mini-bars" aria-label="Permintaan RCI">
+          <span class="rci-track"><i id="rci-bar-r" class="rci-fill rci-r" style="height:70%"></i></span>
+          <span class="rci-track"><i id="rci-bar-c" class="rci-fill rci-c" style="height:50%"></i></span>
+          <span class="rci-track"><i id="rci-bar-i" class="rci-fill rci-i" style="height:55%"></i></span>
+        </div>
+      </div>
       <div class="stat-pill tablet-up" title="Panjang jaringan jalan">
         <span id="stat-road-len" class="stat-value">0.0 km</span>
       </div>
@@ -507,6 +518,10 @@
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3" stroke-linecap="round"/></svg>
           <span class="tool-txt">Bundaran</span>
         </button>
+        <button class="tool-btn" data-tool="zone" title="Zona Kota ala TheoTown: Penduduk, Komersil, Industri, Taman (Z)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>
+          <span class="tool-txt">Zona</span>
+        </button>
         <button class="tool-btn" data-tool="upgrade" title="Upgrade / Ganti Tipe Jalan (U)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15V5M6 9l4-4 4 4"/><path d="M4 17h12"/></svg>
           <span class="tool-txt">Upgrade</span>
@@ -524,6 +539,13 @@
       <div class="dock-divider" aria-hidden="true"></div>
 
       <div class="road-type-strip" id="road-type-strip" aria-label="Tipe jalan"></div>
+      <div class="road-type-strip zone-brush-strip hidden" id="zone-brush-strip" aria-label="Pilih zona kota">
+        <button type="button" class="road-chip zone-chip active" data-zone="residential"><i class="zdot zdot-r"></i>Penduduk</button>
+        <button type="button" class="road-chip zone-chip" data-zone="commercial"><i class="zdot zdot-c"></i>Komersil</button>
+        <button type="button" class="road-chip zone-chip" data-zone="industrial"><i class="zdot zdot-i"></i>Industri</button>
+        <button type="button" class="road-chip zone-chip" data-zone="park"><i class="zdot zdot-p"></i>Taman</button>
+        <button type="button" class="road-chip zone-chip" data-zone="erase"><i class="zdot zdot-x"></i>Hapus Zona</button>
+      </div>
     </div>
   </nav>
 

@@ -10,13 +10,15 @@ import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundar
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad } from './slipRoads.js';
+import { ZoneManager, ZONE_TYPES } from './zoning.js';
 
 // ==================== App State ====================
 const canvas = document.getElementById('game-canvas');
 const camera = new Camera(2400, 2400);
 const roadGraph = new RoadGraph();
 const laneGraph = new LaneGraph();
-const sim = new TrafficSimulation(roadGraph, laneGraph);
+const zoneManager = new ZoneManager();
+const sim = new TrafficSimulation(roadGraph, laneGraph, zoneManager);
 const renderer = new GameRenderer(canvas);
 
 let currentTerrain = null;
@@ -25,7 +27,9 @@ let isInGame = false;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
 const uiState = {
-  tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'upgrade' | 'delete' | 'pan'
+  tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'zone' | 'upgrade' | 'delete' | 'pan'
+  zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'erase'
+  zoneDragStart: null,
   buildConfig: {
     type: 'local',
     lanes: 2,
@@ -126,6 +130,10 @@ const el = {
   statVehicles: document.getElementById('stat-vehicles'),
   statSpeed: document.getElementById('stat-speed'),
   statCongestion: document.getElementById('stat-congestion'),
+  statPopulation: document.getElementById('stat-population'),
+  rciBarR: document.getElementById('rci-bar-r'),
+  rciBarC: document.getElementById('rci-bar-c'),
+  rciBarI: document.getElementById('rci-bar-i'),
   statRoadLen: document.getElementById('stat-road-len'),
   statFps: document.getElementById('stat-fps'),
   btnUndo: document.getElementById('btn-undo'),
@@ -145,6 +153,7 @@ const el = {
   toolDock: document.getElementById('tool-dock'),
   modeTools: document.getElementById('mode-tools'),
   roadTypeStrip: document.getElementById('road-type-strip'),
+  zoneBrushStrip: document.getElementById('zone-brush-strip'),
   btnFinishRoad: document.getElementById('btn-finish-road'),
   btnToggleProps: document.getElementById('btn-toggle-props'),
   btnHeatmap: document.getElementById('btn-heatmap'),
@@ -208,6 +217,7 @@ function showToast(msg, ms = 2200) {
 function rebuildLaneGraph() {
   laneGraph.rebuild(roadGraph);
   sim.syncWithLaneGraph();
+  zoneManager.syncWithRoads(roadGraph, currentTerrain);
   updateHistoryButtons();
 }
 
@@ -232,6 +242,7 @@ function finishRoadChain() {
   uiState.slipCtrl = null;
   uiState.slipStartAnchor = null;
   uiState.slipValidation = null;
+  uiState.zoneDragStart = null;
   uiState.snappedAngleDeg = null;
   updateBuildHint();
 }
@@ -240,6 +251,13 @@ function updateBuildHint() {
   if (el.btnFinishRoad) {
     el.btnFinishRoad.classList.toggle('hidden', !(uiState.buildStart || uiState.slipStartAnchor));
   }
+  const zoneNames = {
+    residential: 'Penduduk (Hijau)',
+    commercial: 'Komersil (Biru)',
+    industrial: 'Industri (Kuning)',
+    park: 'Taman (Hijau Mint)',
+    erase: 'Hapus Zona',
+  };
   const hints = {
     select: 'Klik jalan/simpul untuk edit · Tarik simpul untuk geser',
     straight: uiState.buildStart
@@ -255,6 +273,7 @@ function updateBuildHint() {
       ? 'Pilih End Anchor pada lajur tujuan · Klik kanan / "Selesai" batal'
       : 'Slip Anchor: Klik lajur jalan untuk pasang Start Node (mendukung banyak slip road di 1 ruas!)',
     roundabout: 'Klik area peta untuk menempatkan bundaran',
+    zone: `Zona ${zoneNames[uiState.zoneBrush] || 'Penduduk'}: Klik atau tarik kotak di tepi jalan`,
     upgrade: `Klik ruas jalan untuk upgrade ke ${(ROAD_TYPES[uiState.buildConfig.type]?.name || 'Jalan')} (${uiState.buildConfig.lanes} lajur)`,
     delete: 'Klik ruas jalan, slip road, atau simpul untuk menghapus',
     pan: 'Tarik peta untuk menggeser kamera · Scroll untuk zoom',
@@ -555,7 +574,7 @@ function initRegionUI() {
   drawPickerMap();
 }
 
-async function enterGameWithRegion(region, existingGraph = null, savedCamera = null) {
+async function enterGameWithRegion(region, existingGraph = null, savedCamera = null, existingZones = null) {
   el.loadingStatus.classList.remove('hidden');
   el.btnLoadRegion.disabled = true;
   showSplash(
@@ -590,6 +609,11 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   } else {
     roadGraph.clear(false);
     sim.reset();
+  }
+  if (Array.isArray(existingZones)) {
+    zoneManager.fromJSON(existingZones, roadGraph, terrain);
+  } else {
+    zoneManager.clear();
   }
   rebuildLaneGraph();
 
@@ -635,8 +659,8 @@ async function restoreSavedGame() {
     showToast('Tidak ada simpanan yang valid.');
     return;
   }
-  await enterGameWithRegion(data.region, data.roadGraph, data.camera);
-  showToast('Simpanan jaringan jalan berhasil dimuat.');
+  await enterGameWithRegion(data.region, data.roadGraph, data.camera, data.zones || null);
+  showToast('Simpanan jaringan jalan & zona berhasil dimuat.');
 }
 
 // ==================== Toolbar & Properties Panel ====================
@@ -734,6 +758,7 @@ function initGameUI() {
         size: currentTerrain.size,
       },
       roadGraph: roadGraph.toJSON(),
+      zones: zoneManager.toJSON(),
       camera: camera.toJSON(),
     });
     if (res.ok) {
@@ -756,7 +781,7 @@ function initGameUI() {
       if (!currentTerrain) return;
       const payload = {
         app: 'Nusantara Road Engine',
-        version: 2,
+        version: 3,
         exportedAt: new Date().toISOString(),
         region: {
           name: currentTerrain.regionName,
@@ -765,6 +790,7 @@ function initGameUI() {
           size: currentTerrain.size,
         },
         roadGraph: roadGraph.toJSON(),
+        zones: zoneManager.toJSON(),
         camera: camera.toJSON(),
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -794,11 +820,20 @@ function initGameUI() {
           showToast('Format file JSON tidak valid.');
           return;
         }
-        await enterGameWithRegion(data.region, data.roadGraph, data.camera || null);
+        await enterGameWithRegion(data.region, data.roadGraph, data.camera || null, data.zones || null);
         showToast(`Kota "${data.region.name}" berhasil diimpor!`);
       } catch {
         showToast('Gagal membaca file JSON.');
       }
+    });
+  }
+  if (el.zoneBrushStrip) {
+    el.zoneBrushStrip.querySelectorAll('.zone-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.zoneBrush = btn.dataset.zone || 'residential';
+        el.zoneBrushStrip.querySelectorAll('.zone-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        updateBuildHint();
+      });
     });
   }
   el.btnGrid.addEventListener('click', () => {
@@ -1081,6 +1116,7 @@ function setTool(tool) {
   uiState.slipStartAnchor = null;
   uiState.slipHoverAnchor = null;
   uiState.slipValidation = null;
+  uiState.zoneDragStart = null;
   uiState.snappedAngleDeg = null;
   uiState.isPanning = false;
   uiState.panStartScreen = null;
@@ -1091,6 +1127,11 @@ function setTool(tool) {
   lastPinchCenter = null;
   if (tool !== 'select') clearSelection();
   el.modeTools.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+  if (el.zoneBrushStrip && el.roadTypeStrip) {
+    const isZone = tool === 'zone';
+    el.zoneBrushStrip.classList.toggle('hidden', !isZone);
+    el.roadTypeStrip.classList.toggle('hidden', isZone);
+  }
   canvas.style.cursor = tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : 'crosshair';
   syncPropsPanel();
   updateBuildHint();
@@ -1935,6 +1976,8 @@ function initInput() {
         uiState.draggingNodeId = nodeHit.id;
         roadGraph.pushHistory();
       }
+    } else if (uiState.tool === 'zone') {
+      uiState.zoneDragStart = { x: world.x, y: world.y };
     } else if ((uiState.tool === 'straight' || uiState.tool === 'slip') && !uiState.buildStart && !uiState.slipStartAnchor) {
       // Allow optional fluid drag-to-build (press, drag > 22px, release) alongside normal click-click!
       dragBuildOrigin = { screenX: e.clientX, screenY: e.clientY, worldX: world.x, worldY: world.y, startedDrag: false };
@@ -2063,6 +2106,24 @@ function initInput() {
       return;
     }
 
+    // Complete TheoTown-style drag-rectangle or single-tap Zone painting!
+    if (uiState.tool === 'zone' && uiState.zoneDragStart) {
+      const world = camera.screenToWorld(e.clientX, e.clientY);
+      const start = uiState.zoneDragStart;
+      uiState.zoneDragStart = null;
+      uiState.pointerDownPos = null;
+      const res = zoneManager.paintRect(start.x, start.y, world.x, world.y, uiState.zoneBrush, roadGraph, currentTerrain);
+      if (res.erased > 0) {
+        showToast(`${res.erased} petak zona dihapus`, 1300);
+      } else if (res.placed > 0) {
+        const zName = ZONE_TYPES[uiState.zoneBrush]?.name || 'Zona';
+        showToast(`+${res.placed} petak Zona ${zName} dipasang!`, 1400);
+      } else if (res.rejected > 0) {
+        showToast('⚠ Zona hanya dapat dipasang di daratan kosong dalam batas wilayah', 1700);
+      }
+      return;
+    }
+
     // Complete fluid drag-to-build on release!
     if (dragBuildOrigin && dragBuildOrigin.startedDrag && (uiState.buildStart || uiState.slipStartAnchor)) {
       const world = camera.screenToWorld(e.clientX, e.clientY);
@@ -2090,6 +2151,7 @@ function initInput() {
     uiState.isPanning = false;
     uiState.panStartScreen = null;
     uiState.draggingNodeId = null;
+    uiState.zoneDragStart = null;
     uiState.pointerDownPos = null;
     rightPanStart = null;
     dragBuildOrigin = null;
@@ -2118,6 +2180,8 @@ function initInput() {
     else if (e.key === '2') setTool('curve');
     else if (e.key === '3') setTool('roundabout');
     else if (e.key === '4') setTool('slip');
+    else if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) setTool('zone');
+    else if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey && el.btnTimeOfDay) el.btnTimeOfDay.click();
     else if (e.key.toLowerCase() === 'u') setTool('upgrade');
     else if (e.key.toLowerCase() === 'k') {
       uiState.parallelMode = !uiState.parallelMode;
@@ -2193,10 +2257,13 @@ function loop(now) {
     let steps = 0;
     while (accumulator >= FIXED_DT && steps < 4) {
       sim.step(FIXED_DT);
+      if (sim.simSpeed > 0) {
+        zoneManager.update(FIXED_DT * sim.simSpeed, roadGraph, sim);
+      }
       accumulator -= FIXED_DT;
       steps++;
     }
-    renderer.render({ camera, terrain: currentTerrain, roadGraph, sim, uiState, dpr });
+    renderer.render({ camera, terrain: currentTerrain, roadGraph, sim, zoneManager, uiState, dpr });
 
     // Update UI readouts gently
     fpsFrames++;
@@ -2211,6 +2278,11 @@ function loop(now) {
       el.statVehicles.textContent = sim.stats.count;
       el.statSpeed.textContent = `${sim.stats.avgSpeedKmh} km/j`;
       el.statCongestion.textContent = `${sim.stats.congestionPct}%`;
+      if (el.statPopulation) el.statPopulation.textContent = zoneManager.stats.population;
+      const d = zoneManager.stats.demand;
+      if (el.rciBarR) el.rciBarR.style.height = `${Math.round(Math.max(12, Math.min(100, (d.R + 1) * 50)))}%`;
+      if (el.rciBarC) el.rciBarC.style.height = `${Math.round(Math.max(12, Math.min(100, (d.C + 1) * 50)))}%`;
+      if (el.rciBarI) el.rciBarI.style.height = `${Math.round(Math.max(12, Math.min(100, (d.I + 1) * 50)))}%`;
       el.statRoadLen.textContent = `${(roadGraph.getTotalRoadLengthMeters() / 1000).toFixed(2)} km`;
       el.zoomReadout.textContent = `${Math.round(camera.zoom * 100)}%`;
       statsTimer = 0;
