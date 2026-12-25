@@ -180,20 +180,35 @@ export function computeJunctionArmSetbacks(roadGraph, node, connected) {
     }
   }
 
-  // Exact sweeping corner fillet clearance for every adjacent arm pair (T, Y, +, skewed X, Perlimaan)
+  // Exact sweeping corner fillet clearance for every adjacent turning arm pair (T, Y, +, skewed X, Perlimaan)
+  // Computes true per-arm curb intersection distance + generous width-aware turning radius so vehicles
+  // turn smoothly between roads of DIFFERENT widths (e.g. 4-6 lane Arteri <-> 2 lane Lokal)!
   if (!isSlipJunction) {
     for (let i = 0; i < arms.length; i++) {
       const a = arms[i];
       const b = arms[(i + 1) % arms.length];
       let delta = b.angle - a.angle;
       if (delta <= 0) delta += Math.PI * 2;
-      if (delta < 1.65 && !(a.isRoundabout && b.isRoundabout)) {
+      if (delta < 2.45 && !(a.isRoundabout && b.isRoundabout)) {
+        const sinD = Math.max(0.22, Math.sin(delta));
+        const cosD = Math.cos(delta);
         const halfAng = Math.max(0.24, delta * 0.5);
-        const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) + 3.4;
-        const maxAllowA = Math.min(baseSetback * 2.4, a.segLen * 0.43);
-        const maxAllowB = Math.min(baseSetback * 2.4, b.segLen * 0.43);
-        if (!a.isRoundabout) a.setback = Math.max(a.setback, Math.min(maxAllowA, minNeeded));
-        if (!b.isRoundabout) b.setback = Math.max(b.setback, Math.min(maxAllowB, minNeeded));
+        const widthDiff = Math.abs(a.halfP - b.halfP);
+        // Generous sweeping turning radius (wider when road widths differ so buses/trucks exit cleanly)
+        const turnRadius = Math.min(11.5, 6.2 + widthDiff * 0.58);
+        const filletArmLen = turnRadius / Math.tan(halfAng);
+
+        // Exact distance from junction center along each arm to the theoretical curb-line corner vertex
+        const cornerDistA = Math.max(0, (b.halfT + a.halfT * cosD) / sinD);
+        const cornerDistB = Math.max(0, (a.halfT + b.halfT * cosD) / sinD);
+
+        const neededA = cornerDistA + filletArmLen;
+        const neededB = cornerDistB + filletArmLen;
+
+        const maxAllowA = Math.min(Math.max(baseSetback * 2.5, 26), a.segLen * 0.44);
+        const maxAllowB = Math.min(Math.max(baseSetback * 2.5, 26), b.segLen * 0.44);
+        if (!a.isRoundabout) a.setback = Math.max(a.setback, Math.min(maxAllowA, neededA));
+        if (!b.isRoundabout) b.setback = Math.max(b.setback, Math.min(maxAllowB, neededB));
       }
     }
   }

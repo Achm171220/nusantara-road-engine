@@ -1823,6 +1823,12 @@ export class GameRenderer {
             const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
             if (!arm.isRoundabout) {
               trimDistByEnd.set(key, Math.max(trimDistByEnd.get(key) || 0, arm.setback));
+              // Trim segment body flush to the junction fillet mouth (with 0.35m seam overlap)
+              // so a wide stem's round cap NEVER bulges out past the flat top edge of a narrow T-junction!
+              if (!jInfo.isRoundaboutNode && arm.segLen > 4) {
+                const bodyTrimT = Math.min(0.45, Math.max(0, (arm.setback - 0.35) / arm.segLen));
+                bendTrimByEnd.set(key, Math.max(bendTrimByEnd.get(key) || 0, bodyTrimT));
+              }
             } else {
               rbOuterTrimByEnd.set(key, Math.max(rbOuterTrimByEnd.get(key) || 0, arm.setback));
             }
@@ -1961,16 +1967,37 @@ export class GameRenderer {
       ctx.restore();
     }
 
+    // Helper: keep open dead-end terminals (degree === 1) cleanly rounded even when the other end is trimmed flush at a junction
+    const drawDeadEndCaps = (seg, n0, n1, radius, fillStyle) => {
+      const btS = bendTrimByEnd.get(`${seg.id}_s`) || 0;
+      const btE = bendTrimByEnd.get(`${seg.id}_e`) || 0;
+      if (btS === 0 && btE === 0) return; // Already drawn with lineCap='round'
+      ctx.fillStyle = fillStyle;
+      if (btS === 0 && roadGraph.getNodeDegree(n0.id) === 1) {
+        ctx.beginPath();
+        ctx.arc(n0.x, n0.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (btE === 0 && roadGraph.getNodeDegree(n1.id) === 1) {
+        ctx.beginPath();
+        ctx.arc(n1.x, n1.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
     // PASS 1: Unified Sidewalks & Curbs (segments + junction fillets + smooth bend fillets -> zero seams!)
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
+      const swColor = elevation < 0 ? '#1d2226' : seg.sidewalk ? '#c7ccc7' : '#32383c';
+      const swWidth = spec.totalW + (seg.barrier ? 1.4 : 0);
       traceSegBody(seg, n0, n1);
-      ctx.strokeStyle = elevation < 0 ? '#1d2226' : seg.sidewalk ? '#c7ccc7' : '#32383c';
-      ctx.lineWidth = spec.totalW + (seg.barrier ? 1.4 : 0);
+      ctx.strokeStyle = swColor;
+      ctx.lineWidth = swWidth;
       ctx.stroke();
+      drawDeadEndCaps(seg, n0, n1, swWidth * 0.5, swColor);
     }
     if (elevation >= 0) {
       for (const jInfo of junctions) {
@@ -1993,10 +2020,12 @@ export class GameRenderer {
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
       const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
+      const asphaltColor = elevation < 0 ? '#2b3237' : preset.asphalt;
       traceSegBody(seg, n0, n1);
-      ctx.strokeStyle = elevation < 0 ? '#2b3237' : preset.asphalt;
+      ctx.strokeStyle = asphaltColor;
       ctx.lineWidth = spec.pavedW;
       ctx.stroke();
+      drawDeadEndCaps(seg, n0, n1, spec.pavedW * 0.5, asphaltColor);
     }
     for (const jInfo of junctions) {
       if (jInfo.isSlipJunction) continue;
