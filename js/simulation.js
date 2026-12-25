@@ -286,14 +286,16 @@ export class TrafficSimulation {
       const idx = arr ? arr.indexOf(v) : -1;
       let gap = Infinity;
       let leaderSpeed = desiredSpeed;
+      let hardStop = false;
 
       if (idx >= 0 && idx < arr.length - 1) {
         const leader = arr[idx + 1];
         gap = (leader.s - v.s) - (leader.spec.length * 0.5 + spec.length * 0.5);
         leaderSpeed = leader.speed;
       } else if (v.nextConnector) {
-        // Look ahead onto the next connector
-        const distToEnd = lane.lut.length - v.s;
+        const triggerS =
+          v.nextConnector.fromTriggerS !== undefined ? v.nextConnector.fromTriggerS : lane.lut.length;
+        const distToEnd = triggerS - v.s;
         const cArr = laneMap.get(v.nextConnector.id);
         if (cArr && cArr.length > 0) {
           const leader = cArr[0];
@@ -302,40 +304,29 @@ export class TrafficSimulation {
         }
       }
 
-      // Check traffic light, Anti-Yellow-Box-Stacking, Cross-Arm Conflict & Roundabout Yield
+      // Check traffic light, Anti-Yellow-Box-Stacking, Cross-Arm Conflict & Roundabout Entry/Exit Yield
       let mustStopForSignal = false;
       if (!lane.isConnector && v.nextConnector && !v.nextConnector.isRoundaboutLink) {
-        const distToStop = lane.lut.length - v.s - spec.length * 0.5;
+        const triggerS =
+          v.nextConnector.fromTriggerS !== undefined ? v.nextConnector.fromTriggerS : lane.lut.length;
+        const distToStop = triggerS - v.s - spec.length * 0.5;
         const sigColor = this.roadGraph.getApproachSignalColor(lane.toNode, lane.segId);
         const signalBlocks =
-          sigColor === 'red' ||
-          sigColor === 'allred' ||
-          (sigColor === 'yellow' && distToStop > Math.max(3.5, v.speed * 0.85));
+          !v.nextConnector.isRoundaboutExit &&
+          (sigColor === 'red' ||
+            sigColor === 'allred' ||
+            (sigColor === 'yellow' && distToStop > Math.max(3.5, v.speed * 0.85)));
 
         let boxConflict = false;
         let exitBlocked = false;
 
-        if (!signalBlocks && distToStop >= -0.8 && distToStop < 18) {
-          // 1. Check if another arm still has a vehicle clearing the intersection box
-          const nodeDemand = demandByNode.get(lane.toNode);
-          if (nodeDemand && nodeDemand.boxInSegs.size > 0) {
-            for (const activeSegId of nodeDemand.boxInSegs) {
-              if (activeSegId !== lane.segId) {
-                boxConflict = true;
-                break;
-              }
-            }
-          }
-
-          // 2. Roundabout entry yield: yield smoothly to vehicles already on the roundabout ring
-          if (!boxConflict && v.nextConnector.isRoundaboutMerge && !lane.isRoundabout) {
-            const incomingAtNode = this.laneGraph.nodeIncoming.get(lane.toNode) || [];
-            for (const incL of incomingAtNode) {
-              if (!incL.isRoundabout) continue;
-              const incArr = laneMap.get(incL.id);
-              if (incArr && incArr.length > 0) {
-                const closestRbVeh = incArr[incArr.length - 1];
-                if (incL.lut.length - closestRbVeh.s < 14) {
+        if (!signalBlocks && distToStop >= -0.8 && distToStop < 20) {
+          // 1. Intersection cross-arm clearance check (non-roundabout intersections)
+          if (!v.nextConnector.isRoundaboutMerge) {
+            const nodeDemand = demandByNode.get(lane.toNode);
+            if (nodeDemand && nodeDemand.boxInSegs.size > 0) {
+              for (const activeSegId of nodeDemand.boxInSegs) {
+                if (activeSegId !== lane.segId) {
                   boxConflict = true;
                   break;
                 }
@@ -343,15 +334,57 @@ export class TrafficSimulation {
             }
           }
 
-          // 3. Anti-Yellow-Box-Stacking: ensure exit lane has clear room past the intersection
+          // 2. Roundabout ENTRY yield: yield smoothly to circulating ring vehicles & active merges at this node
+          if (!boxConflict && v.nextConnector.isRoundaboutEntry) {
+            const incomingAtNode = this.laneGraph.nodeIncoming.get(lane.toNode) || [];
+            for (const incL of incomingAtNode) {
+              if (!incL.isRoundabout) continue;
+              const incArr = laneMap.get(incL.id);
+              if (incArr && incArr.length > 0) {
+                const closestRbVeh = incArr[incArr.length - 1];
+                if (incL.lut.length - closestRbVeh.s < 20) {
+                  boxConflict = true;
+                  break;
+                }
+              }
+            }
+            // Also check vehicles already inside any connector at this roundabout node
+            if (!boxConflict) {
+              const nodeDemand = demandByNode.get(lane.toNode);
+              if (nodeDemand && nodeDemand.boxOccupied) {
+                const nearbyNode = this.spatialGrid.queryRadius(v.x, v.y, 18);
+                for (let k = 0; k < nearbyNode.length; k++) {
+                  const o = nearbyNode[k];
+                  if (o === v || o.dead || !o.lane || !o.lane.isConnector) continue;
+                  if (o.lane.nodeId === lane.toNode && o.lane.toLaneId === v.nextConnector.toLaneId) {
+                    boxConflict = true;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+
+          // 3. Exact target merge-zone check around toStartS (prevents overlap on roundabout entry, exit, & left turns!)
           if (!boxConflict) {
             const outLane = this.laneGraph.lanes.get(v.nextConnector.toLaneId);
             if (outLane) {
               const outArr = laneMap.get(outLane.id);
+              const mergeS = v.nextConnector.toStartS || 0;
               if (outArr && outArr.length > 0) {
-                const firstOut = outArr[0];
-                if (firstOut.s < spec.length + 5.5 && firstOut.speed < 2.6) {
-                  exitBlocked = true;
+                for (let k = 0; k < outArr.length; k++) {
+                  const o = outArr[k];
+                  const clearBack = o.spec.length * 0.5 + spec.length * 0.5 + 4.0;
+                  const clearFwd = o.spec.length * 0.5 + spec.length * 0.5 + 5.5;
+                  if (v.nextConnector.isRoundaboutMerge) {
+                    if (o.s >= mergeS - clearBack && o.s <= mergeS + clearFwd) {
+                      exitBlocked = true;
+                      break;
+                    }
+                  } else if (o.s < spec.length + 5.5 && o.speed < 2.8) {
+                    exitBlocked = true;
+                    break;
+                  }
                 }
               }
             }
@@ -360,7 +393,7 @@ export class TrafficSimulation {
 
         if (signalBlocks || boxConflict || exitBlocked) {
           if (distToStop >= -1.2 && distToStop < 45) {
-            const stopGap = Math.max(0.2, distToStop - 0.8);
+            const stopGap = Math.max(0.15, distToStop - 0.8);
             if (stopGap < gap) {
               gap = stopGap;
               leaderSpeed = 0;
@@ -370,22 +403,44 @@ export class TrafficSimulation {
         }
       }
 
-      // Near-field safety inside non-roundabout-ring connectors (never deadlocks)
-      if (lane.isConnector && !lane.isRoundaboutLink && v.waitTime < 2.8) {
-        const nearby = this.spatialGrid.queryRadius(v.x, v.y, 11);
-        for (let k = 0; k < nearby.length; k++) {
-          const o = nearby[k];
-          if (o === v || o.dead || Math.abs(o.elevation - v.elevation) > 0.4) continue;
-          const dx = o.x - v.x;
-          const dy = o.y - v.y;
-          const forwardDot = dx * pose.tx + dy * pose.ty;
-          const sideDot = Math.abs(-dx * pose.ty + dy * pose.tx);
-          if (forwardDot > 0.8 && forwardDot < 10 && sideDot < (spec.width + o.spec.width) * 0.56) {
-            const g = forwardDot - (spec.length * 0.5 + o.spec.length * 0.5 + 1.3);
-            if (g < gap) {
-              gap = g;
-              leaderSpeed = o.speed * 0.78;
-            }
+      // Universal 2D Oriented-Bounding-Box Forward-Cone Collision Avoidance
+      // Runs EVERYWHERE: straight lanes, curves, left/right turns, roundabout ring, entry & exit!
+      const cosA = Math.cos(v.angle);
+      const sinA = Math.sin(v.angle);
+      const nearby = this.spatialGrid.queryRadius(v.x, v.y, 15.5);
+      for (let k = 0; k < nearby.length; k++) {
+        const o = nearby[k];
+        if (o === v || o.dead || Math.abs(o.elevation - v.elevation) > 0.4) continue;
+        const dx = o.x - v.x;
+        const dy = o.y - v.y;
+        const forwardDot = dx * cosA + dy * sinA;
+        if (forwardDot <= 0.1 || forwardDot > 15.0) continue;
+
+        const sideDot = Math.abs(-dx * sinA + dy * cosA);
+        const relAng = o.angle - v.angle;
+        const absCos = Math.abs(Math.cos(relAng));
+        const absSin = Math.abs(Math.sin(relAng));
+        // Ignore opposing-lane vehicles moving completely in the opposite direction unless directly intersecting
+        const headingDot = Math.cos(relAng);
+        if (headingDot < -0.78 && !lane.isConnector && !(o.lane && o.lane.isConnector)) continue;
+
+        const effOLong = o.spec.length * absCos + o.spec.width * absSin;
+        const effOLat = o.spec.length * absSin + o.spec.width * absCos;
+        const minLong = spec.length * 0.5 + effOLong * 0.5 + 1.3;
+        const minLat = spec.width * 0.5 + effOLat * 0.5 + 0.42;
+
+        if (sideDot < minLat) {
+          // Deadlock-free tie-breaker ONLY if both vehicles are dead-stopped for >2.2s
+          if (v.speed < 0.35 && o.speed < 0.35 && v.waitTime > 2.2 && o.waitTime > 2.2 && v.id > o.id) {
+            continue;
+          }
+          const g = forwardDot - minLong;
+          if (g < gap) {
+            gap = g;
+            leaderSpeed = Math.min(leaderSpeed, headingDot > 0 ? o.speed * headingDot * 0.85 : 0);
+          }
+          if (g <= 0.15) {
+            hardStop = true;
           }
         }
       }
@@ -395,6 +450,7 @@ export class TrafficSimulation {
       if (
         !lane.isConnector &&
         !mustStopForSignal &&
+        !hardStop &&
         lane.neighborLanes.length > 0 &&
         v.laneChangeCooldown <= 0 &&
         v.speed < desiredSpeed * 0.76 &&
@@ -404,13 +460,13 @@ export class TrafficSimulation {
       ) {
         for (const nb of lane.neighborLanes) {
           if (nb.busway && v.type !== 'bus') continue;
-          if (this._isLaneSafeForMerge(nb, v.s, spec.length + 5.5, laneMap)) {
+          if (this._isLaneSafeForMerge(nb, v.s, spec.length + 6.5, laneMap)) {
             const oldPose = sampleLUT(lane.lut, v.s);
             const newPose = sampleLUT(nb.lut, v.s);
             const sideSign = ((newPose.x - oldPose.x) * -oldPose.ty + (newPose.y - oldPose.y) * oldPose.tx) > 0 ? 'right' : 'left';
             v.laneChangeBlend = ((newPose.x - oldPose.x) * -newPose.ty + (newPose.y - oldPose.y) * newPose.tx) * -1;
             v.lane = nb;
-            v.nextConnector = this._pickNextConnector(nb);
+            v.nextConnector = this._pickNextConnector(nb, v.s + 0.5);
             v.signal = sideSign;
             v.signalCooldown = 1.6;
             v.laneChangeCooldown = 3.2 + Math.random() * 2.5;
@@ -419,14 +475,20 @@ export class TrafficSimulation {
         }
       }
 
-      // IDM-inspired acceleration & smooth braking
-      const safeDist = spec.minGap + Math.max(0, v.speed * spec.headway + (v.speed * (v.speed - leaderSpeed)) / (2 * Math.sqrt(spec.accel * spec.decel)));
-      const freeAccel = spec.accel * (1 - Math.pow(v.speed / Math.max(0.5, desiredSpeed), 4));
-      const intAccel = gap < 60 ? -spec.accel * Math.pow(safeDist / Math.max(0.25, gap), 2) : 0;
-      const accel = clamp(freeAccel + intAccel, -spec.decel * 1.4, spec.accel);
+      // IDM-inspired acceleration & smooth braking with hard anti-overlap safety
+      if (hardStop) {
+        v.speed = Math.max(0, v.speed - spec.decel * 2.6 * dt);
+        if (gap <= 0) v.speed = 0;
+        v.braking = true;
+      } else {
+        const safeDist = spec.minGap + Math.max(0, v.speed * spec.headway + (v.speed * (v.speed - leaderSpeed)) / (2 * Math.sqrt(spec.accel * spec.decel)));
+        const freeAccel = spec.accel * (1 - Math.pow(v.speed / Math.max(0.5, desiredSpeed), 4));
+        const intAccel = gap < 60 ? -spec.accel * Math.pow(safeDist / Math.max(0.2, gap), 2) : 0;
+        const accel = clamp(freeAccel + intAccel, -spec.decel * 1.65, spec.accel);
 
-      v.speed = clamp(v.speed + accel * dt, 0, Math.max(desiredSpeed * 1.05, 0.1));
-      v.braking = accel < -1.1 || v.speed < 0.4;
+        v.speed = clamp(v.speed + accel * dt, 0, Math.max(desiredSpeed * 1.05, 0.1));
+        v.braking = accel < -1.1 || v.speed < 0.4;
+      }
 
       if (v.speed < 1.2) {
         v.waitTime += dt;
@@ -454,8 +516,17 @@ export class TrafficSimulation {
         v.laneChangeBlend = 0;
       }
 
-      // Advance along current arc-length LUT (supports early tangential exit via fromTriggerS & forward merge via toStartS)
-      v.s += v.speed * dt;
+      // Advance along current arc-length LUT with strict same-lane anti-penetration clamp
+      let nextS = v.s + v.speed * dt;
+      if (idx >= 0 && idx < arr.length - 1 && v.lane === lane) {
+        const leader = arr[idx + 1];
+        const maxAllowedS = leader.s - (leader.spec.length * 0.5 + spec.length * 0.5 + 0.65);
+        if (nextS > maxAllowedS) {
+          nextS = Math.max(v.s, maxAllowedS);
+          v.speed = Math.min(v.speed, leader.speed);
+        }
+      }
+      v.s = nextS;
       const transitionS =
         !v.lane.isConnector && v.nextConnector && v.nextConnector.fromTriggerS !== undefined
           ? v.nextConnector.fromTriggerS

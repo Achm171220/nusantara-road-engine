@@ -8,8 +8,9 @@
 // - Detailed Indonesian vehicles with shadows, windshields, brake lights, and blinking turn signals
 
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
-import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections } from './geometry.js';
+import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon } from './geometry.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
+import { isPointInWater, isPointInBoundary } from './osm.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -19,6 +20,14 @@ export class GameRenderer {
     this.terrainCacheMeta = null;
     this.showContours = true;
     this.asphaltPattern = null;
+    this._interactionKey = null;
+    this._lastTerrainKey = null;
+    this.clearedTreeSet = new Set();
+    this.poofEffects = [];
+    this.bridgeSpans = [];
+    this.hillEmbankments = [];
+    this.roadsidePlots = [];
+    this._lastRenderMs = 0;
     this._initPatterns();
   }
 
@@ -476,9 +485,10 @@ export class GameRenderer {
     // APPLY SINGLE UNIFIED CAMERA TRANSFORM (zero parallax!)
     camera.applyTransform(ctx, dpr);
 
-    // 1. Cached terrain layer
+    // 1. Cached terrain layer + dynamic road-terrain interactions (bridges, embankments, tree poof, roadside sawah/green)
     if (terrain) {
       this._ensureTerrainCache(terrain);
+      this._syncRoadTerrainInteractions(terrain, roadGraph);
       if (this.terrainCache) {
         ctx.drawImage(
           this.terrainCache,
@@ -488,8 +498,13 @@ export class GameRenderer {
           terrain.size
         );
       }
-      // Subtle tropical trees (cleared dynamically near built roads)
-      this._drawTrees(ctx, terrain, roadGraph, camera);
+      // New terraced rice paddies & green plots formed neatly alongside roads crossing farmland/green zones
+      this._drawRoadsideLandPlots(ctx);
+      // Subtle tropical trees (cleared accurately with animated "poof!" effect when roads are built)
+      this._drawTrees(ctx, terrain, camera);
+      // Hillside embankments & over-water bridge shadows sit cleanly beneath roads
+      this._drawHillEmbankments(ctx);
+      this._drawBridgeShadows(ctx);
     }
 
     // 1b. Optional straight alignment helper grid (world coordinates, zero parallax)
@@ -503,6 +518,11 @@ export class GameRenderer {
     // 3. Road layer: Ground (0)
     this._drawRoadLayer(ctx, roadGraph, 0, uiState);
 
+    // 3b. Bridge concrete abutments, side decks & metallic railings where roads cross rivers/situ
+    if (terrain) {
+      this._drawBridgeStructures(ctx, 0);
+    }
+
     // 4. Roundabout central tropical islands (sit flush inside the circular ring)
     this._drawRoundaboutIslands(ctx, roadGraph);
 
@@ -515,8 +535,14 @@ export class GameRenderer {
 
     // 7. Road layer: Flyover (+1) with soft grounded shadow underneath
     this._drawRoadLayer(ctx, roadGraph, 1, uiState);
+    if (terrain) {
+      this._drawBridgeStructures(ctx, 1);
+    }
     this._drawVehicles(ctx, sim.vehicles, 1, sim.time);
     this._drawTrafficLights(ctx, roadGraph, 1);
+
+    // 7b. Animated "poof!" puff & leaf particles where trees were just cleared by newly built roads
+    this._drawPoofEffects(ctx);
 
     // 8. Node handles in Edit/Select mode
     if (uiState.tool === 'select' || uiState.tool === 'delete') {
@@ -527,44 +553,487 @@ export class GameRenderer {
     this._drawBuildPreview(ctx, roadGraph, uiState, camera);
   }
 
-  _drawTrees(ctx, terrain, roadGraph, camera) {
+  _syncRoadTerrainInteractions(terrain, roadGraph) {
+    const tKey = terrain.boundaryHash || `${terrain.regionName}_${terrain.size}`;
+    const key = `${tKey}_v${roadGraph.version}`;
+    if (this._interactionKey === key) return;
+
+    const isSameTerrain = this._lastTerrainKey === tKey;
+    const prevCleared = isSameTerrain ? this.clearedTreeSet : new Set();
+    if (!isSameTerrain) {
+      this.poofEffects = [];
+    }
+    this._lastTerrainKey = tKey;
+    this._interactionKey = key;
+
+    const segs = Array.from(roadGraph.segments.values());
+    const segSamples = [];
+    for (let j = 0; j < segs.length; j++) {
+      const s = segs[j];
+      const n0 = roadGraph.nodes.get(s.n0);
+      const n1 = roadGraph.nodes.get(s.n1);
+      if (!n0 || !n1) continue;
+      const spec = computeRoadGeometrySpec(s);
+      const approxLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+      const steps = Math.max(6, Math.min(48, Math.ceil(approxLen / 10)));
+      const pts = [];
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const p = quadPoint(n0, s.ctrl, n1, t);
+        pts.push(p);
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const clearR = spec.totalW * 0.5 + 3.0;
+      segSamples.push({
+        seg: s,
+        n0,
+        n1,
+        spec,
+        approxLen,
+        steps,
+        pts,
+        clearR,
+        minX: minX - clearR - 14,
+        maxX: maxX + clearR + 14,
+        minY: minY - clearR - 14,
+        maxY: maxY + clearR + 14,
+      });
+    }
+
+    // 1. Accurate tree clearance + "POOF!" particle burst on newly cleared trees
+    const nextCleared = new Set();
+    const trees = terrain.trees || [];
+    for (let i = 0; i < trees.length; i++) {
+      const tr = trees[i];
+      let blocked = false;
+      for (let j = 0; j < segSamples.length; j++) {
+        const sm = segSamples[j];
+        if (tr.x < sm.minX || tr.x > sm.maxX || tr.y < sm.minY || tr.y > sm.maxY) continue;
+        const thresh = sm.clearR + tr.radius * 0.65;
+        for (let k = 0; k < sm.pts.length; k++) {
+          if (dist(tr.x, tr.y, sm.pts[k].x, sm.pts[k].y) < thresh) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) break;
+      }
+      if (!blocked && roadGraph.roundabouts) {
+        for (const rb of roadGraph.roundabouts) {
+          if (dist(tr.x, tr.y, rb.cx, rb.cy) < rb.radius + 14) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) {
+        nextCleared.add(i);
+        // Spawn tactile "poof" effect if this tree was visible before the latest road edit!
+        if (isSameTerrain && !prevCleared.has(i) && this.poofEffects.length < 90) {
+          this._spawnTreePoof(tr.x, tr.y, tr.radius, tr.kind);
+        }
+      }
+    }
+    this.clearedTreeSet = nextCleared;
+
+    // 2. Detect river / situ bridge spans & hillside embankments along every road
+    this.bridgeSpans = [];
+    this.hillEmbankments = [];
+    this.roadsidePlots = [];
+
+    const isPointNearAnyRoad = (px, py, ignoreSegId, extraMargin = 4) => {
+      for (let j = 0; j < segSamples.length; j++) {
+        const sm = segSamples[j];
+        if (sm.seg.id === ignoreSegId) continue;
+        if (px < sm.minX || px > sm.maxX || py < sm.minY || py > sm.maxY) continue;
+        const thresh = sm.clearR + extraMargin;
+        for (let k = 0; k < sm.pts.length; k++) {
+          if (dist(px, py, sm.pts[k].x, sm.pts[k].y) < thresh) return true;
+        }
+      }
+      return false;
+    };
+
+    const isPointInList = (px, py, polys) => {
+      for (let i = 0; i < (polys || []).length; i++) {
+        if (pointInPolygon(px, py, polys[i])) return true;
+      }
+      return false;
+    };
+
+    for (let j = 0; j < segSamples.length; j++) {
+      const sm = segSamples[j];
+      const { seg, n0, n1, spec, approxLen, steps, pts } = sm;
+      const elev = seg.elevation || 0;
+
+      // 2a. Water-crossing bridge spans (for ground & flyover roads)
+      if (elev >= 0) {
+        let inWater = false;
+        let spanStart = 0;
+        const padT = Math.min(0.14, 4.5 / approxLen);
+        for (let k = 0; k <= steps; k++) {
+          const p = pts[k];
+          const wet = isPointInWater(p.x, p.y, terrain);
+          if (wet && !inWater) {
+            inWater = true;
+            spanStart = Math.max(0.02, k / steps - padT);
+          } else if ((!wet || k === steps) && inWater) {
+            inWater = false;
+            const spanEnd = Math.min(0.98, k / steps + padT);
+            if ((spanEnd - spanStart) * approxLen >= 6) {
+              this.bridgeSpans.push({ seg, n0, n1, spec, elev, tA: spanStart, tB: spanEnd, approxLen });
+            }
+          }
+        }
+      }
+
+      // 2b. Hillside embankment spans (when ground road traverses a hill ridge)
+      if (elev === 0 && terrain.hills && terrain.hills.length > 0 && !seg.isRoundabout) {
+        let onHill = false;
+        let hStart = 0;
+        for (let k = 0; k <= steps; k++) {
+          const p = pts[k];
+          const hitHill = terrain.hills.some((h) => h.rings && h.rings[0] && pointInPolygon(p.x, p.y, h.rings[0]));
+          if (hitHill && !onHill) {
+            onHill = true;
+            hStart = k / steps;
+          } else if ((!hitHill || k === steps) && onHill) {
+            onHill = false;
+            const hEnd = k / steps;
+            if ((hEnd - hStart) * approxLen >= 12) {
+              this.hillEmbankments.push({ seg, n0, n1, spec, tA: hStart, tB: hEnd, approxLen });
+            }
+          }
+        }
+      }
+
+      // 2c. New rice paddies (sawah) or green plots forming on the opposite/flanking sides of roads
+      if (elev === 0 && !seg.isRoundabout && approxLen >= 28 && this.roadsidePlots.length < 180) {
+        const plotStep = 28;
+        const numPlots = Math.min(8, Math.floor((approxLen - 16) / plotStep));
+        for (let pIdx = 0; pIdx < numPlots; pIdx++) {
+          const tMid = (pIdx + 0.5) / numPlots;
+          const t0 = Math.max(0.08, tMid - 0.36 / numPlots);
+          const t1 = Math.min(0.92, tMid + 0.36 / numPlots);
+          const pCenter = quadPoint(n0, seg.ctrl, n1, tMid);
+          if (isPointInWater(pCenter.x, pCenter.y, terrain)) continue;
+
+          const crossesFarm = isPointInList(pCenter.x, pCenter.y, terrain.farmlands);
+          const crossesGreen =
+            !crossesFarm &&
+            (isPointInList(pCenter.x, pCenter.y, terrain.parks) ||
+              isPointInList(pCenter.x, pCenter.y, terrain.orchards) ||
+              isPointInList(pCenter.x, pCenter.y, terrain.forests));
+          if (!crossesFarm && !crossesGreen) continue;
+
+          const pA = quadPoint(n0, seg.ctrl, n1, t0);
+          const pB = quadPoint(n0, seg.ctrl, n1, t1);
+          const nA = quadNormal(n0, seg.ctrl, n1, t0);
+          const nB = quadNormal(n0, seg.ctrl, n1, t1);
+          const nM = quadNormal(n0, seg.ctrl, n1, tMid);
+          const tanM = quadTangent(n0, seg.ctrl, n1, tMid);
+          const baseOff = spec.totalW * 0.5 + 3.2;
+          const depth = crossesFarm ? 16 + ((pIdx * 7) % 9) : 13 + ((pIdx * 5) % 8);
+
+          for (const side of [-1, 1]) {
+            const cx = pCenter.x + nM.x * side * (baseOff + depth * 0.52);
+            const cy = pCenter.y + nM.y * side * (baseOff + depth * 0.52);
+            if (!isPointInBoundary(cx, cy, terrain)) continue;
+            if (isPointInWater(cx, cy, terrain)) continue;
+            if (isPointNearAnyRoad(cx, cy, seg.id, depth * 0.45)) continue;
+
+            const quadPts = [
+              { x: pA.x + nA.x * side * baseOff, y: pA.y + nA.y * side * baseOff },
+              { x: pB.x + nB.x * side * baseOff, y: pB.y + nB.y * side * baseOff },
+              { x: pB.x + nB.x * side * (baseOff + depth), y: pB.y + nB.y * side * (baseOff + depth) },
+              { x: pA.x + nA.x * side * (baseOff + depth), y: pA.y + nA.y * side * (baseOff + depth) },
+            ];
+            this.roadsidePlots.push({
+              kind: crossesFarm ? 'sawah' : 'green',
+              pts: quadPts,
+              cx,
+              cy,
+              angle: Math.atan2(tanM.y, tanM.x),
+              depth,
+              len: dist(pA.x, pA.y, pB.x, pB.y),
+              tone: (pIdx + (side > 0 ? 1 : 0)) % 2,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  _spawnTreePoof(x, y, radius, kind) {
+    const puffs = [];
+    const count = 7;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + (i % 2) * 0.28;
+      const spd = 12 + (i % 3) * 6;
+      puffs.push({
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        r: Math.max(2.6, radius * (0.34 + (i % 3) * 0.1)),
+        isLeaf: i % 2 === 1,
+        rot: a,
+      });
+    }
+    this.poofEffects.push({
+      x,
+      y,
+      radius,
+      kind,
+      age: 0,
+      duration: 0.65,
+      puffs,
+    });
+  }
+
+  _drawPoofEffects(ctx) {
+    if (this.poofEffects.length === 0) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = this._lastRenderMs > 0 ? Math.min(0.05, Math.max(0.008, (now - this._lastRenderMs) / 1000)) : 0.016;
+    this._lastRenderMs = now;
+
+    ctx.save();
+    for (let i = this.poofEffects.length - 1; i >= 0; i--) {
+      const ef = this.poofEffects[i];
+      ef.age += dt;
+      if (ef.age >= ef.duration) {
+        this.poofEffects.splice(i, 1);
+        continue;
+      }
+      const p = ef.age / ef.duration;
+      const ease = 1 - Math.pow(1 - p, 3);
+      const alpha = Math.max(0, 1 - p * 1.05);
+
+      // Initial soft pop ring
+      if (p < 0.45) {
+        const ringAlpha = (1 - p / 0.45) * 0.55;
+        ctx.strokeStyle = `rgba(244, 252, 240, ${ringAlpha.toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(ef.x, ef.y, ef.radius * (0.4 + ease * 1.45), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Expanding dust puffs & fluttering leaves
+      for (let k = 0; k < ef.puffs.length; k++) {
+        const pf = ef.puffs[k];
+        const px = ef.x + pf.vx * ease * 0.95;
+        const py = ef.y + pf.vy * ease * 0.95;
+        if (pf.isLeaf) {
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(pf.rot + p * 3.8);
+          ctx.fillStyle = `rgba(74, 166, 78, ${(alpha * 0.92).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, pf.r * 0.65, pf.r * 0.3, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          ctx.fillStyle = `rgba(240, 248, 236, ${(alpha * 0.78).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, pf.r * (0.55 + ease * 0.85), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawRoadsideLandPlots(ctx) {
+    if (this.roadsidePlots.length === 0) return;
+    ctx.save();
+    for (let i = 0; i < this.roadsidePlots.length; i++) {
+      const pl = this.roadsidePlots[i];
+      ctx.beginPath();
+      ctx.moveTo(pl.pts[0].x, pl.pts[0].y);
+      for (let k = 1; k < pl.pts.length; k++) ctx.lineTo(pl.pts[k].x, pl.pts[k].y);
+      ctx.closePath();
+
+      if (pl.kind === 'sawah') {
+        // Fresh newly terraced rice paddy plot (petak sawah baru dengan pematang rapi)
+        ctx.fillStyle = pl.tone === 0 ? '#d8e79c' : '#cde08d';
+        ctx.fill();
+
+        ctx.save();
+        ctx.clip();
+        ctx.translate(pl.cx, pl.cy);
+        ctx.rotate(pl.angle);
+        ctx.strokeStyle = 'rgba(156, 178, 84, 0.55)';
+        ctx.lineWidth = 1.2;
+        const halfL = pl.len * 0.6;
+        const halfD = pl.depth * 0.6;
+        for (let y = -halfD; y <= halfD; y += 3.8) {
+          ctx.beginPath();
+          ctx.moveTo(-halfL, y);
+          ctx.lineTo(halfL, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Crisp earthen paddy bund (pematang sawah)
+        ctx.strokeStyle = 'rgba(122, 146, 68, 0.58)';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      } else {
+        // Lush new green buffer / taman & kebun plot on the roadside
+        ctx.fillStyle = pl.tone === 0 ? '#a9d896' : '#9bce8b';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(78, 134, 72, 0.45)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        // Tiny ornamental bush cluster inside the new green plot
+        ctx.fillStyle = 'rgba(66, 128, 66, 0.48)';
+        ctx.beginPath();
+        ctx.arc(pl.cx - 3, pl.cy - 2, 2.6, 0, Math.PI * 2);
+        ctx.arc(pl.cx + 3.2, pl.cy + 1.5, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawHillEmbankments(ctx) {
+    if (this.hillEmbankments.length === 0) return;
+    ctx.save();
+    for (let i = 0; i < this.hillEmbankments.length; i++) {
+      const em = this.hillEmbankments[i];
+      const { seg, n0, n1, spec, tA, tB, approxLen } = em;
+      const steps = Math.max(6, Math.ceil(((tB - tA) * approxLen) / 5.5));
+      const innerOff = spec.totalW * 0.5 + 0.4;
+      const outerOff = spec.totalW * 0.5 + 4.4;
+
+      // Soft terraced earthen embankment fill under road edges
+      this._traceSubQuad(ctx, n0, seg.ctrl, n1, tA, tB);
+      ctx.strokeStyle = 'rgba(138, 148, 112, 0.42)';
+      ctx.lineWidth = spec.totalW + 8.5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Fine slope hachure ticks along both cut-and-fill road banks
+      ctx.strokeStyle = 'rgba(92, 108, 72, 0.42)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      for (let k = 0; k <= steps; k++) {
+        const t = tA + ((tB - tA) * k) / steps;
+        const p = quadPoint(n0, seg.ctrl, n1, t);
+        const n = quadNormal(n0, seg.ctrl, n1, t);
+        const tickLen = k % 2 === 0 ? outerOff : innerOff + 2.4;
+        ctx.moveTo(p.x + n.x * innerOff, p.y + n.y * innerOff);
+        ctx.lineTo(p.x + n.x * tickLen, p.y + n.y * tickLen);
+        ctx.moveTo(p.x - n.x * innerOff, p.y - n.y * innerOff);
+        ctx.lineTo(p.x - n.x * tickLen, p.y - n.y * tickLen);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawBridgeShadows(ctx) {
+    if (this.bridgeSpans.length === 0) return;
+    ctx.save();
+    ctx.translate(4.5, 6.0);
+    ctx.lineCap = 'butt';
+    for (let i = 0; i < this.bridgeSpans.length; i++) {
+      const br = this.bridgeSpans[i];
+      this._traceSubQuad(ctx, br.n0, br.seg.ctrl, br.n1, br.tA, br.tB);
+      ctx.strokeStyle = 'rgba(14, 38, 52, 0.34)';
+      ctx.lineWidth = br.spec.totalW + 3.2;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawBridgeStructures(ctx, elevation) {
+    if (this.bridgeSpans.length === 0) return;
+    ctx.save();
+    for (let i = 0; i < this.bridgeSpans.length; i++) {
+      const br = this.bridgeSpans[i];
+      if (br.elev !== elevation) continue;
+      const { seg, n0, n1, spec, tA, tB, approxLen } = br;
+      const spanLen = (tB - tA) * approxLen;
+      const steps = Math.max(8, Math.ceil(spanLen / 3.5));
+      const railOff = spec.pavedW * 0.5 + 1.05;
+
+      const drawSideCurve = (side, strokeStyle, lineWidth) => {
+        ctx.beginPath();
+        for (let k = 0; k <= steps; k++) {
+          const t = tA + ((tB - tA) * k) / steps;
+          const p = quadPoint(n0, seg.ctrl, n1, t);
+          const n = quadNormal(n0, seg.ctrl, n1, t);
+          const x = p.x + n.x * side * railOff;
+          const y = p.y + n.y * side * railOff;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = strokeStyle;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = 'butt';
+        ctx.stroke();
+      };
+
+      // 1. Concrete bridge edge decks / parapets on BOTH sides
+      drawSideCurve(-1, '#cfd5d1', 2.2);
+      drawSideCurve(1, '#cfd5d1', 2.2);
+
+      // 2. Crisp steel/concrete bridge guardrails
+      drawSideCurve(-1, '#f3f6f4', 0.9);
+      drawSideCurve(1, '#f3f6f4', 0.9);
+
+      // 3. Structural bridge posts (tiang pagar jembatan) every ~6m along both sides
+      const postCount = Math.max(2, Math.floor(spanLen / 6.2));
+      for (let k = 0; k <= postCount; k++) {
+        const t = tA + ((tB - tA) * k) / postCount;
+        const p = quadPoint(n0, seg.ctrl, n1, t);
+        const n = quadNormal(n0, seg.ctrl, n1, t);
+        const tan = quadTangent(n0, seg.ctrl, n1, t);
+        const ang = Math.atan2(tan.y, tan.x);
+        const isEnd = k === 0 || k === postCount;
+
+        for (const side of [-1, 1]) {
+          const px = p.x + n.x * side * railOff;
+          const py = p.y + n.y * side * railOff;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(ang);
+          if (isEnd) {
+            // Sturdy concrete bridge abutment pillar + Indonesian red-white safety reflector
+            ctx.fillStyle = '#bcc3be';
+            ctx.fillRect(-1.8, -1.45, 3.6, 2.9);
+            ctx.strokeStyle = '#6c7570';
+            ctx.lineWidth = 0.4;
+            ctx.strokeRect(-1.8, -1.45, 3.6, 2.9);
+            ctx.fillStyle = '#e0483e';
+            ctx.fillRect(-0.9, -0.55, 1.8, 1.1);
+          } else {
+            ctx.fillStyle = '#8b9590';
+            ctx.fillRect(-0.7, -0.95, 1.4, 1.9);
+          }
+          ctx.restore();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawTrees(ctx, terrain, camera) {
     const bounds = camera.getVisibleBounds();
     const pad = 20;
-    const segs = Array.from(roadGraph.segments.values());
     const showDetail = camera.zoom > 0.65;
 
     for (let i = 0; i < terrain.trees.length; i++) {
+      if (this.clearedTreeSet.has(i)) continue;
       const t = terrain.trees[i];
       if (t.x < bounds.minX - pad || t.x > bounds.maxX + pad || t.y < bounds.minY - pad || t.y > bounds.maxY + pad) {
         continue;
       }
-
-      // Skip trees overlapping built roads
-      let blocked = false;
-      for (let j = 0; j < segs.length; j++) {
-        const s = segs[j];
-        const n0 = roadGraph.nodes.get(s.n0);
-        const n1 = roadGraph.nodes.get(s.n1);
-        if (!n0 || !n1) continue;
-        // Fast bbox check
-        const minX = Math.min(n0.x, n1.x, s.ctrl.x) - 24;
-        const maxX = Math.max(n0.x, n1.x, s.ctrl.x) + 24;
-        const minY = Math.min(n0.y, n1.y, s.ctrl.y) - 24;
-        const maxY = Math.max(n0.y, n1.y, s.ctrl.y) + 24;
-        if (t.x < minX || t.x > maxX || t.y < minY || t.y > maxY) continue;
-        const mid = quadPoint(n0, s.ctrl, n1, 0.5);
-        if (dist(t.x, t.y, mid.x, mid.y) < 18) {
-          blocked = true;
-          break;
-        }
-        const p25 = quadPoint(n0, s.ctrl, n1, 0.25);
-        const p75 = quadPoint(n0, s.ctrl, n1, 0.75);
-        if (dist(t.x, t.y, p25.x, p25.y) < 16 || dist(t.x, t.y, p75.x, p75.y) < 16) {
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) continue;
 
       if (showDetail) {
         // Soft shadow
