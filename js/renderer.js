@@ -3328,16 +3328,56 @@ export class GameRenderer {
 
     // Interactive Slip Road Smart Anchor Node Preview (ONLY visible while Slip tool is active!)
     if (tool === 'slip') {
+      const drawSlipCapsule = (x, y, text, accentColor = '#10b981') => {
+        ctx.save();
+        const fontSize = Math.max(5.8, 7.6 / camera.zoom);
+        ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const dotR = Math.max(1.5, 2.0 / camera.zoom);
+        const dotGap = Math.max(2.6, 3.6 / camera.zoom);
+        const padX = Math.max(4.4, 5.8 / camera.zoom);
+        const textW = ctx.measureText(text).width;
+        const w = padX * 2 + dotR * 2 + dotGap + textW;
+        const h = Math.max(9.5, 12.2 / camera.zoom);
+        const rx = x - w * 0.5;
+        const ry = y - h - 5.2 / camera.zoom;
+
+        // Sleek frosted dark capsule with subtle shadow & crisp border
+        ctx.shadowColor = 'rgba(10, 22, 18, 0.24)';
+        ctx.shadowBlur = 4 / camera.zoom;
+        ctx.shadowOffsetY = 1.2 / camera.zoom;
+        ctx.fillStyle = 'rgba(15, 28, 23, 0.86)';
+        this._roundRect(ctx, rx, ry, w, h, h * 0.5);
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = Math.max(0.7, 1.0 / camera.zoom);
+        ctx.stroke();
+
+        // Tiny glowing accent status dot inside left end of capsule
+        ctx.beginPath();
+        ctx.arc(rx + padX + dotR, ry + h * 0.5, dotR, 0, Math.PI * 2);
+        ctx.fillStyle = accentColor;
+        ctx.fill();
+
+        // Crisp compact label text
+        ctx.fillStyle = '#f4faf6';
+        ctx.fillText(text, rx + padX + dotR * 2 + dotGap, ry + h * 0.52);
+        ctx.restore();
+      };
+
       const drawAnchorNode = (anc, color, label, isGhost = false) => {
         if (!anc) return;
         ctx.save();
         // Outer glow ring snapped cleanly onto lane centerline
         ctx.beginPath();
-        ctx.arc(anc.x, anc.y, (isGhost ? 4.6 : 5.4) * invScale, 0, Math.PI * 2);
+        ctx.arc(anc.x, anc.y, (isGhost ? 4.2 : 5.0) * invScale, 0, Math.PI * 2);
         ctx.fillStyle = isGhost ? 'rgba(15, 28, 22, 0.35)' : color;
         ctx.fill();
         ctx.strokeStyle = isGhost ? color : '#ffffff';
-        ctx.lineWidth = 2.0 * invScale;
+        ctx.lineWidth = 1.8 * invScale;
         ctx.stroke();
 
         // Directional travel arrow inside Anchor Node showing exact lane flow
@@ -3345,7 +3385,7 @@ export class GameRenderer {
         ctx.translate(anc.x, anc.y);
         ctx.rotate(Math.atan2(anc.ty, anc.tx));
         ctx.fillStyle = isGhost ? color : '#ffffff';
-        const s = 2.6 * invScale;
+        const s = 2.4 * invScale;
         ctx.beginPath();
         ctx.moveTo(s, 0);
         ctx.lineTo(-s * 0.65, -s * 0.58);
@@ -3360,13 +3400,13 @@ export class GameRenderer {
         ctx.moveTo(anc.x, anc.y);
         ctx.lineTo(anc.rampX, anc.rampY);
         ctx.strokeStyle = color;
-        ctx.lineWidth = 1.4 * invScale;
+        ctx.lineWidth = 1.3 * invScale;
         ctx.setLineDash([2.2, 2.0]);
         ctx.stroke();
         ctx.setLineDash([]);
 
         if (label) {
-          drawPinLabel(anc.x, anc.y - 4 * invScale, label, color);
+          drawSlipCapsule(anc.x, anc.y - 3.2 * invScale, label, color);
         }
         ctx.restore();
       };
@@ -3463,25 +3503,25 @@ export class GameRenderer {
             ctx.restore();
           }
 
-          // Conflict reason pill at midpoint when invalid
+          // Conflict reason capsule at midpoint when invalid
           if (!isValid && val && val.reason) {
             const midPt = previewSg.rampPts[Math.floor(np * 0.5)];
-            drawPinLabel(midPt.x, midPt.y - 6 * invScale, `⚠ ${val.reason}`, '#c93338');
+            drawSlipCapsule(midPt.x, midPt.y - 5 * invScale, val.reason, '#ef4444');
           }
           ctx.restore();
         }
       }
 
-      // 3. Draw Start Anchor & Hover End Anchor
+      // 3. Draw Start Anchor & Hover End Anchor with compact modern capsules
       if (startAnc) {
-        drawAnchorNode(startAnc, '#10b981', 'AWAL SLIP', false);
+        drawAnchorNode(startAnc, '#10b981', 'Awal Slip', false);
         if (hoverAnc) {
           const isValid = !val || val.valid;
-          drawAnchorNode(hoverAnc, isValid ? '#0ea5e9' : '#e5484d', isValid ? 'AKHIR SLIP (KLIK)' : 'KONFLIK', true);
+          drawAnchorNode(hoverAnc, isValid ? '#38bdf8' : '#ef4444', isValid ? 'Akhir Slip' : 'Konflik', true);
         }
       } else if (hoverAnc) {
-        const roadLabel = (ROAD_TYPES[hoverAnc.type]?.name || 'Jalan').toUpperCase();
-        drawAnchorNode(hoverAnc, '#10b981', `ANCHOR · ${roadLabel} (${hoverAnc.laneCount}L)`, true);
+        const roadLabel = ROAD_TYPES[hoverAnc.type]?.name || 'Jalan';
+        drawAnchorNode(hoverAnc, '#10b981', `${roadLabel} · ${hoverAnc.laneCount}L`, true);
       }
       return;
     }

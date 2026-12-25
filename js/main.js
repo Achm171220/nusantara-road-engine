@@ -136,6 +136,8 @@ const el = {
   btnMoreMenu: document.getElementById('btn-more-menu'),
   moreMenuPop: document.getElementById('more-menu-pop'),
   btnClearRoads: document.getElementById('btn-clear-roads'),
+  btnResetVehicles: document.getElementById('btn-reset-vehicles'),
+  btnResetVehiclesHud: document.getElementById('btn-reset-vehicles-hud'),
 
   toolDock: document.getElementById('tool-dock'),
   modeTools: document.getElementById('mode-tools'),
@@ -808,6 +810,23 @@ function initGameUI() {
   };
   el.btnContours.addEventListener('click', toggleContours);
   if (el.btnContoursMobile) el.btnContoursMobile.addEventListener('click', toggleContours);
+
+  const resetAllVehicles = () => {
+    el.moreMenuPop.classList.add('hidden');
+    const prevCount = sim.vehicles.length;
+    sim.reset();
+    if (el.statVehicles) el.statVehicles.textContent = '0';
+    if (el.statSpeed) el.statSpeed.textContent = '0';
+    if (el.statCongestion) el.statCongestion.textContent = '0%';
+    showToast(
+      prevCount > 0
+        ? `${prevCount} kendaraan dihapus — arus lalu lintas direset`
+        : 'Tidak ada kendaraan aktif saat ini',
+      1700
+    );
+  };
+  if (el.btnResetVehicles) el.btnResetVehicles.addEventListener('click', resetAllVehicles);
+  if (el.btnResetVehiclesHud) el.btnResetVehiclesHud.addEventListener('click', resetAllVehicles);
 
   el.btnClearRoads.addEventListener('click', () => {
     el.moreMenuPop.classList.add('hidden');

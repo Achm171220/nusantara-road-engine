@@ -80,6 +80,8 @@ export class TrafficSimulation {
     for (const v of this.vehicles) this._releaseVehicle(v);
     this.vehicles = [];
     this.spawnTimer = 0;
+    this.congestionBySeg.clear();
+    this.spatialGrid.clear();
     this.stats.count = 0;
     this.stats.avgSpeedKmh = 0;
     this.stats.congestionPct = 0;
