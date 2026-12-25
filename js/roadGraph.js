@@ -157,10 +157,38 @@ export class RoadGraph {
       signalState: 'green', // 'green' | 'yellow' | 'allred'
       signalTimer: 0,
       roundaboutId: null,
+      leftTurnOnRed: true, // Belok Kiri Jalan Terus (khas Indonesia)
+      allowedTurns: { left: true, straight: true, right: true },
     };
     this.nodes.set(id, node);
     this.version++;
     return node;
+  }
+
+  upgradeSegment(segId, config = {}) {
+    const seg = this.segments.get(segId);
+    if (!seg || seg.isRoundabout) return false;
+    this.pushHistory();
+    const preset = ROAD_TYPES[config.type] || ROAD_TYPES[seg.type] || ROAD_TYPES.local;
+    const lanes = clamp(config.lanes ?? preset.defaultLanes, 1, 12);
+    const direction = config.direction ?? preset.defaultDir;
+    const laneDirs =
+      Array.isArray(config.laneDirs) && config.laneDirs.length === lanes
+        ? [...config.laneDirs]
+        : defaultLaneDirs(lanes, direction);
+
+    seg.type = preset.id;
+    seg.lanes = lanes;
+    seg.direction = direction;
+    seg.laneDirs = laneDirs;
+    seg.median = config.median ?? preset.median;
+    seg.sidewalk = config.sidewalk ?? preset.sidewalk;
+    seg.shoulder = config.shoulder ?? preset.shoulder;
+    seg.barrier = config.barrier ?? preset.barrier;
+    seg.busway = config.busway ?? preset.busway;
+    seg.speedLimit = config.speedLimit ?? preset.speedLimit;
+    this.version++;
+    return true;
   }
 
   getSegmentElevations(seg) {

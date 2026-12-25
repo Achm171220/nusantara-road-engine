@@ -103,6 +103,8 @@ const el = {
   modeTools: document.getElementById('mode-tools'),
   roadTypeStrip: document.getElementById('road-type-strip'),
   btnToggleProps: document.getElementById('btn-toggle-props'),
+  btnHeatmap: document.getElementById('btn-heatmap'),
+  btnParallel: document.getElementById('btn-parallel'),
   btnElevDown: document.getElementById('btn-elev-down'),
   btnElevUp: document.getElementById('btn-elev-up'),
   dockElevBadge: document.getElementById('dock-elev-badge'),
@@ -138,6 +140,8 @@ const el = {
   manualPhaseRow: document.getElementById('manual-phase-row'),
   manualPhaseChips: document.getElementById('manual-phase-chips'),
   btnNextPhase: document.getElementById('btn-next-phase'),
+  propNodeLtor: document.getElementById('prop-node-ltor'),
+  propNodeTurns: document.getElementById('prop-node-turns'),
   propNodeElev: document.getElementById('prop-node-elev'),
   btnDeleteNode: document.getElementById('btn-delete-node'),
 
@@ -178,9 +182,17 @@ function updateHistoryButtons() {
 function updateBuildHint() {
   const hints = {
     select: 'Klik jalan/simpul untuk edit · Tarik simpul untuk geser',
-    straight: uiState.buildStart ? 'Klik titik tujuan untuk membuat jalan · Esc batal' : 'Klik titik awal untuk menarik jalan lurus',
-    curve: uiState.curveStage === 0 ? 'Klik titik awal jalan lengkung' : uiState.curveStage === 1 ? 'Klik titik lengkungan (kontrol Bezier)' : 'Klik titik akhir jalan lengkung',
+    straight: uiState.buildStart
+      ? `Klik tujuan jalan${uiState.parallelMode ? ' kembar (2 arah)' : ''} · PgUp/PgDn atur elevasi · Esc batal`
+      : `Klik titik awal jalan lurus${uiState.parallelMode ? ' (Mode Paralel ×2)' : ''}`,
+    curve:
+      uiState.curveStage === 0
+        ? `Klik titik awal jalan lengkung${uiState.parallelMode ? ' (Mode Paralel ×2)' : ''}`
+        : uiState.curveStage === 1
+          ? 'Klik titik lengkungan (kontrol Bezier)'
+          : 'Klik titik akhir jalan lengkung · PgUp/PgDn atur elevasi',
     roundabout: 'Klik area peta untuk menempatkan bundaran',
+    upgrade: `Klik ruas jalan untuk upgrade ke ${(ROAD_TYPES[uiState.buildConfig.type]?.name || 'Jalan')} (${uiState.buildConfig.lanes} lajur)`,
     delete: 'Klik ruas jalan atau simpul untuk menghapus',
     pan: 'Tarik peta untuk menggeser kamera · Scroll untuk zoom',
   };
@@ -717,6 +729,49 @@ function initGameUI() {
   el.btnElevDown.addEventListener('click', () => setBuildElevation((uiState.buildConfig.elevation || 0) - 1));
   el.btnElevUp.addEventListener('click', () => setBuildElevation((uiState.buildConfig.elevation || 0) + 1));
 
+  if (el.btnHeatmap) {
+    el.btnHeatmap.addEventListener('click', () => {
+      uiState.showHeatmap = !uiState.showHeatmap;
+      el.btnHeatmap.classList.toggle('active', uiState.showHeatmap);
+      showToast(uiState.showHeatmap ? 'Peta Panas Kepadatan aktif (Hijau → Merah)' : 'Peta Panas Kepadatan nonaktif');
+    });
+  }
+  if (el.btnParallel) {
+    el.btnParallel.addEventListener('click', () => {
+      uiState.parallelMode = !uiState.parallelMode;
+      el.btnParallel.classList.toggle('active', uiState.parallelMode);
+      updateBuildHint();
+      showToast(uiState.parallelMode ? 'Mode Jalan Kembar / Paralel ×2 aktif' : 'Mode Jalan Tunggal');
+    });
+  }
+  if (el.propNodeLtor) {
+    el.propNodeLtor.addEventListener('change', () => {
+      const node = roadGraph.nodes.get(uiState.selectedNodeId);
+      if (!node) return;
+      node.leftTurnOnRed = el.propNodeLtor.checked;
+      showToast(node.leftTurnOnRed ? 'Belok Kiri Jalan Terus aktif' : 'Belok Kiri mengikuti lampu');
+    });
+  }
+  if (el.propNodeTurns) {
+    el.propNodeTurns.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const node = roadGraph.nodes.get(uiState.selectedNodeId);
+        if (!node) return;
+        if (!node.allowedTurns) node.allowedTurns = { left: true, straight: true, right: true };
+        const key = btn.dataset.turn;
+        node.allowedTurns[key] = !node.allowedTurns[key];
+        // Ensure at least one direction remains open
+        if (!node.allowedTurns.left && !node.allowedTurns.straight && !node.allowedTurns.right) {
+          node.allowedTurns[key] = true;
+          showToast('Minimal 1 arah belok harus aktif');
+          return;
+        }
+        rebuildLaneGraph();
+        syncPropsPanel();
+      });
+    });
+  }
+
   el.propNodeElev.querySelectorAll('button').forEach((btn) => {
     btn.addEventListener('click', () => {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
@@ -870,6 +925,15 @@ function syncPropsPanel() {
       });
     }
 
+    if (el.propNodeLtor) {
+      el.propNodeLtor.checked = node.leftTurnOnRed !== false;
+    }
+    if (el.propNodeTurns) {
+      const at = node.allowedTurns || { left: true, straight: true, right: true };
+      el.propNodeTurns.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('active', at[b.dataset.turn] !== false);
+      });
+    }
     el.propNodeElev.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.elev) === (node.elevation || 0)));
     return;
   }
@@ -1083,6 +1147,19 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     return;
   }
 
+  if (uiState.tool === 'upgrade') {
+    const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(12, 16 / camera.zoom));
+    if (segHit && !segHit.seg.isRoundabout) {
+      roadGraph.upgradeSegment(segHit.seg.id, { ...uiState.buildConfig });
+      rebuildLaneGraph();
+      const tName = ROAD_TYPES[uiState.buildConfig.type]?.name || uiState.buildConfig.type;
+      showToast(`Upgrade berhasil → ${tName} (${uiState.buildConfig.lanes} lajur)`);
+    } else if (segHit && segHit.seg.isRoundabout) {
+      showToast('Gunakan mode Edit untuk mengubah bundaran');
+    }
+    return;
+  }
+
   if (uiState.tool === 'delete') {
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(10, 14 / camera.zoom));
     if (segHit) {
@@ -1120,6 +1197,47 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     return fallbackElev;
   };
 
+  const commitParallelPair = (p0, ctrlPt, p1, startElev, endElev) => {
+    const singleLanes = Math.max(1, Math.min(6, uiState.buildConfig.lanes));
+    const baseCfg = {
+      ...uiState.buildConfig,
+      lanes: singleLanes,
+      direction: 'forward',
+      laneDirs: defaultLaneDirs(singleLanes, 'forward'),
+      median: false,
+    };
+    const singleSpec = computeRoadGeometrySpec(baseCfg);
+    const halfGap = singleSpec.totalW * 0.5 + 2.2;
+    const t0 = quadTangent(p0, ctrlPt, p1, 0);
+    const tM = quadTangent(p0, ctrlPt, p1, 0.5);
+    const t1 = quadTangent(p0, ctrlPt, p1, 1);
+    const n0 = { x: -t0.y, y: t0.x };
+    const nM = { x: -tM.y, y: tM.x };
+    const n1 = { x: -t1.y, y: t1.x };
+
+    roadGraph.pushHistory();
+    // Indonesia LHT: left side (-1 normal) goes forward, right side (+1 normal) goes reverse
+    const leftStart = roadGraph.findSnapPoint(p0.x - n0.x * halfGap, p0.y - n0.y * halfGap, 10, null, startElev);
+    const leftEnd = roadGraph.findSnapPoint(p1.x - n1.x * halfGap, p1.y - n1.y * halfGap, 10, null, endElev);
+    const ln0 = resolveSnapNode(leftStart, startElev);
+    const ln1 = resolveSnapNode(leftEnd, endElev);
+    const lCtrl = { x: ctrlPt.x - nM.x * halfGap, y: ctrlPt.y - nM.y * halfGap };
+    if (ln0 && ln1 && ln0.id !== ln1.id) {
+      roadGraph.insertSegmentWithIntersections(ln0.id, ln1.id, baseCfg, lCtrl);
+    }
+
+    const rightStart = roadGraph.findSnapPoint(p0.x + n0.x * halfGap, p0.y + n0.y * halfGap, 10, null, startElev);
+    const rightEnd = roadGraph.findSnapPoint(p1.x + n1.x * halfGap, p1.y + n1.y * halfGap, 10, null, endElev);
+    const rn0 = resolveSnapNode(rightStart, startElev);
+    const rn1 = resolveSnapNode(rightEnd, endElev);
+    const rCtrl = { x: ctrlPt.x + nM.x * halfGap, y: ctrlPt.y + nM.y * halfGap };
+    if (rn0 && rn1 && rn0.id !== rn1.id) {
+      roadGraph.insertSegmentWithIntersections(rn1.id, rn0.id, baseCfg, rCtrl);
+    }
+    rebuildLaneGraph();
+    showToast(`Jalan Kembar Paralel (${singleLanes}+${singleLanes} lajur) dibuat!`);
+  };
+
   if (uiState.tool === 'straight') {
     if (!uiState.buildStart) {
       const startElev = getSnapElevation(snap, elev);
@@ -1131,9 +1249,18 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         updateBuildHint();
         return;
       }
-      roadGraph.pushHistory();
       const startElev = uiState.buildStart.elevation ?? elev;
       const endElev = getSnapElevation(snap, elev);
+      if (uiState.parallelMode) {
+        const midCtrl = { x: (uiState.buildStart.x + snap.x) * 0.5, y: (uiState.buildStart.y + snap.y) * 0.5 };
+        commitParallelPair(uiState.buildStart, midCtrl, snap, startElev, endElev);
+        uiState.buildConfig.elevation = endElev;
+        syncDockElevation();
+        uiState.buildStart = { x: snap.x, y: snap.y, snap: { type: 'free', x: snap.x, y: snap.y }, elevation: endElev };
+        updateBuildHint();
+        return;
+      }
+      roadGraph.pushHistory();
       const n0 = resolveSnapNode(uiState.buildStart.snap, startElev);
       const n1 = resolveSnapNode(snap, endElev);
       if (n0 && n1 && n0.id !== n1.id) {
@@ -1165,23 +1292,30 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       uiState.curveStage = 2;
     } else {
       if (dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y) >= 8) {
-        roadGraph.pushHistory();
         const startElev = uiState.buildStart.elevation ?? elev;
         const endElev = getSnapElevation(snap, elev);
-        const n0 = resolveSnapNode(uiState.buildStart.snap, startElev);
-        const n1 = resolveSnapNode(snap, endElev);
-        if (n0 && n1 && n0.id !== n1.id) {
-          const added = roadGraph.insertSegmentWithIntersections(n0.id, n1.id, { ...uiState.buildConfig }, uiState.curveCtrl);
-          rebuildLaneGraph();
-          if (n0.elevation !== n1.elevation) {
-            showToast(`Ramp lengkung Lv ${n0.elevation > 0 ? '+' : ''}${n0.elevation} → ${n1.elevation > 0 ? '+' : ''}${n1.elevation} terbentuk!`);
-          } else if (added.length > 1) {
-            showToast(`+${added.length - 1} persimpangan terbentuk otomatis`);
+        if (uiState.parallelMode) {
+          commitParallelPair(uiState.buildStart, uiState.curveCtrl, snap, startElev, endElev);
+          uiState.buildConfig.elevation = endElev;
+          syncDockElevation();
+          uiState.buildStart = { x: snap.x, y: snap.y, snap: { type: 'free', x: snap.x, y: snap.y }, elevation: endElev };
+        } else {
+          roadGraph.pushHistory();
+          const n0 = resolveSnapNode(uiState.buildStart.snap, startElev);
+          const n1 = resolveSnapNode(snap, endElev);
+          if (n0 && n1 && n0.id !== n1.id) {
+            const added = roadGraph.insertSegmentWithIntersections(n0.id, n1.id, { ...uiState.buildConfig }, uiState.curveCtrl);
+            rebuildLaneGraph();
+            if (n0.elevation !== n1.elevation) {
+              showToast(`Ramp lengkung Lv ${n0.elevation > 0 ? '+' : ''}${n0.elevation} → ${n1.elevation > 0 ? '+' : ''}${n1.elevation} terbentuk!`);
+            } else if (added.length > 1) {
+              showToast(`+${added.length - 1} persimpangan terbentuk otomatis`);
+            }
           }
+          uiState.buildConfig.elevation = n1.elevation || 0;
+          syncDockElevation();
+          uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 }, elevation: n1.elevation || 0 };
         }
-        uiState.buildConfig.elevation = n1.elevation || 0;
-        syncDockElevation();
-        uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 }, elevation: n1.elevation || 0 };
       } else {
         uiState.buildStart = null;
       }
@@ -1335,7 +1469,17 @@ function initInput() {
     } else if (e.key === '1') setTool('straight');
     else if (e.key === '2') setTool('curve');
     else if (e.key === '3') setTool('roundabout');
-    else if (e.key.toLowerCase() === 'v') setTool('select');
+    else if (e.key.toLowerCase() === 'u') setTool('upgrade');
+    else if (e.key.toLowerCase() === 'k') {
+      uiState.parallelMode = !uiState.parallelMode;
+      if (el.btnParallel) el.btnParallel.classList.toggle('active', uiState.parallelMode);
+      updateBuildHint();
+      showToast(uiState.parallelMode ? 'Mode Jalan Kembar / Paralel ×2 aktif' : 'Mode Jalan Tunggal');
+    } else if (e.key.toLowerCase() === 'm') {
+      uiState.showHeatmap = !uiState.showHeatmap;
+      if (el.btnHeatmap) el.btnHeatmap.classList.toggle('active', uiState.showHeatmap);
+      showToast(uiState.showHeatmap ? 'Peta Panas Kepadatan aktif' : 'Peta Panas Kepadatan nonaktif');
+    } else if (e.key.toLowerCase() === 'v') setTool('select');
     else if (e.key.toLowerCase() === 'x') setTool('delete');
     else if (e.key.toLowerCase() === 'h') setTool('pan');
     else if (e.key.toLowerCase() === 'p') setPropsOpen(!uiState.propsOpen);

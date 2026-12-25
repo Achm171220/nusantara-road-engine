@@ -33,6 +33,7 @@ export class TrafficSimulation {
       avgSpeedKmh: 0,
       congestionPct: 0,
     };
+    this.congestionBySeg = new Map();
   }
 
   _acquireVehicle() {
@@ -109,7 +110,26 @@ export class TrafficSimulation {
     this.vehicles = kept;
   }
 
-  _pickNextConnector(lane, minTriggerS = 0) {
+  _assignODRoute(v, spawnLane) {
+    v.routeSegs = null;
+    v.routeIdx = 0;
+    if (!this.laneGraph.findFastestRoute || this.laneGraph.despawnLanes.size < 2) return;
+    // Collect candidate open destination lanes on different segments
+    const candidates = [];
+    for (const id of this.laneGraph.despawnLanes) {
+      const dl = this.laneGraph.lanes.get(id);
+      if (dl && dl.segId !== spawnLane.segId) candidates.push(dl);
+    }
+    if (candidates.length === 0) return;
+    const dest = candidates[Math.floor(Math.random() * candidates.length)];
+    const route = this.laneGraph.findFastestRoute(spawnLane, dest, this.congestionBySeg);
+    if (route && route.length >= 2) {
+      v.routeSegs = route;
+      v.routeIdx = 0;
+    }
+  }
+
+  _pickNextConnector(lane, minTriggerS = 0, v = null) {
     const conns = lane.outgoingConnectors;
     if (!conns || conns.length === 0) return null;
     const eligible = minTriggerS > 0
@@ -117,6 +137,24 @@ export class TrafficSimulation {
       : conns;
     const pool = eligible.length > 0 ? eligible : conns;
     if (pool.length === 1) return pool[0];
+
+    // Follow planned OD fastest-path route when available
+    if (v && v.routeSegs && v.routeIdx < v.routeSegs.length - 1) {
+      // Advance routeIdx if current lane matches a later planned segment
+      if (v.routeSegs[v.routeIdx] !== lane.segId) {
+        const foundIdx = v.routeSegs.indexOf(lane.segId, v.routeIdx);
+        if (foundIdx >= 0) v.routeIdx = foundIdx;
+      }
+      const nextWantedSeg = v.routeSegs[v.routeIdx + 1];
+      if (nextWantedSeg) {
+        const matching = pool.filter((c) => c.outSegId === nextWantedSeg);
+        if (matching.length > 0) {
+          // If entering a roundabout, still distribute evenly across all roundabout lanes!
+          return matching[Math.floor(Math.random() * matching.length)];
+        }
+      }
+    }
+
     // Distribute evenly across all roundabout entry lanes; prefer straight/ring continuation slightly elsewhere
     const allRbEntry = pool.every((c) => c.isRoundaboutEntry);
     if (allRbEntry) {
@@ -169,7 +207,8 @@ export class TrafficSimulation {
       v.spec = spec;
       v.color = spec.colors[Math.floor(Math.random() * spec.colors.length)];
       v.lane = lane;
-      v.nextConnector = this._pickNextConnector(lane);
+      this._assignODRoute(v, lane);
+      v.nextConnector = this._pickNextConnector(lane, 0, v);
       v.s = 0.5;
       v.desiredCruiseFactor = 0.86 + Math.random() * 0.24;
       v.speed = Math.min(lane.speedLimitMS, spec.maxSpeed * v.desiredCruiseFactor) * 0.65;
@@ -311,8 +350,17 @@ export class TrafficSimulation {
           v.nextConnector.fromTriggerS !== undefined ? v.nextConnector.fromTriggerS : lane.lut.length;
         const distToStop = triggerS - v.s - spec.length * 0.5;
         const sigColor = this.roadGraph.getApproachSignalColor(lane.toNode, lane.segId);
+        const junctionNode = this.roadGraph.nodes.get(lane.toNode);
+        // Belok Kiri Jalan Terus (Indonesia Left-Turn-On-Red): yield & proceed safely on red when turning left!
+        const canLeftTurnOnRed =
+          sigColor === 'red' &&
+          v.nextConnector.turnType === 'left' &&
+          !v.nextConnector.isRoundaboutMerge &&
+          junctionNode &&
+          junctionNode.leftTurnOnRed !== false;
         const signalBlocks =
           !v.nextConnector.isRoundaboutExit &&
+          !canLeftTurnOnRed &&
           (sigColor === 'red' ||
             sigColor === 'allred' ||
             (sigColor === 'yellow' && distToStop > Math.max(3.5, v.speed * 0.85)));
@@ -540,7 +588,7 @@ export class TrafficSimulation {
             const startOffset = v.lane.toStartS || 0;
             v.lane = outLane;
             v.s = Math.min(startOffset + overflow, Math.max(0.1, outLane.lut.length - 0.1));
-            v.nextConnector = this._pickNextConnector(outLane, v.s + 0.5);
+            v.nextConnector = this._pickNextConnector(outLane, v.s + 0.5, v);
             v.signal = 'none';
           } else {
             v.dead = true;
@@ -556,7 +604,7 @@ export class TrafficSimulation {
             v.dead = true;
             continue;
           }
-          const conn = this._pickNextConnector(v.lane);
+          const conn = this._pickNextConnector(v.lane, 0, v);
           if (conn) {
             v.lane = conn;
             v.s = Math.min(overflow, conn.lut.length * 0.5);
@@ -597,6 +645,36 @@ export class TrafficSimulation {
       }
     }
     this.vehicles.length = write;
+
+    // Update live smoothed per-segment congestion [0..1] for Traffic Heatmap & OD routing
+    const segStats = new Map();
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      const sid = v.lane && !v.lane.isConnector ? v.lane.segId : v.lane && v.lane.inSegId;
+      if (!sid) continue;
+      let st = segStats.get(sid);
+      if (!st) {
+        st = { count: 0, slow: 0 };
+        segStats.set(sid, st);
+      }
+      st.count++;
+      const limit = v.lane.speedLimitMS || 12;
+      if (v.speed < limit * 0.45) st.slow++;
+    }
+    const alpha = Math.min(1, dt * 2.5);
+    for (const seg of this.roadGraph.segments.values()) {
+      const st = segStats.get(seg.id);
+      const prev = this.congestionBySeg.get(seg.id) || 0;
+      let target = 0;
+      if (st && st.count > 0) {
+        const density = Math.min(1, st.count / Math.max(3, seg.lanes * 3.5));
+        const slowRatio = st.slow / st.count;
+        target = Math.min(1, density * 0.55 + slowRatio * 0.65);
+      }
+      const next = prev + (target - prev) * alpha;
+      if (next > 0.01) this.congestionBySeg.set(seg.id, next);
+      else this.congestionBySeg.delete(seg.id);
+    }
 
     const count = this.vehicles.length;
     this.stats.count = count;

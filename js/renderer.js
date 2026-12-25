@@ -541,7 +541,12 @@ export class GameRenderer {
     this._drawVehicles(ctx, sim.vehicles, 1, sim.time);
     this._drawTrafficLights(ctx, roadGraph, 1);
 
-    // 7b. Animated "poof!" puff & leaf particles where trees were just cleared by newly built roads
+    // 7b. Traffic Density Heatmap Overlay (Fase 3: Green -> Amber -> Red congestion diagnosis!)
+    if (uiState.showHeatmap) {
+      this._drawTrafficHeatmap(ctx, roadGraph, sim);
+    }
+
+    // 7c. Animated "poof!" puff & leaf particles where trees were just cleared by newly built roads
     this._drawPoofEffects(ctx);
 
     // 8. Node handles in Edit/Select mode
@@ -1886,6 +1891,10 @@ export class GameRenderer {
         ctx.strokeStyle = 'rgba(70, 204, 144, 0.36)';
         ctx.lineWidth = spec.totalW + 4;
         ctx.stroke();
+      } else if (uiState.hoverSegId === seg.id && uiState.tool === 'upgrade') {
+        ctx.strokeStyle = 'rgba(42, 184, 232, 0.52)';
+        ctx.lineWidth = spec.totalW + 4.5;
+        ctx.stroke();
       } else if (uiState.hoverSegId === seg.id && uiState.tool === 'delete') {
         ctx.strokeStyle = 'rgba(220, 65, 55, 0.45)';
         ctx.lineWidth = spec.totalW + 4;
@@ -2678,21 +2687,55 @@ export class GameRenderer {
       }
 
       ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(buildStart.x, buildStart.y);
-      ctx.quadraticCurveTo(ctrl.x, ctrl.y, end.x, end.y);
-      ctx.strokeStyle = 'rgba(29, 107, 76, 0.35)';
-      ctx.lineWidth = spec.totalW + 2;
-      ctx.stroke();
+      if (uiState.parallelMode) {
+        // Parallel Road Mode (Fase 2): preview TWO opposing one-way carriageways simultaneously!
+        const singleCfg = { ...buildConfig, direction: 'forward', median: false };
+        const singleSpec = computeRoadGeometrySpec(singleCfg);
+        const halfGap = singleSpec.totalW * 0.5 + 2.2;
+        const t0 = quadTangent(buildStart, ctrl, end, 0);
+        const tM = quadTangent(buildStart, ctrl, end, 0.5);
+        const t1 = quadTangent(buildStart, ctrl, end, 1);
+        const n0 = { x: -t0.y, y: t0.x };
+        const nM = { x: -tM.y, y: tM.x };
+        const n1 = { x: -t1.y, y: t1.x };
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(buildStart.x + n0.x * side * halfGap, buildStart.y + n0.y * side * halfGap);
+          ctx.quadraticCurveTo(
+            ctrl.x + nM.x * side * halfGap,
+            ctrl.y + nM.y * side * halfGap,
+            end.x + n1.x * side * halfGap,
+            end.y + n1.y * side * halfGap
+          );
+          ctx.strokeStyle = 'rgba(29, 107, 76, 0.32)';
+          ctx.lineWidth = singleSpec.totalW + 2;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(65, 74, 80, 0.85)';
+          ctx.lineWidth = singleSpec.pavedW;
+          ctx.stroke();
+          ctx.strokeStyle = '#32d988';
+          ctx.lineWidth = 0.65;
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(buildStart.x, buildStart.y);
+        ctx.quadraticCurveTo(ctrl.x, ctrl.y, end.x, end.y);
+        ctx.strokeStyle = 'rgba(29, 107, 76, 0.35)';
+        ctx.lineWidth = spec.totalW + 2;
+        ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(65, 74, 80, 0.85)';
-      ctx.lineWidth = spec.pavedW;
-      ctx.stroke();
+        ctx.strokeStyle = 'rgba(65, 74, 80, 0.85)';
+        ctx.lineWidth = spec.pavedW;
+        ctx.stroke();
 
-      ctx.strokeStyle = '#f5c451';
-      ctx.lineWidth = 0.65;
-      ctx.setLineDash([4, 4]);
-      ctx.stroke();
+        ctx.strokeStyle = '#f5c451';
+        ctx.lineWidth = 0.65;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+      }
 
       // Live elevation-aware auto-intersection crossing preview indicators!
       const startElev = buildStart.elevation ?? (buildStart.node ? (buildStart.node.elevation || 0) : (buildConfig.elevation || 0));
@@ -2752,7 +2795,7 @@ export class GameRenderer {
         drawPinLabel(end.x, end.y, endTag, '#2c6fb8');
       }
 
-      // Distance, angle & live elevation/slope gradient tooltip in world space
+      // Distance, angle, parallel & live elevation/slope gradient tooltip in world space
       const len = Math.max(1, Math.round(dist(buildStart.x, buildStart.y, end.x, end.y)));
       const angDeg = Math.round((Math.atan2(end.y - buildStart.y, end.x - buildStart.x) * 180) / Math.PI);
       const mid = quadPoint(buildStart, ctrl, end, 0.5);
@@ -2766,12 +2809,13 @@ export class GameRenderer {
       } else if (endElev !== 0) {
         elevInfo = ` · Lv ${endElev > 0 ? '+' : ''}${endElev}`;
       }
+      const parInfo = uiState.parallelMode ? ' · PARALEL ×2' : '';
       ctx.font = `600 ${Math.max(10, 12 / camera.zoom)}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
       ctx.fillStyle = isSteep ? 'rgba(166, 46, 36, 0.92)' : 'rgba(18, 36, 28, 0.88)';
       const xInfo = previewHits.length > 0 ? ` · +${previewHits.length} simpang` : '';
       const angInfo = snappedAngleDeg !== null && snappedAngleDeg !== undefined ? ` · ${snappedAngleDeg}° ✓` : ` · ${angDeg}°`;
-      const label = `${len} m${angInfo}${elevInfo}${xInfo}`;
+      const label = `${len} m${angInfo}${elevInfo}${parInfo}${xInfo}`;
       const tw = ctx.measureText(label).width + 14;
       const th = Math.max(14, 18 / camera.zoom);
       ctx.fillRect(mid.x - tw * 0.5, mid.y - th - 6 / camera.zoom, tw, th);
@@ -2780,5 +2824,54 @@ export class GameRenderer {
 
       ctx.restore();
     }
+  }
+
+  _drawTrafficHeatmap(ctx, roadGraph, sim) {
+    const congMap = sim && sim.congestionBySeg ? sim.congestionBySeg : null;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (const seg of roadGraph.segments.values()) {
+      const n0 = roadGraph.nodes.get(seg.n0);
+      const n1 = roadGraph.nodes.get(seg.n1);
+      if (!n0 || !n1) continue;
+      const spec = computeRoadGeometrySpec(seg);
+      const c = congMap ? (congMap.get(seg.id) || 0) : 0;
+
+      // Smooth Trafficity / CS2 color ramp: Green (lancar) -> Amber (padat) -> Red (macet)
+      let color;
+      if (c < 0.28) color = 'rgba(34, 197, 94, 0.44)';
+      else if (c < 0.58) color = 'rgba(245, 158, 11, 0.58)';
+      else color = 'rgba(239, 68, 68, 0.72)';
+
+      ctx.beginPath();
+      ctx.moveTo(n0.x, n0.y);
+      ctx.quadraticCurveTo(seg.ctrl.x, seg.ctrl.y, n1.x, n1.y);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = spec.carriagewayW + 2.2;
+      ctx.stroke();
+    }
+
+    // Highlight congested bottleneck junctions with a crisp warning halo
+    if (congMap) {
+      for (const node of roadGraph.nodes.values()) {
+        const segs = roadGraph.getNodeSegments(node.id);
+        if (segs.length < 3) continue;
+        let maxC = 0;
+        for (const s of segs) {
+          const val = congMap.get(s.id) || 0;
+          if (val > maxC) maxC = val;
+        }
+        if (maxC >= 0.55) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, 13, 0, Math.PI * 2);
+          ctx.strokeStyle = maxC >= 0.75 ? 'rgba(239, 68, 68, 0.85)' : 'rgba(245, 158, 11, 0.82)';
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
   }
 }

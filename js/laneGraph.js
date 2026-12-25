@@ -319,14 +319,31 @@ export class LaneGraph {
           const lut = buildCurveLUT(pts);
           if (lut.length < 0.2) continue;
 
-          // Determine turn direction for blinking turn signals (in Canvas y-down coords)
+          // Determine turn direction for blinking turn signals & Trafficity turn permissions
           const turnAngle = angleDiff(endS.angle, startS.angle);
           let turnSignal = 'none';
+          let turnType = 'straight';
           if (isRbExit) {
             turnSignal = 'left'; // Left indicator when exiting a clockwise Indonesian roundabout
+            turnType = 'left';
           } else if (!isRbLink && !isRbEntry) {
-            if (turnAngle < -0.38) turnSignal = 'left';
-            else if (turnAngle > 0.38) turnSignal = 'right';
+            if (turnAngle < -0.38) {
+              turnSignal = 'left';
+              turnType = 'left';
+            } else if (turnAngle > 0.38) {
+              turnSignal = 'right';
+              turnType = 'right';
+            }
+          }
+
+          // Respect junction turn permissions (unless roundabout or degree-2 bend)
+          const allowedTurns = node.allowedTurns;
+          const isJunction = !node.roundaboutId && outBySeg.size >= 2;
+          if (isJunction && allowedTurns && allowedTurns[turnType] === false) {
+            // Only suppress if at least one other turn is allowed
+            if (allowedTurns.left || allowedTurns.straight || allowedTurns.right) {
+              continue;
+            }
           }
 
           const maxRL = Math.max(inLane.renderLayer || 0, outLane.renderLayer || 0);
@@ -358,6 +375,7 @@ export class LaneGraph {
               isRbLink ? 10.5 : isRbMerge ? 9.8 : turnSignal === 'none' ? 16 : 9.2
             ),
             turnSignal,
+            turnType,
             lut,
           };
 
@@ -368,6 +386,91 @@ export class LaneGraph {
     }
 
     this.builtVersion = roadGraph.version;
+  }
+
+  /**
+   * Compute fastest Origin-Destination route (array of segIds) from startLane to a destination
+   * open dead-end using travel-time Dijkstra weighted by speedLimitMS and live congestion!
+   * Makes highways, flyovers, bypasses & roundabouts genuinely draw traffic off jammed local roads.
+   */
+  findFastestRoute(startLane, targetDespawnLane, congestionBySeg = null) {
+    if (!startLane || !targetDespawnLane) return null;
+    if (startLane.segId === targetDespawnLane.segId && startLane.dir === targetDespawnLane.dir) {
+      return [startLane.segId];
+    }
+
+    const startKey = `${startLane.segId}_${startLane.dir}`;
+    const goalKey = `${targetDespawnLane.segId}_${targetDespawnLane.dir}`;
+
+    // Lightweight Dijkstra over directed segment groups (typically < 150 nodes -> < 0.08ms)
+    const distMap = new Map();
+    const prevMap = new Map();
+    const visited = new Set();
+    const pq = [{ key: startKey, lane: startLane, cost: 0 }];
+    distMap.set(startKey, 0);
+
+    let found = false;
+    let guard = 0;
+    while (pq.length > 0 && guard < 220) {
+      guard++;
+      // Pop minimum cost entry
+      let bestIdx = 0;
+      for (let i = 1; i < pq.length; i++) {
+        if (pq[i].cost < pq[bestIdx].cost) bestIdx = i;
+      }
+      const cur = pq[bestIdx];
+      pq[bestIdx] = pq[pq.length - 1];
+      pq.pop();
+
+      if (visited.has(cur.key)) continue;
+      visited.add(cur.key);
+
+      if (cur.key === goalKey) {
+        found = true;
+        break;
+      }
+
+      // Gather all unique outgoing directed segments reachable from cur's segment group
+      const group = this.segmentLanes.get(cur.lane.segId);
+      const parallelLanes = group ? (cur.lane.dir > 0 ? group.fwd : group.rev) : [cur.lane];
+      const seenNext = new Set();
+
+      for (const pl of parallelLanes) {
+        for (const conn of pl.outgoingConnectors) {
+          const nextLane = this.lanes.get(conn.toLaneId);
+          if (!nextLane) continue;
+          const nKey = `${nextLane.segId}_${nextLane.dir}`;
+          if (seenNext.has(nKey) || visited.has(nKey)) continue;
+          seenNext.add(nKey);
+
+          const cong = congestionBySeg ? (congestionBySeg.get(nextLane.segId) || 0) : 0;
+          const speedFactor = Math.max(4, nextLane.speedLimitMS || 12);
+          // Travel time in seconds + congestion penalty (congested local streets cost up to 3.4x more!)
+          const edgeCost = (nextLane.lut.length / speedFactor) * (1 + cong * 2.4) + (conn.isRoundaboutLink ? 0.3 : 1.0);
+          const nextCost = cur.cost + edgeCost;
+          if (nextCost < (distMap.get(nKey) ?? Infinity)) {
+            distMap.set(nKey, nextCost);
+            prevMap.set(nKey, { prevKey: cur.key, segId: nextLane.segId });
+            pq.push({ key: nKey, lane: nextLane, cost: nextCost });
+          }
+        }
+      }
+    }
+
+    if (!found) return null;
+    const segPath = [];
+    let k = goalKey;
+    let steps = 0;
+    while (k && k !== startKey && steps < 180) {
+      const info = prevMap.get(k);
+      if (!info) break;
+      segPath.push(info.segId);
+      k = info.prevKey;
+      steps++;
+    }
+    segPath.push(startLane.segId);
+    segPath.reverse();
+    return segPath;
   }
 
   /**
