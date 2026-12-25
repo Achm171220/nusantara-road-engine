@@ -15,22 +15,126 @@
   <!-- Full-Viewport Game Canvas -->
   <canvas id="game-canvas" aria-label="Area permainan Nusantara Road Engine"></canvas>
 
-  <!-- Region Selection Screen (Pilih Wilayah) -->
+  <!-- Smooth Multi-Layer Parallax Backdrop (Active ONLY on Loading & Start Screen — Gameplay remains 0% parallax!) -->
+  <div id="parallax-stage" class="parallax-stage" aria-hidden="true">
+    <div class="px-sky"></div>
+    <div class="px-sun-glow" data-depth="0.08"></div>
+
+    <!-- Layer 1: Distant Nusantara Mountain Range -->
+    <div class="px-layer px-mountains-far" data-depth="0.16">
+      <svg viewBox="0 0 1440 420" preserveAspectRatio="none">
+        <path d="M0,420 L0,255 Q130,170 250,225 Q390,125 560,210 Q710,95 880,195 Q1040,120 1210,188 Q1330,150 1440,210 L1440,420 Z" fill="rgba(22, 74, 55, 0.42)" />
+        <path d="M0,420 L0,295 Q180,220 350,275 Q520,175 720,255 Q910,165 1110,250 Q1280,200 1440,260 L1440,420 Z" fill="rgba(18, 62, 46, 0.56)" />
+      </svg>
+    </div>
+
+    <!-- Layer 2: Topographic Contour Lines & Rolling Green Hills -->
+    <div class="px-layer px-contours" data-depth="0.32">
+      <svg viewBox="0 0 1440 600" preserveAspectRatio="none">
+        <g fill="none" stroke="rgba(148, 226, 184, 0.16)" stroke-width="1.4">
+          <path d="M-80,140 Q260,60 540,170 T1120,130 T1520,180" />
+          <path d="M-80,210 Q300,130 590,235 T1160,195 T1520,240" />
+          <path d="M-80,285 Q340,205 640,305 T1200,265 T1520,310" />
+          <path d="M-80,365 Q380,290 690,380 T1240,340 T1520,385" />
+          <ellipse cx="260" cy="460" rx="220" ry="72" />
+          <ellipse cx="260" cy="460" rx="145" ry="44" />
+          <ellipse cx="1160" cy="440" rx="240" ry="78" />
+          <ellipse cx="1160" cy="440" rx="155" ry="48" />
+        </g>
+        <path d="M0,600 L0,430 Q230,360 470,425 Q760,350 1040,420 Q1260,375 1440,415 L1440,600 Z" fill="rgba(26, 94, 67, 0.34)" />
+      </svg>
+    </div>
+
+    <!-- Layer 3: Stylized Flowing Nusantara Highway Ribbons & Animated Traffic Trails -->
+    <div class="px-layer px-roads" data-depth="0.56">
+      <svg viewBox="0 0 1440 720" preserveAspectRatio="none">
+        <!-- Main Sweeping Highway Curve -->
+        <path d="M-60,620 C240,520 420,410 720,450 C1020,490 1210,330 1500,250" fill="none" stroke="rgba(16, 36, 28, 0.52)" stroke-width="26" stroke-linecap="round" />
+        <path d="M-60,620 C240,520 420,410 720,450 C1020,490 1210,330 1500,250" fill="none" stroke="rgba(245, 198, 48, 0.55)" stroke-width="2.2" stroke-dasharray="14 14" class="px-dash-flow" />
+        <!-- Secondary Interchange Ribbon -->
+        <path d="M-40,360 C280,390 480,550 860,570 C1140,585 1310,500 1500,530" fill="none" stroke="rgba(16, 36, 28, 0.38)" stroke-width="16" stroke-linecap="round" />
+        <path d="M-40,360 C280,390 480,550 860,570 C1140,585 1310,500 1500,530" fill="none" stroke="rgba(235, 245, 238, 0.42)" stroke-width="1.6" stroke-dasharray="10 12" class="px-dash-flow-rev" />
+        <!-- Glowing Traffic Light Nodes -->
+        <circle cx="720" cy="450" r="5" fill="#46e09c" opacity="0.65" />
+        <circle cx="465" cy="465" r="4" fill="#f5c630" opacity="0.6" />
+        <circle cx="1140" cy="365" r="4.5" fill="#46e09c" opacity="0.6" />
+      </svg>
+    </div>
+
+    <!-- Layer 4: Subtle Floating Ambient Firefly / Morning Mist Orbs -->
+    <div class="px-layer px-orbs" data-depth="0.82">
+      <span class="px-orb orb-1"></span>
+      <span class="px-orb orb-2"></span>
+      <span class="px-orb orb-3"></span>
+      <span class="px-orb orb-4"></span>
+    </div>
+  </div>
+
+  <!-- Modern Nusantara Splash & Map Loading Screen -->
+  <section id="splash-loader" class="splash-loader" aria-label="Memuat Nusantara Road Engine" aria-live="polite">
+    <div class="splash-card">
+      <div class="splash-emblem" aria-hidden="true">
+        <div class="splash-ring"></div>
+        <svg viewBox="0 0 64 64" width="54" height="54" fill="none">
+          <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#splashBgGrad)" />
+          <path d="M18 50 C18 35 46 29 46 14" stroke="#eef5f0" stroke-width="6.5" stroke-linecap="round" class="emblem-road" />
+          <path d="M18 50 C18 35 46 29 46 14" stroke="#f5c630" stroke-width="2.1" stroke-dasharray="5 5" stroke-linecap="round" class="emblem-dash" />
+          <circle cx="46" cy="14" r="4.5" fill="#4ae3a0" />
+          <defs>
+            <linearGradient id="splashBgGrad" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#194d38" />
+              <stop offset="1" stop-color="#0d291e" />
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
+
+      <div class="splash-badge">2D ROAD &amp; TRAFFIC SANDBOX</div>
+      <h1 class="splash-title">NUSANTARA <span>ROAD ENGINE</span></h1>
+      <p id="splash-subtitle" class="splash-subtitle">Menyiapkan peta geografis &amp; mesin lalu lintas...</p>
+
+      <div class="splash-progress-wrap">
+        <div class="splash-progress-track">
+          <div id="splash-progress-bar" class="splash-progress-bar" style="width: 12%"></div>
+        </div>
+        <div class="splash-progress-meta">
+          <span id="splash-status-text">Memuat komponen inti...</span>
+          <span id="splash-pct" class="splash-pct">12%</span>
+        </div>
+      </div>
+
+      <div id="splash-tip" class="splash-tip">
+        <span class="tip-dot" aria-hidden="true"></span>
+        <span>Tip: Gunakan lajur paling kiri untuk Belok Kiri Langsung tanpa terhambat lampu merah.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Modern Fresh Region Selection Screen (Halaman Awal / Pilih Wilayah) -->
   <section id="region-overlay" class="region-overlay" aria-label="Pilih Wilayah">
     <div class="region-card">
       <header class="region-header">
         <div class="brand-row">
           <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
-              <rect x="2" y="2" width="24" height="24" rx="7" fill="#17382b" />
-              <path d="M9 23C9 17 19 11 19 5" stroke="#e9efe9" stroke-width="2.6" stroke-linecap="round" />
-              <path d="M9 23C9 17 19 11 19 5" stroke="#f5c451" stroke-width="1" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
-              <circle cx="19" cy="5" r="2.2" fill="#46c28b" />
+            <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
+              <rect x="2" y="2" width="24" height="24" rx="7" fill="url(#hdrGrad)" />
+              <path d="M9 23C9 17 19 11 19 5" stroke="#eef5f0" stroke-width="2.6" stroke-linecap="round" />
+              <path d="M9 23C9 17 19 11 19 5" stroke="#f5c630" stroke-width="1.1" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
+              <circle cx="19" cy="5" r="2.2" fill="#4ae3a0" />
+              <defs>
+                <linearGradient id="hdrGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#1e5c42" />
+                  <stop offset="1" stop-color="#113224" />
+                </linearGradient>
+              </defs>
             </svg>
           </div>
-          <div>
-            <h1>NUSANTARA ROAD ENGINE</h1>
-            <p class="subtitle">Simulasi Pembangunan Jalan &amp; Lalu Lintas di Peta Nyata Indonesia</p>
+          <div class="brand-copy">
+            <div class="brand-title-row">
+              <h1>NUSANTARA ROAD ENGINE</h1>
+              <span class="hero-pill">OSM Live Terrain</span>
+            </div>
+            <p class="subtitle">Rancang jaringan jalan bebas, simpang cerdas, bundaran Jakarta &amp; simulasi lalu lintas di peta nyata Indonesia</p>
           </div>
         </div>
         <button id="btn-close-region" class="icon-btn hidden" title="Kembali ke permainan" aria-label="Kembali ke permainan">
@@ -43,7 +147,10 @@
           <div class="search-group">
             <label for="region-search" class="field-label">Cari Kota, Kabupaten, atau Kecamatan</label>
             <div class="search-row">
-              <input id="region-search" type="text" placeholder="Contoh: Ubud, Bandung, Yogyakarta, Surabaya..." autocomplete="off" />
+              <div class="search-input-wrap">
+                <svg class="search-ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg>
+                <input id="region-search" type="text" placeholder="Contoh: Jakarta Selatan, Ubud, Bandung, Yogyakarta..." autocomplete="off" />
+              </div>
               <button id="btn-search-region" class="btn btn-primary" type="button">Cari</button>
             </div>
             <div id="search-results" class="search-results hidden" role="listbox" aria-label="Hasil pencarian lokasi"></div>
@@ -69,13 +176,16 @@
             </div>
           </div>
 
-          <div class="osm-note">
-            <strong>Mode Lahan Kosong OSM:</strong> Memuat bentang alam asli OpenStreetMap (garis pantai, sungai, danau, sawah, hutan, taman &amp; kontur DEM). <span>Seluruh jalan bawaan dihilangkan total.</span>
+          <div class="feature-highlights" aria-label="Fitur utama">
+            <span class="feat-pill"><i class="feat-dot"></i>0% Jalan Bawaan</span>
+            <span class="feat-pill"><i class="feat-dot"></i>Sungai, Sawah &amp; Bukit OSM</span>
+            <span class="feat-pill"><i class="feat-dot"></i>Flyover &amp; Bundaran</span>
           </div>
 
           <div class="region-actions">
-            <button id="btn-load-region" class="btn btn-primary btn-lg" type="button">
-              Mulai Bangun di Wilayah Ini
+            <button id="btn-load-region" class="btn btn-primary btn-lg btn-glow" type="button">
+              <span>Mulai Bangun di Wilayah Ini</span>
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
             </button>
             <button id="btn-continue-saved" class="btn btn-secondary hidden" type="button">
               Lanjutkan Simpanan

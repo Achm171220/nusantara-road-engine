@@ -65,6 +65,14 @@ let toastTimer = null;
 
 // ==================== DOM References ====================
 const el = {
+  parallaxStage: document.getElementById('parallax-stage'),
+  splashLoader: document.getElementById('splash-loader'),
+  splashSubtitle: document.getElementById('splash-subtitle'),
+  splashProgressBar: document.getElementById('splash-progress-bar'),
+  splashStatusText: document.getElementById('splash-status-text'),
+  splashPct: document.getElementById('splash-pct'),
+  splashTip: document.getElementById('splash-tip'),
+
   regionOverlay: document.getElementById('region-overlay'),
   btnCloseRegion: document.getElementById('btn-close-region'),
   regionSearch: document.getElementById('region-search'),
@@ -414,6 +422,7 @@ function initRegionUI() {
   el.btnContinueSaved.addEventListener('click', () => restoreSavedGame());
   el.btnCloseRegion.addEventListener('click', () => {
     el.regionOverlay.classList.add('hidden');
+    setParallaxActive(false);
   });
 
   drawPickerMap();
@@ -422,13 +431,28 @@ function initRegionUI() {
 async function enterGameWithRegion(region, existingGraph = null, savedCamera = null) {
   el.loadingStatus.classList.remove('hidden');
   el.btnLoadRegion.disabled = true;
+  showSplash(
+    `Memuat ${region.name || 'Wilayah Pilihan'}`,
+    'Mengunduh bentang alam asli OpenStreetMap (0% jalan bawaan)...',
+    18
+  );
+
+  let fakePct = 22;
+  const pctTimer = setInterval(() => {
+    fakePct = Math.min(86, fakePct + 6);
+    updateSplash(fakePct);
+  }, 320);
 
   const terrain = await loadRegionTerrain(
     { ...region, size: Number(el.areaSizeSelect.value) || region.size || 2400 },
     (msg) => {
       el.loadingText.textContent = msg;
+      fakePct = Math.min(90, Math.max(fakePct + 8, 45));
+      updateSplash(fakePct, msg);
     }
   );
+  clearInterval(pctTimer);
+  updateSplash(95, 'Membangun kontur medan & vegetasi Nusantara...');
 
   currentTerrain = terrain;
   renderer.invalidateTerrain();
@@ -444,6 +468,8 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
 
   if (savedCamera) camera.fromJSON(savedCamera);
   else camera.fitWorld(true);
+
+  updateSplash(100, `Siap membangun di ${terrain.regionName}!`);
 
   el.hudRegionName.textContent = terrain.regionName;
   el.regionOverlay.classList.add('hidden');
@@ -461,6 +487,11 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   isInGame = true;
   syncPropsPanel();
   updateBuildHint();
+
+  setTimeout(() => {
+    hideSplash();
+    setParallaxActive(false);
+  }, 240);
   showToast(`Wilayah dimuat: ${terrain.regionName} (${terrain.source})`);
 }
 
@@ -514,6 +545,7 @@ function initGameUI() {
   // Top HUD actions
   el.btnOpenRegion.addEventListener('click', () => {
     el.moreMenuPop.classList.add('hidden');
+    setParallaxActive(true);
     el.regionOverlay.classList.remove('hidden');
     drawPickerMap();
   });
@@ -1571,9 +1603,113 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
+// ==================== Smooth Intro Parallax & Modern Splash Loader ====================
+// Note: Parallax runs ONLY on Loading & Region Selection screens; 2D gameplay map has 0% parallax.
+const SPLASH_TIPS = [
+  'Tip: Gunakan lajur paling kiri untuk Belok Kiri Langsung tanpa terhambat lampu merah.',
+  'Tip: Tekan tombol Paralel (K) untuk membangun jalan kembar atau jalan tol 2 arah sekaligus.',
+  'Tip: Atur elevasi (-2 s/d +2) untuk membuat flyover, simpang susun, dan underpass mulus.',
+  'Tip: Klik persimpangan dengan tool Edit untuk mengatur lampu lalu lintas otomatis atau manual.',
+  'Tip: Aktifkan Peta Panas (M) untuk memantau titik kemacetan secara real-time.',
+];
+
+let parallaxActive = true;
+let parallaxRafId = null;
+const pxState = { targetX: 0, targetY: 0, curX: 0, curY: 0 };
+const pxLayers = el.parallaxStage ? Array.from(el.parallaxStage.querySelectorAll('[data-depth]')) : [];
+
+function onParallaxPointer(e) {
+  if (!parallaxActive) return;
+  const cx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+  const cy = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+  pxState.targetX = cx;
+  pxState.targetY = cy;
+}
+
+window.addEventListener('pointermove', onParallaxPointer, { passive: true });
+
+function tickParallax(now) {
+  if (!parallaxActive) {
+    parallaxRafId = null;
+    return;
+  }
+  const t = now * 0.00045;
+  // Gentle autonomous breathing drift so mobile/touch devices also enjoy silky smooth parallax
+  const driftX = Math.sin(t) * 0.28 + Math.cos(t * 0.6) * 0.14;
+  const driftY = Math.cos(t * 0.85) * 0.22;
+  const goalX = pxState.targetX * 0.85 + driftX;
+  const goalY = pxState.targetY * 0.85 + driftY;
+
+  pxState.curX += (goalX - pxState.curX) * 0.06;
+  pxState.curY += (goalY - pxState.curY) * 0.06;
+
+  for (let i = 0; i < pxLayers.length; i++) {
+    const layer = pxLayers[i];
+    const depth = parseFloat(layer.dataset.depth || '0.2');
+    const tx = (-pxState.curX * depth * 36).toFixed(2);
+    const ty = (-pxState.curY * depth * 22).toFixed(2);
+    layer.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+  }
+
+  parallaxRafId = requestAnimationFrame(tickParallax);
+}
+
+function setParallaxActive(active) {
+  parallaxActive = Boolean(active);
+  if (el.parallaxStage) {
+    el.parallaxStage.classList.toggle('hidden-stage', !parallaxActive);
+  }
+  if (parallaxActive && !parallaxRafId) {
+    parallaxRafId = requestAnimationFrame(tickParallax);
+  }
+}
+
+function showSplash(titleMsg, statusMsg, pct = 15) {
+  if (!el.splashLoader) return;
+  el.splashLoader.classList.remove('hidden', 'fade-out');
+  if (el.splashSubtitle && titleMsg) el.splashSubtitle.textContent = titleMsg;
+  if (el.splashTip) {
+    const tipText = SPLASH_TIPS[Math.floor(Math.random() * SPLASH_TIPS.length)];
+    const span = el.splashTip.querySelector('span:last-child');
+    if (span) span.textContent = tipText;
+  }
+  updateSplash(pct, statusMsg);
+}
+
+function updateSplash(pct, statusMsg = null) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  if (el.splashProgressBar) el.splashProgressBar.style.width = `${clamped}%`;
+  if (el.splashPct) el.splashPct.textContent = `${clamped}%`;
+  if (statusMsg && el.splashStatusText) el.splashStatusText.textContent = statusMsg;
+}
+
+function hideSplash() {
+  if (!el.splashLoader) return;
+  el.splashLoader.classList.add('fade-out');
+  setTimeout(() => {
+    if (el.splashLoader.classList.contains('fade-out')) {
+      el.splashLoader.classList.add('hidden');
+    }
+  }, 460);
+}
+
+function runBootSplash() {
+  setParallaxActive(true);
+  showSplash(
+    'Menyiapkan peta geografis Nusantara & mesin lalu lintas...',
+    'Memuat modul geometri & simulasi...',
+    20
+  );
+  setTimeout(() => updateSplash(56, 'Menyiapkan pemilih wilayah OpenStreetMap...'), 260);
+  setTimeout(() => updateSplash(88, 'Menyelaraskan antarmuka responsif...'), 560);
+  setTimeout(() => updateSplash(100, 'Siap memilih wilayah!'), 820);
+  setTimeout(() => hideSplash(), 1020);
+}
+
 // ==================== Boot ====================
 resize();
 initRegionUI();
 initGameUI();
 initInput();
+runBootSplash();
 requestAnimationFrame(loop);
