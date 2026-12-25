@@ -544,7 +544,14 @@
         <button type="button" class="road-chip zone-chip" data-zone="commercial"><i class="zdot zdot-c"></i>Komersil</button>
         <button type="button" class="road-chip zone-chip" data-zone="industrial"><i class="zdot zdot-i"></i>Industri</button>
         <button type="button" class="road-chip zone-chip" data-zone="park"><i class="zdot zdot-p"></i>Taman</button>
-        <button type="button" class="road-chip zone-chip" data-zone="erase"><i class="zdot zdot-x"></i>Hapus Zona</button>
+        <button type="button" class="road-chip zone-chip" data-zone="erase"><i class="zdot zdot-x"></i>Hapus</button>
+        <span class="zone-strip-sep" aria-hidden="true"></span>
+        <button type="button" class="road-chip zone-shape-chip active" data-zshape="rect" title="Tarik area persegi">Kotak</button>
+        <button type="button" class="road-chip zone-shape-chip" data-zshape="polygon" title="Klik titik-titik bebas membentuk poligon">Poligon</button>
+        <span class="zone-strip-sep" aria-hidden="true"></span>
+        <button type="button" class="road-chip zone-density-chip" data-zdensity="low" title="Kepadatan Rendah">Rendah</button>
+        <button type="button" class="road-chip zone-density-chip active" data-zdensity="medium" title="Kepadatan Sedang">Sedang</button>
+        <button type="button" class="road-chip zone-density-chip" data-zdensity="high" title="Kepadatan Tinggi">Tinggi</button>
       </div>
     </div>
   </nav>
@@ -654,6 +661,53 @@
           </div>
         </div>
         <p class="prop-help">Ketuk peta untuk menempatkan bundaran. Bisa diletakkan langsung di atas jalan yang ada.</p>
+      </div>
+
+      <!-- Editable Zone & Custom Park Builder Inspector -->
+      <div id="props-zone-section" class="hidden">
+        <div class="prop-row">
+          <span class="prop-label">Kategori</span>
+          <div class="segmented" id="prop-zone-type-group">
+            <button type="button" class="seg-btn" data-ztype="residential">R</button>
+            <button type="button" class="seg-btn" data-ztype="commercial">C</button>
+            <button type="button" class="seg-btn" data-ztype="industrial">I</button>
+            <button type="button" class="seg-btn" data-ztype="park">Taman</button>
+          </div>
+        </div>
+        <div id="prop-zone-density-row" class="prop-row">
+          <span class="prop-label">Kepadatan</span>
+          <div class="segmented" id="prop-zone-density-group">
+            <button type="button" class="seg-btn" data-zdens="low">Rendah</button>
+            <button type="button" class="seg-btn" data-zdens="medium">Sedang</button>
+            <button type="button" class="seg-btn" data-zdens="high">Tinggi</button>
+          </div>
+        </div>
+
+        <!-- Custom Park Builder Palette (visible when selected zone is a Park) -->
+        <div id="park-builder-block" class="park-builder-block hidden">
+          <div class="prop-row">
+            <span class="prop-label">Custom Park Builder</span>
+            <button id="btn-park-autofill" class="btn btn-secondary btn-sm" type="button" title="Isi otomatis dekorasi taman">Isi Otomatis</button>
+          </div>
+          <div id="park-prop-grid" class="park-prop-grid">
+            <button type="button" class="park-prop-btn active" data-pprop="move">Geser</button>
+            <button type="button" class="park-prop-btn" data-pprop="tree">Pohon</button>
+            <button type="button" class="park-prop-btn" data-pprop="bush">Semak</button>
+            <button type="button" class="park-prop-btn" data-pprop="flower">Bunga</button>
+            <button type="button" class="park-prop-btn" data-pprop="bench">Bangku</button>
+            <button type="button" class="park-prop-btn" data-pprop="lamp">Lampu</button>
+            <button type="button" class="park-prop-btn" data-pprop="path">Setapak</button>
+            <button type="button" class="park-prop-btn" data-pprop="pond">Kolam</button>
+            <button type="button" class="park-prop-btn" data-pprop="gazebo">Pendopo</button>
+            <button type="button" class="park-prop-btn danger" data-pprop="erase">Hapus</button>
+          </div>
+          <p class="prop-help">Klik di dalam taman untuk menambah/hapus objek. Tarik sudut taman untuk ubah ukuran!</p>
+        </div>
+
+        <div class="prop-meta" id="prop-zone-meta">Luas: 0 m² · Akses Jalan: Aktif</div>
+        <div class="selected-actions">
+          <button id="btn-delete-zone" class="btn btn-danger btn-sm" type="button" style="flex:1">Hapus Kawasan</button>
+        </div>
       </div>
 
       <!-- Junction / Traffic light settings -->

@@ -12,7 +12,7 @@ import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIn
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry } from './roadGraph.js';
 import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING } from './slipRoads.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
-import { ZONE_CELL_SIZE, ZONE_TYPES } from './zoning.js';
+import { ZONE_TYPES, DENSITY_LEVELS, makeRectPolygon } from './zoning.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -512,7 +512,7 @@ export class GameRenderer {
       this._drawRoadsideBuildings(ctx, camera);
       // Phase 5: Player-painted TheoTown-style 2D Zones & Growing Buildings (R, C, I, Park)
       if (zoneManager) {
-        this._drawZones(ctx, zoneManager, camera, sim ? sim.time : 0);
+        this._drawZones(ctx, zoneManager, camera, sim ? sim.time : 0, uiState);
       }
       // Hillside embankments & over-water bridge shadows sit cleanly beneath roads
       this._drawHillEmbankments(ctx);
@@ -1071,256 +1071,377 @@ export class GameRenderer {
   }
 
   /**
-   * Phase 5: TheoTown-Style 2D Zoning & Multi-Level Building Renderer (R, C, I, Park — Lv 0 to Lv 3).
+   * Flexible 2D Urban Zoning & Custom Park Builder Renderer:
+   * - Polygon & Rectangle zones (Residential, Commercial, Industrial, Park)
+   * - Density-aware Nusantara buildings (Lv 1–3) clipped cleanly to zone polygons
+   * - Custom Park Builder props (path, pond, flower, bush, bench, lamp, gazebo, tree)
+   * - Selected zone dashed outline + draggable corner vertex handles
    */
-  _drawZones(ctx, zoneManager, camera, simTime) {
-    if (!zoneManager || zoneManager.cells.size === 0) return;
+  _drawZones(ctx, zoneManager, camera, simTime, uiState = null) {
+    if (!zoneManager || !zoneManager.zones || zoneManager.zones.size === 0) return;
     const bounds = camera.getVisibleBounds();
-    const pad = ZONE_CELL_SIZE * 1.5;
-    const half = ZONE_CELL_SIZE * 0.5;
+    const pad = 24;
     const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
-    const showDetail = camera.zoom >= 0.42;
+    const showDetail = camera.zoom >= 0.38;
+    const invScale = 1 / Math.max(0.25, camera.zoom);
+    const selectedId = uiState ? uiState.selectedZoneId : null;
+
+    const tracePoly = (poly) => {
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+      ctx.closePath();
+    };
 
     ctx.save();
-    for (const cell of zoneManager.cells.values()) {
-      if (cell.x < bounds.minX - pad || cell.x > bounds.maxX + pad || cell.y < bounds.minY - pad || cell.y > bounds.maxY + pad) {
+    for (const zone of zoneManager.zones.values()) {
+      const zb = zone.bounds;
+      if (!zb || zb.maxX < bounds.minX - pad || zb.minX > bounds.maxX + pad || zb.maxY < bounds.minY - pad || zb.minY > bounds.maxY + pad) {
         continue;
       }
-      const spec = ZONE_TYPES[cell.type];
-      if (!spec) continue;
+      const spec = ZONE_TYPES[zone.type];
+      if (!spec || !zone.polygon || zone.polygon.length < 3) continue;
+      const isSelected = selectedId === zone.id;
 
-      const x0 = cell.x - half + 0.6;
-      const y0 = cell.y - half + 0.6;
-      const sz = ZONE_CELL_SIZE - 1.2;
+      // 1. Zone Ground Polygon
+      tracePoly(zone.polygon);
+      const hasDeveloped = zone.type === 'park' || (zone.buildings && zone.buildings.length > 0);
+      ctx.fillStyle = hasDeveloped ? spec.ground : spec.fill;
+      ctx.fill();
 
-      // Level 0: Empty TheoTown Zoned Plot (crisp tinted tile + corner marker + road-access indicator)
-      if (cell.level === 0) {
-        ctx.fillStyle = spec.fill;
-        this._roundRect(ctx, x0, y0, sz, sz, 2.0);
-        ctx.fill();
-        ctx.strokeStyle = spec.stroke;
-        ctx.lineWidth = 0.75;
-        ctx.stroke();
+      // Subtle polygon perimeter
+      ctx.strokeStyle = isSelected ? '#ffffff' : spec.stroke;
+      ctx.lineWidth = isSelected ? Math.max(1.4, 2.2 * invScale) : Math.max(0.75, 1.0 * invScale);
+      if (isSelected) ctx.setLineDash([6 * invScale, 4 * invScale]);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-        if (showDetail) {
-          ctx.fillStyle = spec.stroke;
-          ctx.font = '700 5.5px "Plus Jakarta Sans", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(spec.code, cell.x, cell.y);
-          // Subtle amber pulse dot if R/C/I cell needs road access to grow
-          if (!cell.hasRoadAccess) {
-            ctx.fillStyle = '#f59e0b';
-            ctx.beginPath();
-            ctx.arc(cell.x + half - 2.6, cell.y - half + 2.6, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-        continue;
-      }
-
-      // Level 1–3: Developed 2D TheoTown-style Nusantara Buildings & Parks!
+      // 2. Clipped Zone Interior (Park Props OR Urban Buildings)
       ctx.save();
-      ctx.translate(cell.x, cell.y);
-      ctx.rotate(cell.angle || 0);
+      tracePoly(zone.polygon);
+      ctx.clip();
 
-      if (cell.type === 'park') {
-        // PARK (Taman Lingkungan -> Pendopo -> Alun-Alun Air Mancur)
-        ctx.fillStyle = cell.level >= 2 ? '#8ed485' : '#9ad990';
-        this._roundRect(ctx, -half + 0.6, -half + 0.6, sz, sz, 2.4);
-        ctx.fill();
-        // Stone walking path cross
-        ctx.fillStyle = '#dfe5dc';
-        ctx.fillRect(-half + 1.4, -1.1, sz - 1.6, 2.2);
-        ctx.fillRect(-1.1, -half + 1.4, 2.2, sz - 1.6);
+      if (zone.type === 'park') {
+        // Manicured tropical park lawn stripes
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+        const stripeW = 8;
+        for (let sx = Math.floor(zb.minX / stripeW) * stripeW; sx <= zb.maxX; sx += stripeW * 2) {
+          ctx.fillRect(sx, zb.minY, stripeW, zb.maxY - zb.minY);
+        }
 
-        if (cell.level === 1) {
-          // Corner lush trees + central flower bed
-          ctx.fillStyle = '#3b8c47';
-          for (const [tx, ty] of [[-4.2, -4.2], [4.2, 4.2], [-4.2, 4.2], [4.2, -4.2]]) {
+        // Render Park Props in natural bottom-to-top layering order
+        const props = zone.props || [];
+        // Layer A: Paths & Ponds (ground features)
+        for (let i = 0; i < props.length; i++) {
+          const pr = props[i];
+          if (pr.kind === 'path') {
+            ctx.fillStyle = '#e2e6dc';
             ctx.beginPath();
-            ctx.arc(tx, ty, 2.2, 0, Math.PI * 2);
+            ctx.arc(pr.x, pr.y, pr.r || 2.4, 0, Math.PI * 2);
             ctx.fill();
-          }
-        } else if (cell.level === 2) {
-          // Nusantara Gazebo / Pendopo Joglo at center + corner trees
-          ctx.fillStyle = '#367d3f';
-          for (const [tx, ty] of [[-4.8, -4.8], [4.8, 4.8], [-4.8, 4.8], [4.8, -4.8]]) {
+            ctx.strokeStyle = 'rgba(130, 140, 126, 0.45)';
+            ctx.lineWidth = 0.45;
+            ctx.stroke();
+          } else if (pr.kind === 'pond') {
+            const rr = pr.r || 5.5;
+            ctx.fillStyle = '#cbd5cc';
             ctx.beginPath();
-            ctx.arc(tx, ty, 1.9, 0, Math.PI * 2);
+            ctx.arc(pr.x, pr.y, rr + 0.9, 0, Math.PI * 2);
             ctx.fill();
-          }
-          ctx.fillStyle = '#b85d38';
-          ctx.fillRect(-3.0, -3.0, 6.0, 6.0);
-          ctx.fillStyle = '#d47a50';
-          ctx.fillRect(-1.6, -1.6, 3.2, 3.2);
-        } else {
-          // Level 3: Alun-Alun Kota with animated sparkling fountain basin!
-          ctx.fillStyle = '#d7e0d8';
-          ctx.beginPath();
-          ctx.arc(0, 0, 4.8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#5eb6db';
-          ctx.beginPath();
-          ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
-          ctx.fill();
-          const ripple = 1.2 + ((simTime * 1.4 + cell.seed * 4) % 2.2);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-          ctx.lineWidth = 0.55;
-          ctx.beginPath();
-          ctx.arc(0, 0, ripple, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillStyle = '#2f7a3c';
-          for (const [tx, ty] of [[-5.2, -5.2], [5.2, 5.2], [-5.2, 5.2], [5.2, -5.2]]) {
+            ctx.fillStyle = '#4ea9d4';
             ctx.beginPath();
-            ctx.arc(tx, ty, 1.8, 0, Math.PI * 2);
+            ctx.arc(pr.x, pr.y, rr, 0, Math.PI * 2);
             ctx.fill();
-          }
-        }
-      } else if (cell.type === 'residential') {
-        // RESIDENTIAL (Lv 1: Rumah Limasan -> Lv 2: Klaster 2-Unit -> Lv 3: Apartemen / Rusun 2D)
-        ctx.fillStyle = '#b4d69c';
-        this._roundRect(ctx, -half + 0.6, -half + 0.6, sz, sz, 1.6);
-        ctx.fill();
-
-        const roofs = ['#c46240', '#b25236', '#cf7a4c', '#9e533d'];
-        const roofCol = roofs[cell.variant % roofs.length];
-        if (cell.level === 1) {
-          ctx.fillStyle = 'rgba(18,32,20,0.22)';
-          ctx.fillRect(-4.6 + 1.0, -3.8 + 1.1, 9.2, 7.6);
-          ctx.fillStyle = roofCol;
-          ctx.fillRect(-4.6, -3.8, 9.2, 7.6);
-          ctx.strokeStyle = 'rgba(255,240,220,0.6)';
-          ctx.lineWidth = 0.5;
-          ctx.beginPath();
-          ctx.moveTo(-2.4, 0);
-          ctx.lineTo(2.4, 0);
-          ctx.stroke();
-        } else if (cell.level === 2) {
-          // Twin modern cluster homes + driveway
-          ctx.fillStyle = '#cfd6d2';
-          ctx.fillRect(-5.8, -5.8, 11.6, 2.2);
-          for (const ox of [-3.1, 3.1]) {
-            ctx.fillStyle = 'rgba(18,32,20,0.24)';
-            ctx.fillRect(ox - 2.6 + 0.8, -3.2 + 0.9, 5.2, 8.2);
-            ctx.fillStyle = roofCol;
-            ctx.fillRect(ox - 2.6, -3.2, 5.2, 8.2);
-            ctx.fillStyle = 'rgba(255,255,255,0.22)';
-            ctx.fillRect(ox - 2.0, -2.5, 4.0, 2.2);
-          }
-        } else {
-          // Level 3: Modern 2D Rusun / Apartment tower footprint with rooftop garden deck
-          ctx.fillStyle = 'rgba(14,26,20,0.32)';
-          ctx.fillRect(-6.0 + 1.8, -5.6 + 2.0, 12.0, 11.2);
-          ctx.fillStyle = '#e5ece8';
-          ctx.fillRect(-6.0, -5.6, 12.0, 11.2);
-          ctx.fillStyle = '#c2cec8';
-          ctx.fillRect(-5.0, -4.6, 10.0, 9.2);
-          // Rooftop green garden & skylight
-          ctx.fillStyle = '#6ab064';
-          ctx.fillRect(-3.6, -3.4, 3.2, 6.8);
-          ctx.fillStyle = '#89b8d4';
-          ctx.fillRect(0.6, -3.0, 3.2, 6.0);
-        }
-        if (isLit) {
-          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 224, 138, 0.72)' : 'rgba(255, 224, 138, 0.36)';
-          ctx.fillRect(-4.0, -half + 1.2, 8.0, 0.9);
-        }
-      } else if (cell.type === 'commercial') {
-        // COMMERCIAL (Lv 1: Warung/Toko -> Lv 2: Ruko Modern -> Lv 3: Plaza/Menara Kantor 2D)
-        ctx.fillStyle = '#cdd5d8';
-        this._roundRect(ctx, -half + 0.6, -half + 0.6, sz, sz, 1.4);
-        ctx.fill();
-
-        if (cell.level === 1) {
-          ctx.fillStyle = 'rgba(18,28,36,0.22)';
-          ctx.fillRect(-4.8 + 1.0, -4.0 + 1.1, 9.6, 8.0);
-          ctx.fillStyle = '#4f86c6';
-          ctx.fillRect(-4.8, -4.0, 9.6, 8.0);
-          ctx.fillStyle = '#f4f8fb';
-          ctx.fillRect(-4.8, -4.0, 9.6, 1.8); // striped awning
-        } else if (cell.level === 2) {
-          ctx.fillStyle = 'rgba(16,28,38,0.26)';
-          ctx.fillRect(-5.8 + 1.3, -5.0 + 1.4, 11.6, 10.0);
-          ctx.fillStyle = '#dbe4ea';
-          ctx.fillRect(-5.8, -5.0, 11.6, 10.0);
-          ctx.fillStyle = '#3b78b8';
-          ctx.fillRect(-5.2, -4.4, 10.4, 2.2);
-          ctx.fillStyle = '#9db1be';
-          ctx.fillRect(-4.8, -1.4, 9.6, 5.4);
-        } else {
-          // Level 3: Sleek 2D Glass Office Tower / Plaza with sky-blue glass roof & H-pad
-          ctx.fillStyle = 'rgba(12,22,36,0.36)';
-          ctx.fillRect(-6.2 + 2.2, -6.0 + 2.4, 12.4, 12.0);
-          ctx.fillStyle = '#2563a6';
-          ctx.fillRect(-6.2, -6.0, 12.4, 12.0);
-          ctx.fillStyle = '#4895db';
-          ctx.fillRect(-5.2, -5.0, 10.4, 10.0);
-          ctx.strokeStyle = 'rgba(225, 244, 255, 0.55)';
-          ctx.lineWidth = 0.5;
-          ctx.strokeRect(-4.0, -3.8, 8.0, 7.6);
-          ctx.fillStyle = 'rgba(240, 248, 255, 0.8)';
-          ctx.beginPath();
-          ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        if (isLit) {
-          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(165, 224, 255, 0.78)' : 'rgba(190, 232, 255, 0.42)';
-          ctx.fillRect(-5.2, -half + 1.0, 10.4, 1.1);
-        }
-      } else if (cell.type === 'industrial') {
-        // INDUSTRIAL (Lv 1: Bengkel/Gudang -> Lv 2: Pabrik Menengah -> Lv 3: Kompleks Logistik & Kontainer)
-        ctx.fillStyle = '#bfc4bf';
-        this._roundRect(ctx, -half + 0.6, -half + 0.6, sz, sz, 1.2);
-        ctx.fill();
-
-        if (cell.level === 1) {
-          ctx.fillStyle = 'rgba(20,24,22,0.24)';
-          ctx.fillRect(-5.2 + 1.0, -4.0 + 1.1, 10.4, 8.0);
-          ctx.fillStyle = '#8d999e';
-          ctx.fillRect(-5.2, -4.0, 10.4, 8.0);
-          ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-          ctx.lineWidth = 0.45;
-          for (let rx = -3.8; rx <= 3.8; rx += 1.9) {
+            ctx.fillStyle = 'rgba(165, 224, 248, 0.35)';
             ctx.beginPath();
-            ctx.moveTo(rx, -4.0);
-            ctx.lineTo(rx, 4.0);
+            ctx.arc(pr.x - rr * 0.22, pr.y - rr * 0.22, rr * 0.48, 0, Math.PI * 2);
+            ctx.fill();
+            const ripple = 1.2 + ((simTime * 1.3 + (pr.variant || 0) * 1.1) % Math.max(1.5, rr * 0.72));
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+            ctx.lineWidth = 0.5;
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, ripple, 0, Math.PI * 2);
             ctx.stroke();
           }
-        } else {
-          // Lv 2–3: Factory hall + smokestack with subtle animated steam puff + logistics containers
-          ctx.fillStyle = 'rgba(18,22,20,0.30)';
-          ctx.fillRect(-6.0 + 1.4, -5.4 + 1.6, 12.0, 8.0);
-          ctx.fillStyle = cell.level === 3 ? '#6f7c82' : '#7e8a90';
-          ctx.fillRect(-6.0, -5.4, 12.0, 7.8);
-          // Sawtooth roof skylights
-          ctx.fillStyle = 'rgba(220, 235, 240, 0.42)';
-          ctx.fillRect(-5.0, -4.4, 10.0, 1.5);
-          ctx.fillRect(-5.0, -1.6, 10.0, 1.5);
-          // Colorful shipping containers at loading bay (Lv 3)
-          if (cell.level === 3) {
-            ctx.fillStyle = '#d96b38';
-            ctx.fillRect(-5.4, 3.2, 4.6, 2.2);
-            ctx.fillStyle = '#2d7ab8';
-            ctx.fillRect(0.4, 3.2, 4.8, 2.2);
+        }
+
+        // Layer B: Flowers, Bushes, Benches, Lamps
+        for (let i = 0; i < props.length; i++) {
+          const pr = props[i];
+          if (pr.kind === 'flower') {
+            const rr = pr.r || 2.2;
+            ctx.fillStyle = '#4e9e4c';
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, rr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = pr.color || '#f43f5e';
+            for (let k = 0; k < 5; k++) {
+              const a = (k / 5) * Math.PI * 2 + (pr.angle || 0);
+              ctx.beginPath();
+              ctx.arc(pr.x + Math.cos(a) * rr * 0.48, pr.y + Math.sin(a) * rr * 0.48, 0.65, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else if (pr.kind === 'bush') {
+            const rr = pr.r || 2.0;
+            ctx.fillStyle = 'rgba(20, 48, 24, 0.22)';
+            ctx.beginPath();
+            ctx.arc(pr.x + 0.5, pr.y + 0.6, rr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#3f9147';
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, rr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#5eb862';
+            ctx.beginPath();
+            ctx.arc(pr.x - rr * 0.28, pr.y - rr * 0.25, rr * 0.55, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (pr.kind === 'bench') {
+            ctx.save();
+            ctx.translate(pr.x, pr.y);
+            ctx.rotate(pr.angle || 0);
+            ctx.fillStyle = 'rgba(18, 32, 20, 0.24)';
+            ctx.fillRect(-2.0 + 0.4, -0.8 + 0.5, 4.0, 1.6);
+            ctx.fillStyle = '#9c6639';
+            ctx.fillRect(-2.0, -0.8, 4.0, 1.6);
+            ctx.fillStyle = '#c48952';
+            ctx.fillRect(-1.8, -0.6, 3.6, 0.5);
+            ctx.restore();
+          } else if (pr.kind === 'lamp') {
+            if (isLit) {
+              const glowR = this._timeOfDay === 'night' ? 9.5 : 6.0;
+              const grad = ctx.createRadialGradient(pr.x, pr.y, 0.5, pr.x, pr.y, glowR);
+              grad.addColorStop(0, this._timeOfDay === 'night' ? 'rgba(255, 224, 145, 0.58)' : 'rgba(255, 224, 145, 0.28)');
+              grad.addColorStop(1, 'rgba(255, 224, 145, 0)');
+              ctx.fillStyle = grad;
+              ctx.beginPath();
+              ctx.arc(pr.x, pr.y, glowR, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = '#374151';
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, 0.9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = isLit ? '#fef08a' : '#f3f4f6';
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, 0.5, 0, Math.PI * 2);
+            ctx.fill();
           }
-          // Chimney + animated gentle white steam puff
-          ctx.fillStyle = '#475054';
+        }
+
+        // Layer C: Gazebos (Pendopo) & Tropical Trees (tall canopy features)
+        for (let i = 0; i < props.length; i++) {
+          const pr = props[i];
+          if (pr.kind === 'gazebo') {
+            const rr = pr.r || 4.2;
+            ctx.save();
+            ctx.translate(pr.x, pr.y);
+            ctx.rotate(pr.angle || 0);
+            ctx.fillStyle = 'rgba(18, 30, 20, 0.28)';
+            ctx.fillRect(-rr + 1.1, -rr + 1.2, rr * 2, rr * 2);
+            ctx.fillStyle = '#b45834';
+            ctx.fillRect(-rr, -rr, rr * 2, rr * 2);
+            ctx.fillStyle = '#cc7048';
+            ctx.fillRect(-rr * 0.62, -rr * 0.62, rr * 1.24, rr * 1.24);
+            ctx.fillStyle = '#e08b60';
+            ctx.fillRect(-rr * 0.26, -rr * 0.26, rr * 0.52, rr * 0.52);
+            ctx.restore();
+          } else if (pr.kind === 'tree') {
+            const rr = pr.r || 3.4;
+            ctx.fillStyle = 'rgba(16, 38, 20, 0.24)';
+            ctx.beginPath();
+            ctx.arc(pr.x + 1.0, pr.y + 1.2, rr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = (pr.variant || 0) % 2 === 0 ? '#2f7d3c' : '#3a8f46';
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, rr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#53ab59';
+            ctx.beginPath();
+            ctx.arc(pr.x - rr * 0.26, pr.y - rr * 0.26, rr * 0.56, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else {
+        // Urban Buildings (Residential, Commercial, Industrial)
+        const blds = zone.buildings || [];
+        for (let i = 0; i < blds.length; i++) {
+          const b = blds[i];
+          const bw = b.w || 10;
+          const bd = b.d || 8;
+          const hw = bw * 0.5;
+          const hd = bd * 0.5;
+          ctx.save();
+          ctx.translate(b.x, b.y);
+          ctx.rotate(b.angle || 0);
+
+          if (zone.type === 'residential') {
+            const roofCol = b.roof || '#c46240';
+            if (b.level <= 1) {
+              ctx.fillStyle = 'rgba(18,32,20,0.22)';
+              ctx.fillRect(-hw + 0.9, -hd + 1.0, bw, bd);
+              ctx.fillStyle = roofCol;
+              ctx.fillRect(-hw, -hd, bw, bd);
+              ctx.strokeStyle = 'rgba(255,240,220,0.62)';
+              ctx.lineWidth = 0.55;
+              ctx.beginPath();
+              ctx.moveTo(-hw * 0.55, 0);
+              ctx.lineTo(hw * 0.55, 0);
+              ctx.stroke();
+            } else if (b.level === 2) {
+              ctx.fillStyle = '#cfd6d2';
+              ctx.fillRect(-hw - 0.5, -hd - 1.4, bw + 1.0, 2.0);
+              const unitW = bw * 0.45;
+              for (const side of [-1, 1]) {
+                const ox = side * (bw * 0.26);
+                ctx.fillStyle = 'rgba(18,32,20,0.24)';
+                ctx.fillRect(ox - unitW * 0.5 + 0.8, -hd + 0.9, unitW, bd);
+                ctx.fillStyle = roofCol;
+                ctx.fillRect(ox - unitW * 0.5, -hd, unitW, bd);
+                ctx.fillStyle = 'rgba(255,255,255,0.22)';
+                ctx.fillRect(ox - unitW * 0.38, -hd + 0.7, unitW * 0.76, bd * 0.28);
+              }
+            } else {
+              // Level 3: Apartemen / Rusun 2D with rooftop garden & skylight
+              ctx.fillStyle = 'rgba(14,26,20,0.32)';
+              ctx.fillRect(-hw + 1.8, -hd + 2.0, bw, bd);
+              ctx.fillStyle = '#e5ece8';
+              ctx.fillRect(-hw, -hd, bw, bd);
+              ctx.fillStyle = '#c2cec8';
+              ctx.fillRect(-hw + 1.0, -hd + 1.0, bw - 2.0, bd - 2.0);
+              ctx.fillStyle = '#6ab064';
+              ctx.fillRect(-hw + 2.0, -hd + 1.8, (bw - 4.0) * 0.44, bd - 3.6);
+              ctx.fillStyle = '#89b8d4';
+              ctx.fillRect(0.4, -hd + 2.0, (bw - 4.0) * 0.46, bd - 4.0);
+            }
+            if (isLit) {
+              ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 224, 138, 0.74)' : 'rgba(255, 224, 138, 0.38)';
+              ctx.fillRect(-hw * 0.75, -hd - 0.2, bw * 0.75, 0.95);
+            }
+          } else if (zone.type === 'commercial') {
+            if (b.level <= 1) {
+              ctx.fillStyle = 'rgba(18,28,36,0.22)';
+              ctx.fillRect(-hw + 0.9, -hd + 1.0, bw, bd);
+              ctx.fillStyle = b.roof || '#4f86c6';
+              ctx.fillRect(-hw, -hd, bw, bd);
+              ctx.fillStyle = '#f4f8fb';
+              ctx.fillRect(-hw, -hd, bw, Math.max(1.5, bd * 0.22));
+            } else if (b.level === 2) {
+              ctx.fillStyle = 'rgba(16,28,38,0.26)';
+              ctx.fillRect(-hw + 1.3, -hd + 1.4, bw, bd);
+              ctx.fillStyle = '#dbe4ea';
+              ctx.fillRect(-hw, -hd, bw, bd);
+              ctx.fillStyle = b.roof || '#3b78b8';
+              ctx.fillRect(-hw + 0.6, -hd + 0.6, bw - 1.2, Math.max(2.0, bd * 0.24));
+              ctx.fillStyle = '#9db1be';
+              ctx.fillRect(-hw + 1.0, -hd + bd * 0.36, bw - 2.0, bd * 0.52);
+            } else {
+              // Level 3: Menara Kantor Kaca / Plaza with H-pad
+              ctx.fillStyle = 'rgba(12,22,36,0.36)';
+              ctx.fillRect(-hw + 2.2, -hd + 2.4, bw, bd);
+              ctx.fillStyle = '#2563a6';
+              ctx.fillRect(-hw, -hd, bw, bd);
+              ctx.fillStyle = '#4895db';
+              ctx.fillRect(-hw + 1.0, -hd + 1.0, bw - 2.0, bd - 2.0);
+              ctx.strokeStyle = 'rgba(225, 244, 255, 0.55)';
+              ctx.lineWidth = 0.5;
+              ctx.strokeRect(-hw + 2.0, -hd + 2.0, bw - 4.0, bd - 4.0);
+              ctx.beginPath();
+              ctx.arc(0, 0, Math.min(hw, hd) * 0.36, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+            if (isLit) {
+              ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(165, 224, 255, 0.78)' : 'rgba(190, 232, 255, 0.42)';
+              ctx.fillRect(-hw * 0.85, -hd - 0.2, bw * 0.85, 1.1);
+            }
+          } else if (zone.type === 'industrial') {
+            if (b.level <= 1) {
+              ctx.fillStyle = 'rgba(20,24,22,0.24)';
+              ctx.fillRect(-hw + 0.9, -hd + 1.0, bw, bd);
+              ctx.fillStyle = b.roof || '#8d999e';
+              ctx.fillRect(-hw, -hd, bw, bd);
+              ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+              ctx.lineWidth = 0.45;
+              for (let rx = -hw + 1.6; rx < hw - 0.8; rx += 2.0) {
+                ctx.beginPath();
+                ctx.moveTo(rx, -hd);
+                ctx.lineTo(rx, hd);
+                ctx.stroke();
+              }
+            } else {
+              const hallH = bd * 0.72;
+              ctx.fillStyle = 'rgba(18,22,20,0.30)';
+              ctx.fillRect(-hw + 1.4, -hd + 1.6, bw, hallH);
+              ctx.fillStyle = b.level >= 3 ? '#6f7c82' : '#7e8a90';
+              ctx.fillRect(-hw, -hd, bw, hallH);
+              ctx.fillStyle = 'rgba(220, 235, 240, 0.42)';
+              ctx.fillRect(-hw + 1.0, -hd + 1.0, bw - 2.0, hallH * 0.2);
+              ctx.fillRect(-hw + 1.0, -hd + hallH * 0.5, bw - 2.0, hallH * 0.2);
+              if (b.level >= 3) {
+                ctx.fillStyle = '#d96b38';
+                ctx.fillRect(-hw + 0.6, -hd + hallH + 0.6, bw * 0.42, bd * 0.22);
+                ctx.fillStyle = '#2d7ab8';
+                ctx.fillRect(0.4, -hd + hallH + 0.6, bw * 0.44, bd * 0.22);
+              }
+              const cx = hw * 0.68;
+              const cy = -hd + hallH * 0.28;
+              ctx.fillStyle = '#475054';
+              ctx.beginPath();
+              ctx.arc(cx, cy, 1.25, 0, Math.PI * 2);
+              ctx.fill();
+              const puffT = (simTime * 0.62 + (b.seed || 0) * 3) % 1;
+              ctx.fillStyle = `rgba(242, 246, 244, ${(1 - puffT) * 0.36})`;
+              ctx.beginPath();
+              ctx.arc(cx + puffT * 3.8, cy - puffT * 2.5, 1.1 + puffT * 1.9, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          ctx.restore();
+        }
+      }
+      ctx.restore(); // end polygon clip
+
+      // 3. Zone Status Labels & Access Badges
+      if (showDetail && zone.type !== 'park') {
+        if (!zone.buildings || zone.buildings.length === 0) {
+          const dens = DENSITY_LEVELS[zone.density] || DENSITY_LEVELS.medium;
+          ctx.fillStyle = spec.stroke;
+          ctx.font = `700 ${Math.max(5.5, 9 * invScale)}px "Plus Jakarta Sans", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${spec.code} · ${dens.name}`, zb.cx, zb.cy);
+        }
+        if (!zone.hasRoadAccess) {
+          const badgeR = Math.max(3.6, 5.4 * invScale);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
           ctx.beginPath();
-          ctx.arc(4.2, -3.6, 1.25, 0, Math.PI * 2);
+          ctx.arc(zb.cx, zb.cy - (zone.buildings.length ? 0 : 10 * invScale), badgeR, 0, Math.PI * 2);
           ctx.fill();
-          const puffT = (simTime * 0.65 + cell.seed * 3) % 1;
-          ctx.fillStyle = `rgba(242, 246, 244, ${(1 - puffT) * 0.36})`;
-          ctx.beginPath();
-          ctx.arc(4.2 + puffT * 3.8, -3.6 - puffT * 2.5, 1.1 + puffT * 1.9, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `800 ${Math.max(4.5, 6.5 * invScale)}px "Plus Jakarta Sans", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('!', zb.cx, zb.cy - (zone.buildings.length ? 0 : 10 * invScale));
         }
       }
 
-      ctx.restore();
+      // 4. Interactive Corner Vertex Handles when Selected in Edit Mode
+      if (isSelected) {
+        const vr = Math.max(3.4, 5.2 * invScale);
+        for (let i = 0; i < zone.polygon.length; i++) {
+          const pt = zone.polygon[i];
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, vr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = spec.stroke;
+          ctx.lineWidth = Math.max(1.3, 2.0 * invScale);
+          ctx.stroke();
+        }
+      }
     }
 
-    // Satisfying growth pop rings whenever a zone building upgrades Lv 0->1->2->3
+    // 5. Growth pop rings whenever a building spawns or upgrades
     for (let i = 0; i < zoneManager.recentPops.length; i++) {
       const pop = zoneManager.recentPops[i];
       const p = Math.min(1, pop.age / pop.duration);
@@ -3952,53 +4073,142 @@ export class GameRenderer {
       ctx.restore();
     };
 
-    // TheoTown-style 2D Zone Brush live drag-rectangle / single-cell preview
+    // Flexible 2D Zoning live preview (Rectangle drag, Freeform Polygon vertices, or Erase highlight)
     if (tool === 'zone' && pointerWorld) {
-      const start = uiState.zoneDragStart || pointerWorld;
-      const end = pointerWorld;
-      const minGx = Math.floor(Math.min(start.x, end.x) / ZONE_CELL_SIZE);
-      const maxGx = Math.floor(Math.max(start.x, end.x) / ZONE_CELL_SIZE);
-      const minGy = Math.floor(Math.min(start.y, end.y) / ZONE_CELL_SIZE);
-      const maxGy = Math.floor(Math.max(start.y, end.y) / ZONE_CELL_SIZE);
-      const spanX = Math.min(24, maxGx - minGx + 1);
-      const spanY = Math.min(24, maxGy - minGy + 1);
       const isErase = uiState.zoneBrush === 'erase';
       const zSpec = ZONE_TYPES[uiState.zoneBrush] || ZONE_TYPES.residential;
+      const shape = uiState.zoneShape || 'rect';
 
       ctx.save();
-      let validCount = 0;
-      for (let dx = 0; dx < spanX; dx++) {
-        for (let dy = 0; dy < spanY; dy++) {
-          const gx = minGx + dx;
-          const gy = minGy + dy;
-          const ok = isErase || !zoneManager || zoneManager.isCellValid(gx, gy, roadGraph, terrain);
-          if (ok) validCount++;
-          const cx = gx * ZONE_CELL_SIZE + 0.6;
-          const cy = gy * ZONE_CELL_SIZE + 0.6;
-          const sz = ZONE_CELL_SIZE - 1.2;
-          ctx.fillStyle = isErase
-            ? 'rgba(239, 68, 68, 0.32)'
-            : ok
-              ? zSpec.fill
-              : 'rgba(229, 72, 77, 0.28)';
-          this._roundRect(ctx, cx, cy, sz, sz, 2.0);
+      if (isErase) {
+        const hit = zoneManager ? zoneManager.findZoneAt(pointerWorld.x, pointerWorld.y) : null;
+        if (hit && hit.polygon && hit.polygon.length >= 3) {
+          ctx.beginPath();
+          ctx.moveTo(hit.polygon[0].x, hit.polygon[0].y);
+          for (let i = 1; i < hit.polygon.length; i++) ctx.lineTo(hit.polygon[i].x, hit.polygon[i].y);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
           ctx.fill();
-          ctx.strokeStyle = isErase ? '#ef4444' : ok ? zSpec.stroke : '#e5484d';
-          ctx.lineWidth = 1.0 * invScale;
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = Math.max(1.5, 2.2 * invScale);
           ctx.stroke();
+          drawPinLabel(hit.bounds.cx, hit.bounds.minY, 'HAPUS KAWASAN', '#c93338');
+        } else {
+          ctx.beginPath();
+          ctx.arc(pointerWorld.x, pointerWorld.y, 10 * invScale, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+          ctx.lineWidth = 1.6 * invScale;
+          ctx.stroke();
+          drawPinLabel(pointerWorld.x, pointerWorld.y - 10 * invScale, 'KLIK KAWASAN', '#c93338');
         }
+        ctx.restore();
+        return;
       }
 
-      const midX = (minGx + spanX * 0.5) * ZONE_CELL_SIZE;
-      const topY = minGy * ZONE_CELL_SIZE;
-      const badge = isErase
-        ? `HAPUS ZONA · ${spanX}×${spanY}`
-        : validCount > 0
-          ? `${zSpec.name.toUpperCase()} · ${spanX}×${spanY} (${validCount})`
-          : '⚠ TIDAK VALID';
-      drawPinLabel(midX, topY, badge, isErase || validCount === 0 ? '#c93338' : zSpec.stroke);
+      if (shape === 'polygon') {
+        const pts = uiState.zonePolyPoints || [];
+        const previewPts = [...pts, pointerWorld];
+        const inBounds = isPointInBoundary(pointerWorld.x, pointerWorld.y, terrain);
+
+        if (previewPts.length >= 3) {
+          const check = zoneManager ? zoneManager.validateZonePolygon(previewPts, terrain) : { valid: inBounds };
+          ctx.beginPath();
+          ctx.moveTo(previewPts[0].x, previewPts[0].y);
+          for (let i = 1; i < previewPts.length; i++) ctx.lineTo(previewPts[i].x, previewPts[i].y);
+          ctx.closePath();
+          ctx.fillStyle = check.valid ? zSpec.fill : 'rgba(229, 72, 77, 0.25)';
+          ctx.fill();
+          ctx.strokeStyle = check.valid ? zSpec.stroke : '#e5484d';
+          ctx.lineWidth = Math.max(1.4, 2.0 * invScale);
+          ctx.setLineDash([6 * invScale, 4 * invScale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (previewPts.length === 2) {
+          ctx.beginPath();
+          ctx.moveTo(previewPts[0].x, previewPts[0].y);
+          ctx.lineTo(previewPts[1].x, previewPts[1].y);
+          ctx.strokeStyle = inBounds ? zSpec.stroke : '#e5484d';
+          ctx.lineWidth = Math.max(1.4, 2.0 * invScale);
+          ctx.setLineDash([6 * invScale, 4 * invScale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Draw placed vertices; highlight first vertex green when ready to close (>= 3 pts)
+        for (let i = 0; i < pts.length; i++) {
+          const isCloseTarget = i === 0 && pts.length >= 3;
+          const r = (isCloseTarget ? 6.2 : 4.2) * invScale;
+          ctx.beginPath();
+          ctx.arc(pts[i].x, pts[i].y, r, 0, Math.PI * 2);
+          ctx.fillStyle = isCloseTarget ? '#22c55e' : '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = isCloseTarget ? '#ffffff' : zSpec.stroke;
+          ctx.lineWidth = 1.8 * invScale;
+          ctx.stroke();
+        }
+
+        // Cursor dot
+        ctx.beginPath();
+        ctx.arc(pointerWorld.x, pointerWorld.y, 4.0 * invScale, 0, Math.PI * 2);
+        ctx.fillStyle = inBounds ? zSpec.stroke : '#e5484d';
+        ctx.fill();
+
+        const label = !inBounds
+          ? '⚠ DI LUAR WILAYAH'
+          : pts.length >= 3
+            ? `${zSpec.name.toUpperCase()} · ${pts.length} TITIK (KLIK AWAL / ENTER)`
+            : `POLIGON ${zSpec.name.toUpperCase()} · ${pts.length} TITIK`;
+        drawPinLabel(pointerWorld.x, pointerWorld.y - 8 * invScale, label, inBounds ? zSpec.stroke : '#c93338');
+        ctx.restore();
+        return;
+      }
+
+      // Rectangle drag preview (or 36×36m ghost box before dragging)
+      const isDragging = Boolean(uiState.zoneDragStart);
+      const poly = isDragging
+        ? makeRectPolygon(uiState.zoneDragStart.x, uiState.zoneDragStart.y, pointerWorld.x, pointerWorld.y)
+        : makeRectPolygon(pointerWorld.x - 18, pointerWorld.y - 18, pointerWorld.x + 18, pointerWorld.y + 18);
+      const check = zoneManager ? zoneManager.validateZonePolygon(poly, terrain) : { valid: true };
+
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+      ctx.closePath();
+      ctx.fillStyle = check.valid ? zSpec.fill : 'rgba(229, 72, 77, 0.28)';
+      ctx.fill();
+      ctx.strokeStyle = check.valid ? zSpec.stroke : '#e5484d';
+      ctx.lineWidth = Math.max(1.4, 2.0 * invScale);
+      ctx.setLineDash([6 * invScale, 4 * invScale]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const wM = Math.round(Math.abs(poly[1].x - poly[0].x));
+      const hM = Math.round(Math.abs(poly[2].y - poly[1].y));
+      const midX = (poly[0].x + poly[2].x) * 0.5;
+      const topY = Math.min(poly[0].y, poly[2].y);
+      const badge = check.valid
+        ? `${zSpec.name.toUpperCase()} · ${wM}×${hM}m`
+        : `⚠ ${check.reason || 'TIDAK VALID'}`;
+      drawPinLabel(midX, topY, badge, check.valid ? zSpec.stroke : '#c93338');
       ctx.restore();
       return;
+    }
+
+    // Custom Park Builder cursor ring when a park is selected in Edit mode with a prop brush active
+    if (tool === 'select' && pointerWorld && uiState.selectedZoneId && zoneManager) {
+      const selZone = zoneManager.zones.get(uiState.selectedZoneId);
+      if (selZone && selZone.type === 'park' && uiState.parkPropBrush && uiState.parkPropBrush !== 'move') {
+        const isEraseProp = uiState.parkPropBrush === 'erase';
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pointerWorld.x, pointerWorld.y, (isEraseProp ? 7 : 5) * invScale, 0, Math.PI * 2);
+        ctx.fillStyle = isEraseProp ? 'rgba(239, 68, 68, 0.22)' : 'rgba(20, 184, 166, 0.24)';
+        ctx.fill();
+        ctx.strokeStyle = isEraseProp ? '#ef4444' : '#14b8a6';
+        ctx.lineWidth = 1.6 * invScale;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // Subtle snap targets on existing open road endpoints (degree === 1) & junctions

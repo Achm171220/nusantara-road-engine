@@ -2013,3 +2013,49 @@ select:focus {
 .zdot-i { background: #eab308; }
 .zdot-p { background: #14b8a6; }
 .zdot-x { background: #ef4444; border-radius: 50%; }
+
+/* Flexible Zone Strip & Custom Park Builder Palette */
+.zone-strip-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(18, 36, 28, 0.14);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+.park-builder-block {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(18, 36, 28, 0.09);
+}
+.park-prop-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  margin: 6px 0;
+}
+.park-prop-btn {
+  appearance: none;
+  border: 1px solid rgba(18, 36, 28, 0.14);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 5px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.park-prop-btn:hover {
+  border-color: rgba(20, 184, 166, 0.55);
+  background: #f0fdfa;
+}
+.park-prop-btn.active {
+  background: #14b8a6;
+  color: #fff;
+  border-color: #0d9488;
+}
+.park-prop-btn.danger.active {
+  background: #ef4444;
+  border-color: #dc2626;
+  color: #fff;
+}
