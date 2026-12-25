@@ -1230,10 +1230,13 @@ export class GameRenderer {
     });
     arms.sort((a, b) => a.angle - b.angle);
 
-    const apronR = maxCarriage * 0.56;
+    const apronR = maxCarriage * 0.58;
+    const armCount = arms.length;
+    // 5-way+ Perlimaan needs a slightly wider central plaza so all 5 arms sweep smoothly without pinching
+    const multiArmBoost = armCount >= 5 ? 1.18 : 1.0;
     const baseSetback = node.roundaboutId
       ? Math.max(apronR + 2.2, maxCarriage * 0.65)
-      : Math.max(apronR + 2.8, maxCarriage * 0.72);
+      : Math.max(apronR + 3.4, maxCarriage * 0.78) * multiArmBoost;
 
     if (node.roundaboutId) {
       let rbHalfP = 5.5;
@@ -1246,6 +1249,7 @@ export class GameRenderer {
         const s0 = roadGraph.nodes.get(a.seg.n0);
         const s1 = roadGraph.nodes.get(a.seg.n1);
         const segLen = s0 && s1 ? Math.max(1, dist(s0.x, s0.y, s1.x, s1.y)) : 30;
+        a.segLen = segLen;
         if (a.isRoundabout) {
           a.setback = Math.min(Math.max(6.8, maxApproachHalfC * 0.92 + 3.2), segLen * 0.42);
         } else {
@@ -1254,21 +1258,26 @@ export class GameRenderer {
       }
     } else {
       for (const a of arms) {
-        a.setback = baseSetback;
+        const s0 = roadGraph.nodes.get(a.seg.n0);
+        const s1 = roadGraph.nodes.get(a.seg.n1);
+        a.segLen = s0 && s1 ? Math.max(1, dist(s0.x, s0.y, s1.x, s1.y)) : 40;
+        a.setback = Math.min(baseSetback, a.segLen * 0.40);
       }
     }
 
+    // Compute exact smooth sweeping corner fillet clearance for every adjacent arm pair (T, Y, +, X, Perlimaan)
     for (let i = 0; i < arms.length; i++) {
       const a = arms[i];
       const b = arms[(i + 1) % arms.length];
       let delta = b.angle - a.angle;
       if (delta <= 0) delta += Math.PI * 2;
-      if (delta < 1.35 && !(a.isRoundabout && b.isRoundabout)) {
-        const halfAng = Math.max(0.28, delta * 0.5);
-        const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) * 0.88 + 2.4;
-        const clamped = Math.min(baseSetback * 1.85, minNeeded);
-        if (!a.isRoundabout) a.setback = Math.max(a.setback, clamped);
-        if (!b.isRoundabout) b.setback = Math.max(b.setback, clamped);
+      if (delta < 1.65 && !(a.isRoundabout && b.isRoundabout)) {
+        const halfAng = Math.max(0.24, delta * 0.5);
+        const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) + 3.4;
+        const maxAllowA = Math.min(baseSetback * 2.2, (a.segLen || 40) * 0.42);
+        const maxAllowB = Math.min(baseSetback * 2.2, (b.segLen || 40) * 0.42);
+        if (!a.isRoundabout) a.setback = Math.max(a.setback, Math.min(maxAllowA, minNeeded));
+        if (!b.isRoundabout) b.setback = Math.max(b.setback, Math.min(maxAllowB, minNeeded));
       }
     }
 
@@ -2304,31 +2313,82 @@ export class GameRenderer {
     const spec = computeRoadGeometrySpec(seg);
     const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
     const isStart = seg.n0 === node.id;
-    const t = isStart ? Math.min(0.35, distFromCenter / segLen) : Math.max(0.65, 1 - distFromCenter / segLen);
+    const t = isStart ? Math.min(0.42, distFromCenter / segLen) : Math.max(0.58, 1 - distFromCenter / segLen);
     const p = quadPoint(n0, seg.ctrl, n1, t);
     const tan = quadTangent(n0, seg.ctrl, n1, t);
     const outAngle = isStart ? Math.atan2(tan.y, tan.x) : Math.atan2(-tan.y, -tan.x);
+    const flip = isStart ? 1 : -1;
 
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(outAngle); // +x points away from intersection, -x points into intersection
 
-    // Zebra cross stripes (high-contrast Indonesian white markings)
-    ctx.fillStyle = 'rgba(248, 250, 248, 0.92)';
+    // 1. Zebra cross stripes (high-contrast Indonesian white markings, cleanly split across raised medians!)
     const halfW = spec.carriagewayW * 0.46;
-    for (let y = -halfW; y < halfW - 0.5; y += 1.45) {
+    const medY = spec.hasMedian && spec.medianOffset !== null ? spec.medianOffset * flip : null;
+    const medHalf = spec.hasMedian ? spec.medianW * 0.55 : 0;
+
+    // Subtle dark asphalt backing strip behind zebra for high contrast
+    ctx.fillStyle = 'rgba(24, 28, 32, 0.18)';
+    ctx.fillRect(-1.55, -halfW - 0.2, 3.1, (halfW + 0.2) * 2);
+
+    ctx.fillStyle = 'rgba(249, 251, 249, 0.94)';
+    for (let y = -halfW; y < halfW - 0.5; y += 1.42) {
+      if (medY !== null && Math.abs(y + 0.36 - medY) < medHalf) continue;
       ctx.fillRect(-1.35, y, 2.7, 0.72);
     }
 
-    // Thick white Stop Line (Garis Berhenti) just behind zebra cross on incoming lanes (Indonesia LHT)
-    if (drawStopLine) {
-      ctx.fillStyle = 'rgba(250, 252, 250, 0.95)';
-      // Left side of road approaching node = +y in local coords where +x points away from node
-      const inLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === -1 : l.dir === 1));
-      if (inLanes.length > 0) {
-        const yMin = Math.min(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) - l.width * 0.48));
-        const yMax = Math.max(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) + l.width * 0.48));
-        ctx.fillRect(2.1, yMin, 0.68, Math.max(1.2, yMax - yMin));
+    // 2. Thick white Stop Line (Garis Berhenti) & Approach Turn Arrows on incoming lanes ONLY (Indonesia LHT)
+    const inLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === -1 : l.dir === 1));
+    if (drawStopLine && inLanes.length > 0) {
+      const yMin = Math.min(...inLanes.map((l) => l.offset * flip - l.width * 0.48));
+      const yMax = Math.max(...inLanes.map((l) => l.offset * flip + l.width * 0.48));
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.96)';
+      ctx.fillRect(2.15, yMin, 0.72, Math.max(1.2, yMax - yMin));
+
+      // Crisp Indonesian approach lane turn arrows right behind the Stop Line
+      if (segLen > distFromCenter + 9) {
+        const at = node.allowedTurns || { left: true, straight: true, right: true };
+        ctx.fillStyle = 'rgba(246, 249, 246, 0.78)';
+        for (let i = 0; i < inLanes.length; i++) {
+          const ly = inLanes[i].offset * flip;
+          ctx.save();
+          ctx.translate(5.2, ly);
+          // Straight shaft pointing into intersection (-x)
+          if (at.straight !== false || (!at.left && !at.right)) {
+            ctx.beginPath();
+            ctx.moveTo(-1.4, 0);
+            ctx.lineTo(-0.2, -0.58);
+            ctx.lineTo(-0.2, -0.22);
+            ctx.lineTo(1.2, -0.22);
+            ctx.lineTo(1.2, 0.22);
+            ctx.lineTo(-0.2, 0.22);
+            ctx.lineTo(-0.2, 0.58);
+            ctx.closePath();
+            ctx.fill();
+          }
+          // Subtle left-turn branch on outermost left lane (+y in local coords)
+          if (at.left !== false && (i === 0 || inLanes.length === 1)) {
+            ctx.beginPath();
+            ctx.moveTo(-0.1, 0.15);
+            ctx.lineTo(-0.7, 0.95);
+            ctx.lineTo(-0.25, 0.95);
+            ctx.lineTo(0.25, 0.25);
+            ctx.closePath();
+            ctx.fill();
+          }
+          // Subtle right-turn branch on innermost right lane (-y in local coords)
+          if (at.right !== false && (i === inLanes.length - 1 || inLanes.length === 1)) {
+            ctx.beginPath();
+            ctx.moveTo(-0.1, -0.15);
+            ctx.lineTo(-0.7, -0.95);
+            ctx.lineTo(-0.25, -0.95);
+            ctx.lineTo(0.25, -0.25);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
       }
     }
 
@@ -2336,86 +2396,129 @@ export class GameRenderer {
   }
 
   _drawTrafficLights(ctx, roadGraph, elevation) {
-    for (const node of roadGraph.nodes.values()) {
-      if ((node.elevation || 0) !== elevation) continue;
-      if (node.roundaboutId || node.signalMode === 'priority') continue;
-      const connected = roadGraph.getNodeSegments(node.id).filter((s) => (s.elevation || 0) === elevation);
-      if (connected.length < 3) continue;
+    const geom = this._getRoadLayerGeom(roadGraph);
+    const junctions = geom.junctionsByLayer.get(elevation) || [];
 
-      for (const seg of connected) {
+    for (const jInfo of junctions) {
+      const node = jInfo.node;
+      if (!jInfo.isSignalized || node.roundaboutId || node.signalMode === 'priority') continue;
+
+      for (const arm of jInfo.arms) {
+        const seg = arm.seg;
         const n0 = roadGraph.nodes.get(seg.n0);
         const n1 = roadGraph.nodes.get(seg.n1);
         if (!n0 || !n1) continue;
         const spec = computeRoadGeometrySpec(seg);
+        const isStart = arm.isStart;
+
+        // Only mount APILL traffic light poles on arms that have incoming traffic!
+        const inLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === -1 : l.dir === 1));
+        if (inLanes.length === 0) continue;
+
         const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
-        const isStart = seg.n0 === node.id;
-        const distFromNode = Math.max(10, spec.carriagewayW * 0.72 + 4.4);
-        const t = isStart ? Math.min(0.35, distFromNode / segLen) : Math.max(0.65, 1 - distFromNode / segLen);
+        // Align pole precisely beside the Stop Line (NEVER inside intersection asphalt, even on Y/X/5-way!)
+        const distFromNode = arm.setback + 4.1;
+        const t = isStart ? Math.min(0.45, distFromNode / segLen) : Math.max(0.55, 1 - distFromNode / segLen);
         const p = quadPoint(n0, seg.ctrl, n1, t);
         const tan = quadTangent(n0, seg.ctrl, n1, t);
         const outAngle = isStart ? Math.atan2(tan.y, tan.x) : Math.atan2(-tan.y, -tan.x);
         const nrm = { x: -Math.sin(outAngle), y: Math.cos(outAngle) };
 
-        // Position pole on the left sidewalk side for incoming traffic (Indonesia LHT)
-        const sideOffset = spec.carriagewayW * 0.5 + (seg.sidewalk ? 1.7 : 1.5);
+        // Position pole neatly on the left sidewalk side for incoming traffic (Indonesia LHT)
+        const sideOffset = spec.carriagewayW * 0.5 + (seg.sidewalk ? 1.85 : 1.55);
         const lx = p.x + nrm.x * sideOffset;
         const ly = p.y + nrm.y * sideOffset;
 
         const color = roadGraph.getApproachSignalColor(node.id, seg.id);
+        const isMultiLane = inLanes.length >= 2;
+        const gantryReach = isMultiLane ? Math.min(6.5, inLanes.length * 2.2 + 1.4) : 2.1;
 
         ctx.save();
         ctx.translate(lx, ly);
-        ctx.rotate(outAngle);
+        ctx.rotate(outAngle); // +x away from junction, -y reaches across incoming lanes
 
-        // Pole shadow & mast arm
-        ctx.strokeStyle = 'rgba(20, 28, 24, 0.35)';
-        ctx.lineWidth = 0.7;
+        // 1. Grounded pole base & shadow
+        ctx.fillStyle = 'rgba(18, 26, 22, 0.34)';
         ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(0, -1.8);
+        ctx.arc(0.45, 0.45, 1.05, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#aeb6b0';
+        ctx.strokeStyle = '#3c4540';
+        ctx.lineWidth = 0.25;
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.85, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
 
-        // Dark 3-aspect Indonesian traffic light housing (Merah, Kuning, Hijau)
-        ctx.fillStyle = '#1b2024';
-        ctx.strokeStyle = '#3d454c';
-        ctx.lineWidth = 0.25;
-        this._roundRect(ctx, -1.1, -3.1, 2.2, 5.2, 0.65);
+        // 2. Overhead Indonesian APILL cantilever mast arm (tiang lengkung) reaching over incoming lanes
+        ctx.strokeStyle = 'rgba(18, 26, 22, 0.28)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(0.4, 0.3);
+        ctx.lineTo(0.4, -gantryReach + 0.3);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#cfd6d2';
+        ctx.lineWidth = 0.65;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -gantryReach);
+        ctx.stroke();
+
+        // 3. Dark 3-aspect Indonesian APILL signal head (Merah, Kuning, Hijau) mounted on gantry
+        const headY = -gantryReach * 0.62;
+        ctx.fillStyle = '#181d21';
+        ctx.strokeStyle = '#424c54';
+        ctx.lineWidth = 0.28;
+        this._roundRect(ctx, -1.15, headY - 2.6, 2.3, 5.2, 0.68);
         ctx.fill();
         ctx.stroke();
 
         // Red aspect
-        ctx.fillStyle = color === 'red' || color === 'allred' ? '#ff453a' : '#4a201f';
+        const isRed = color === 'red' || color === 'allred';
+        ctx.fillStyle = isRed ? '#ff453a' : '#4a201f';
         ctx.beginPath();
-        ctx.arc(0, -1.85, 0.58, 0, Math.PI * 2);
+        ctx.arc(0, headY - 1.45, 0.58, 0, Math.PI * 2);
         ctx.fill();
-        if (color === 'red' || color === 'allred') {
-          ctx.fillStyle = 'rgba(255, 69, 58, 0.35)';
+        if (isRed) {
+          ctx.fillStyle = 'rgba(255, 69, 58, 0.38)';
           ctx.beginPath();
-          ctx.arc(0, -1.85, 1.35, 0, Math.PI * 2);
+          ctx.arc(0, headY - 1.45, 1.45, 0, Math.PI * 2);
           ctx.fill();
         }
 
         // Yellow aspect
-        ctx.fillStyle = color === 'yellow' ? '#ffd60a' : '#4a4116';
+        const isYellow = color === 'yellow';
+        ctx.fillStyle = isYellow ? '#ffd60a' : '#4a4116';
         ctx.beginPath();
-        ctx.arc(0, -0.5, 0.58, 0, Math.PI * 2);
+        ctx.arc(0, headY, 0.58, 0, Math.PI * 2);
         ctx.fill();
-        if (color === 'yellow') {
-          ctx.fillStyle = 'rgba(255, 214, 10, 0.35)';
+        if (isYellow) {
+          ctx.fillStyle = 'rgba(255, 214, 10, 0.38)';
           ctx.beginPath();
-          ctx.arc(0, -0.5, 1.35, 0, Math.PI * 2);
+          ctx.arc(0, headY, 1.45, 0, Math.PI * 2);
           ctx.fill();
         }
 
         // Green aspect
-        ctx.fillStyle = color === 'green' ? '#30d158' : '#163d22';
+        const isGreen = color === 'green';
+        ctx.fillStyle = isGreen ? '#30d158' : '#163d22';
         ctx.beginPath();
-        ctx.arc(0, 0.85, 0.58, 0, Math.PI * 2);
+        ctx.arc(0, headY + 1.45, 0.58, 0, Math.PI * 2);
         ctx.fill();
-        if (color === 'green') {
-          ctx.fillStyle = 'rgba(48, 209, 88, 0.35)';
+        if (isGreen) {
+          ctx.fillStyle = 'rgba(48, 209, 88, 0.38)';
           ctx.beginPath();
-          ctx.arc(0, 0.85, 1.35, 0, Math.PI * 2);
+          ctx.arc(0, headY + 1.45, 1.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 4. Subtle green Belok Kiri Jalan Terus (LTOR) side indicator dot when enabled
+        if (node.leftTurnOnRed !== false && (!node.allowedTurns || node.allowedTurns.left !== false)) {
+          ctx.fillStyle = '#30d158';
+          ctx.beginPath();
+          ctx.arc(0, headY + 2.55, 0.32, 0, Math.PI * 2);
           ctx.fill();
         }
 

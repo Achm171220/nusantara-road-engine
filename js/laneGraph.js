@@ -62,7 +62,33 @@ export class LaneGraph {
           const rbHalfW = rb ? (rb.lanes * 3.5) * 0.5 + 1.8 : 6.0;
           return rbHalfW + 3.0 + Math.min(5.5, spec.carriagewayW * 0.16);
         }
-        if (deg >= 3) return Math.max(spec.carriagewayW * 0.65 + 3.4, Math.min(spec.totalW * 0.56, 13.5));
+        if (deg >= 3) {
+          let base = Math.max(spec.carriagewayW * 0.72 + 4.2, Math.min(spec.totalW * 0.62, 15.5));
+          if (deg >= 5) base *= 1.15;
+          // Check minimum angle with neighboring arms at this junction so acute Y/X/5-way arms stop cleanly behind Zebra!
+          const connected = roadGraph.getNodeSegments(nodeObj.id);
+          const myStart = seg.n0 === nodeObj.id;
+          const myTan = quadTangent(n0, seg.ctrl, n1, myStart ? 0.03 : 0.97);
+          const myDir = myStart ? myTan : { x: -myTan.x, y: -myTan.y };
+          let minDelta = Math.PI;
+          for (const other of connected) {
+            if (other.id === seg.id) continue;
+            const o0 = roadGraph.nodes.get(other.n0);
+            const o1 = roadGraph.nodes.get(other.n1);
+            if (!o0 || !o1) continue;
+            const oStart = other.n0 === nodeObj.id;
+            const oTan = quadTangent(o0, other.ctrl, o1, oStart ? 0.03 : 0.97);
+            const oDir = oStart ? oTan : { x: -oTan.x, y: -oTan.y };
+            const ang = Math.acos(Math.max(-1, Math.min(1, myDir.x * oDir.x + myDir.y * oDir.y)));
+            if (ang < minDelta) minDelta = ang;
+          }
+          if (minDelta < 1.5) {
+            const needed = (spec.totalW * 0.5) / Math.tan(Math.max(0.26, minDelta * 0.5)) + 4.8;
+            base = Math.max(base, Math.min(needed, 26));
+          }
+          const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+          return Math.min(base, segLen * 0.40);
+        }
 
         // Degree-2 bend: compute exact angle between the two connected segments
         const connected = roadGraph.getNodeSegments(nodeObj.id);
