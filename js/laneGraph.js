@@ -12,6 +12,7 @@ import {
   dist,
 } from './geometry.js';
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry } from './roadGraph.js';
+import { computeIndependentSlipGeometry } from './slipRoads.js';
 
 export class LaneGraph {
   constructor() {
@@ -534,6 +535,149 @@ export class LaneGraph {
       }
     }
 
+    // 3. Build Independent Graph-Based Slip Road Lanes & Mid-Lane Diverge/Merge Connectors
+    // (Never splits or mutates host segments — multiple Slip Roads coexist cleanly on any 1..12 lane road!)
+    if (roadGraph.slipRoads && roadGraph.slipRoads.size > 0) {
+      for (const slip of roadGraph.slipRoads.values()) {
+        const sg = computeIndependentSlipGeometry(roadGraph, slip);
+        if (!sg || sg.rampPts.length < 2) continue;
+
+        const resolveHostLane = (anchor) => {
+          let lane = anchor.laneId ? this.lanes.get(anchor.laneId) : null;
+          if (lane) return lane;
+          const group = this.segmentLanes.get(anchor.segId);
+          if (!group) return null;
+          const dirArr = anchor.dir >= 0 ? group.fwd : group.rev;
+          return dirArr[0] || group.fwd[0] || group.rev[0] || null;
+        };
+
+        const startLane = resolveHostLane(slip.startAnchor);
+        const endLane = resolveHostLane(slip.endAnchor);
+        if (!startLane || !endLane) continue;
+
+        const slipLut = buildCurveLUT(sg.rampPts);
+        if (slipLut.length < 1.0) continue;
+
+        const slipLaneId = `${slip.id}_L0_f`;
+        const elev = sg.elevation || 0;
+        const slipLane = {
+          id: slipLaneId,
+          isConnector: false,
+          segId: slip.id,
+          slipId: slip.id,
+          laneIndex: 0,
+          dir: 1,
+          busway: false,
+          startElev: elev,
+          endElev: elev,
+          elevation: elev,
+          renderLayer: elev,
+          speedLimitMS: (slip.speedLimit || 46) / 3.6,
+          fromNode: slip.startAnchor.id,
+          toNode: slip.endAnchor.id,
+          lut: slipLut,
+          outgoingConnectors: [],
+          neighborLanes: [],
+          lanePos: 0,
+          laneCount: 1,
+          leftNeighbor: null,
+          rightNeighbor: null,
+          segTurnMap: new Map(),
+          isDedicatedLeft: false,
+          isSlipRoad: true,
+          slipGeom: sg,
+          isRoundabout: false,
+          roundaboutId: null,
+        };
+
+        this.lanes.set(slipLaneId, slipLane);
+        this.segmentLanes.set(slip.id, { fwd: [slipLane], rev: [] });
+
+        // Exact arc-length projection of diverge start (pLaneA) on startLane and merge end (pLaneB) on endLane
+        const fromTriggerS = Math.max(
+          1.2,
+          Math.min(startLane.lut.length - 1.2, projectPointToLutS(startLane.lut, sg.pLaneA))
+        );
+        const toStartS = Math.max(
+          0.5,
+          Math.min(endLane.lut.length - 1.5, projectPointToLutS(endLane.lut, sg.pLaneB))
+        );
+
+        const divergeLut = buildCurveLUT(sg.divergePathPts);
+        const mergeLut = buildCurveLUT(sg.mergePathPts);
+
+        if (divergeLut.length >= 0.3) {
+          const divId = `c_slip_div_${slip.id}`;
+          const divConn = {
+            id: divId,
+            isConnector: true,
+            isRoundaboutLink: false,
+            isRoundaboutMerge: false,
+            isRoundaboutEntry: false,
+            isRoundaboutExit: false,
+            isSlipMerge: true,
+            isSlipDiverge: true,
+            fromTriggerS,
+            toStartS: 0,
+            nodeId: slip.startAnchor.id,
+            inSegId: startLane.segId,
+            outSegId: slip.id,
+            fromLaneId: startLane.id,
+            toLaneId: slipLaneId,
+            startElev: elev,
+            endElev: elev,
+            elevation: elev,
+            renderLayer: elev,
+            speedLimitMS: Math.min(startLane.speedLimitMS, slipLane.speedLimitMS, 12.5),
+            turnSignal: 'left',
+            turnType: 'left',
+            lut: divergeLut,
+          };
+          this.connectors.set(divId, divConn);
+          startLane.outgoingConnectors.push(divConn);
+
+          // Notify all parallel lanes on startLane's segment so vehicles wanting this slip road
+          // proactively pre-position into the outermost left lane (lanePos === 0)!
+          const startGroup = this.segmentLanes.get(startLane.segId);
+          const parallelStart = startGroup ? (startLane.dir > 0 ? startGroup.fwd : startGroup.rev) : [startLane];
+          for (const pl of parallelStart) {
+            pl.segTurnMap.set(slip.id, 'left');
+          }
+        }
+
+        if (mergeLut.length >= 0.3) {
+          const mrgId = `c_slip_mrg_${slip.id}`;
+          const mrgConn = {
+            id: mrgId,
+            isConnector: true,
+            isRoundaboutLink: false,
+            isRoundaboutMerge: false,
+            isRoundaboutEntry: false,
+            isRoundaboutExit: false,
+            isSlipMerge: true,
+            isSlipDiverge: false,
+            fromTriggerS: slipLane.lut.length,
+            toStartS,
+            nodeId: slip.endAnchor.id,
+            inSegId: slip.id,
+            outSegId: endLane.segId,
+            fromLaneId: slipLaneId,
+            toLaneId: endLane.id,
+            startElev: elev,
+            endElev: elev,
+            elevation: elev,
+            renderLayer: elev,
+            speedLimitMS: Math.min(slipLane.speedLimitMS, endLane.speedLimitMS, 12.5),
+            turnSignal: 'right',
+            turnType: 'straight',
+            lut: mergeLut,
+          };
+          this.connectors.set(mrgId, mrgConn);
+          slipLane.outgoingConnectors.push(mrgConn);
+        }
+      }
+    }
+
     this.builtVersion = roadGraph.version;
   }
 
@@ -643,4 +787,26 @@ function trimPolyline(lut, trimStart, trimEnd) {
     pts.push({ x: sample.x, y: sample.y });
   }
   return pts;
+}
+
+function projectPointToLutS(lut, pt) {
+  if (!lut || !lut.pts || lut.pts.length < 2) return 0;
+  let bestS = 0;
+  let bestD2 = Infinity;
+  for (let i = 0; i < lut.pts.length - 1; i++) {
+    const a = lut.pts[i];
+    const b = lut.pts[i + 1];
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const len2 = abx * abx + aby * aby;
+    const frac = len2 > 1e-6 ? Math.max(0, Math.min(1, ((pt.x - a.x) * abx + (pt.y - a.y) * aby) / len2)) : 0;
+    const px = a.x + abx * frac;
+    const py = a.y + aby * frac;
+    const d2 = (pt.x - px) * (pt.x - px) + (pt.y - py) * (pt.y - py);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestS = lut.cum[i] + (lut.cum[i + 1] - lut.cum[i]) * frac;
+    }
+  }
+  return bestS;
 }

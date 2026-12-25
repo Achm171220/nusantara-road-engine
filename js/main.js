@@ -9,6 +9,7 @@ import { GameRenderer } from './renderer.js';
 import { loadRegionTerrain, searchLocations } from './osm.js';
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent } from './geometry.js';
+import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad } from './slipRoads.js';
 
 // ==================== App State ====================
 const canvas = document.getElementById('game-canvas');
@@ -24,7 +25,7 @@ let isInGame = false;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
 const uiState = {
-  tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'delete' | 'pan'
+  tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'upgrade' | 'delete' | 'pan'
   buildConfig: {
     type: 'local',
     lanes: 2,
@@ -43,12 +44,17 @@ const uiState = {
   buildStartNode: null,
   curveStage: 0, // 0: pick start, 1: pick bend ctrl, 2: pick end
   curveCtrl: null,
+  slipStartAnchor: null,
+  slipHoverAnchor: null,
+  slipValidation: null,
   pointerWorld: null,
   snapPoint: null,
   selectedSegId: null,
   selectedNodeId: null,
+  selectedSlipId: null,
   hoverSegId: null,
   hoverNodeId: null,
+  hoverSlipId: null,
   draggingNodeId: null,
   isPanning: false,
   panStartScreen: null,
@@ -217,13 +223,15 @@ function finishRoadChain() {
   uiState.curveStage = 0;
   uiState.curveCtrl = null;
   uiState.slipCtrl = null;
+  uiState.slipStartAnchor = null;
+  uiState.slipValidation = null;
   uiState.snappedAngleDeg = null;
   updateBuildHint();
 }
 
 function updateBuildHint() {
   if (el.btnFinishRoad) {
-    el.btnFinishRoad.classList.toggle('hidden', !uiState.buildStart);
+    el.btnFinishRoad.classList.toggle('hidden', !(uiState.buildStart || uiState.slipStartAnchor));
   }
   const hints = {
     select: 'Klik jalan/simpul untuk edit · Tarik simpul untuk geser',
@@ -236,12 +244,12 @@ function updateBuildHint() {
         : uiState.curveStage === 1
           ? 'Klik titik lengkungan · Klik kanan / "Selesai" untuk batal'
           : 'Klik titik akhir jalan lengkung · Klik kanan / "Selesai" untuk batal',
-    slip: uiState.buildStart
-      ? 'Klik jalan tujuan (lengkung otomatis) · Klik kanan / "Selesai" batal'
-      : 'Slip Road: Klik/tarik dari jalan sebelum simpang ke jalan tujuan (bypass lampu merah!)',
+    slip: uiState.slipStartAnchor
+      ? 'Pilih End Anchor pada lajur tujuan · Klik kanan / "Selesai" batal'
+      : 'Slip Anchor: Klik lajur jalan untuk pasang Start Node (mendukung banyak slip road di 1 ruas!)',
     roundabout: 'Klik area peta untuk menempatkan bundaran',
     upgrade: `Klik ruas jalan untuk upgrade ke ${(ROAD_TYPES[uiState.buildConfig.type]?.name || 'Jalan')} (${uiState.buildConfig.lanes} lajur)`,
-    delete: 'Klik ruas jalan atau simpul untuk menghapus',
+    delete: 'Klik ruas jalan, slip road, atau simpul untuk menghapus',
     pan: 'Tarik peta untuk menggeser kamera · Scroll untuk zoom',
   };
   el.buildHint.textContent = hints[uiState.tool] || '';
@@ -1021,6 +1029,9 @@ function setTool(tool) {
   uiState.curveStage = 0;
   uiState.curveCtrl = null;
   uiState.slipCtrl = null;
+  uiState.slipStartAnchor = null;
+  uiState.slipHoverAnchor = null;
+  uiState.slipValidation = null;
   uiState.snappedAngleDeg = null;
   uiState.isPanning = false;
   uiState.panStartScreen = null;
@@ -1039,6 +1050,7 @@ function setTool(tool) {
 function clearSelection() {
   uiState.selectedSegId = null;
   uiState.selectedNodeId = null;
+  uiState.selectedSlipId = null;
   syncPropsPanel();
 }
 
@@ -1375,6 +1387,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   }
 
   if (uiState.tool === 'delete') {
+    const slipHit = findNearestSlipRoad(roadGraph, wx, wy, Math.max(9, 12 / camera.zoom));
+    if (slipHit) {
+      roadGraph.deleteSlipRoad(slipHit.slip.id, true);
+      rebuildLaneGraph();
+      showToast('Slip Road dihapus (jalan utama tetap utuh)', 1400);
+      return;
+    }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(10, 14 / camera.zoom));
     if (segHit) {
       roadGraph.deleteSegment(segHit.seg.id, true);
@@ -1590,14 +1609,44 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   };
 
   if (uiState.tool === 'slip') {
-    if (!uiState.buildStart) {
-      const startElev = getSnapElevation(snap, elev);
-      uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
-      uiState.slipCtrl = null;
+    const snapR = Math.max(24, 30 / camera.zoom);
+    const anc = snapSlipAnchor(roadGraph, wx, wy, elev, snapR);
+    if (!uiState.slipStartAnchor) {
+      if (!anc) {
+        showToast('Klik pada lajur jalan untuk memasang Start Anchor Node', 1700);
+        return;
+      }
+      uiState.slipStartAnchor = anc;
+      uiState.slipValidation = null;
       updateBuildHint();
-    } else {
-      commitSlipRoad(uiState.buildStart, snap);
+      return;
     }
+
+    if (!anc) {
+      showToast('Klik pada lajur jalan tujuan untuk memasang End Anchor Node', 1700);
+      return;
+    }
+
+    const val = validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc);
+    if (!val.valid) {
+      uiState.slipValidation = val;
+      showToast(`⚠ ${val.reason}`, 2000);
+      return;
+    }
+
+    const created = roadGraph.addSlipRoad(
+      uiState.slipStartAnchor,
+      anc,
+      { type: uiState.slipStartAnchor.type, elevation: uiState.slipStartAnchor.elevation },
+      true
+    );
+    if (created) {
+      rebuildLaneGraph();
+      const fromName = ROAD_TYPES[uiState.slipStartAnchor.type]?.name || 'Jalan';
+      const toName = ROAD_TYPES[anc.type]?.name || 'Jalan';
+      showToast(`Slip Road independen (${fromName} → ${toName}) terpasang!`);
+    }
+    finishRoadChain();
     return;
   }
 
@@ -1796,8 +1845,8 @@ function initInput() {
         uiState.draggingNodeId = nodeHit.id;
         roadGraph.pushHistory();
       }
-    } else if ((uiState.tool === 'straight' || uiState.tool === 'slip') && !uiState.buildStart) {
-      // Allow optional fluid drag-to-build (press, drag > 28px, release) alongside normal click-click!
+    } else if ((uiState.tool === 'straight' || uiState.tool === 'slip') && !uiState.buildStart && !uiState.slipStartAnchor) {
+      // Allow optional fluid drag-to-build (press, drag > 22px, release) alongside normal click-click!
       dragBuildOrigin = { screenX: e.clientX, screenY: e.clientY, worldX: world.x, worldY: world.y, startedDrag: false };
     }
     uiState.pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -1854,21 +1903,42 @@ function initInput() {
     // Engage drag-to-build seamlessly if user pulls > 22px on Straight or Slip tool
     if (dragBuildOrigin && !dragBuildOrigin.startedDrag && dist(dragBuildOrigin.screenX, dragBuildOrigin.screenY, e.clientX, e.clientY) > 22) {
       dragBuildOrigin.startedDrag = true;
-      const startSnap = computeSmartSnap(dragBuildOrigin.worldX, dragBuildOrigin.worldY, elev, e.shiftKey);
-      const sElev = startSnap.node ? (startSnap.node.elevation || 0) : startSnap.seg ? Math.round(roadGraph.getSegmentElevationAt(startSnap.seg, startSnap.t)) : elev;
-      uiState.buildStart = { x: startSnap.x, y: startSnap.y, snap: startSnap, elevation: sElev };
-      updateBuildHint();
+      if (uiState.tool === 'slip') {
+        const startAnc = snapSlipAnchor(roadGraph, dragBuildOrigin.worldX, dragBuildOrigin.worldY, elev, Math.max(24, 30 / camera.zoom));
+        if (startAnc) {
+          uiState.slipStartAnchor = startAnc;
+          uiState.slipValidation = null;
+          updateBuildHint();
+        }
+      } else {
+        const startSnap = computeSmartSnap(dragBuildOrigin.worldX, dragBuildOrigin.worldY, elev, e.shiftKey);
+        const sElev = startSnap.node ? (startSnap.node.elevation || 0) : startSnap.seg ? Math.round(roadGraph.getSegmentElevationAt(startSnap.seg, startSnap.t)) : elev;
+        uiState.buildStart = { x: startSnap.x, y: startSnap.y, snap: startSnap, elevation: sElev };
+        updateBuildHint();
+      }
     }
 
-    uiState.snapPoint = computeSmartSnap(world.x, world.y, elev, e.shiftKey);
-    if (uiState.tool === 'slip' && uiState.buildStart) {
-      uiState.slipCtrl = computeSlipPreviewCtrl(uiState.buildStart, uiState.snapPoint || world);
+    if (uiState.tool === 'slip') {
+      const anc = snapSlipAnchor(roadGraph, world.x, world.y, elev, Math.max(24, 30 / camera.zoom));
+      uiState.slipHoverAnchor = anc;
+      uiState.slipValidation = uiState.slipStartAnchor
+        ? validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc)
+        : null;
+      uiState.snapPoint = null;
+    } else {
+      uiState.slipHoverAnchor = null;
+      uiState.slipValidation = null;
+      uiState.snapPoint = computeSmartSnap(world.x, world.y, elev, e.shiftKey);
     }
 
     const nHit = roadGraph.findNearestNode(world.x, world.y, Math.max(10, 14 / camera.zoom));
     uiState.hoverNodeId = nHit ? nHit.id : null;
     const sHit = roadGraph.findNearestSegment(world.x, world.y, Math.max(10, 14 / camera.zoom));
     uiState.hoverSegId = sHit ? sHit.seg.id : null;
+    const slHit = uiState.tool === 'delete' || uiState.tool === 'select'
+      ? findNearestSlipRoad(roadGraph, world.x, world.y, Math.max(9, 12 / camera.zoom))
+      : null;
+    uiState.hoverSlipId = slHit ? slHit.slip.id : null;
   });
 
   canvas.addEventListener('pointerup', (e) => {
@@ -1882,8 +1952,8 @@ function initInput() {
       uiState.isPanning = false;
       uiState.panStartScreen = null;
       canvas.style.cursor = uiState.tool === 'pan' ? 'grab' : 'crosshair';
-      // Quick right-click tap (< 7px movement) cleanly finishes active road chain!
-      if (rightPanStart && dist(rightPanStart.x, rightPanStart.y, e.clientX, e.clientY) < 7 && uiState.buildStart) {
+      // Quick right-click tap (< 7px movement) cleanly finishes active road chain or slip anchor!
+      if (rightPanStart && dist(rightPanStart.x, rightPanStart.y, e.clientX, e.clientY) < 7 && (uiState.buildStart || uiState.slipStartAnchor)) {
         finishRoadChain();
         showToast('Selesai membangun ruas jalan · Siap mulai jalan baru', 1300);
       }
@@ -1898,7 +1968,7 @@ function initInput() {
     }
 
     // Complete fluid drag-to-build on release!
-    if (dragBuildOrigin && dragBuildOrigin.startedDrag && uiState.buildStart) {
+    if (dragBuildOrigin && dragBuildOrigin.startedDrag && (uiState.buildStart || uiState.slipStartAnchor)) {
       const world = camera.screenToWorld(e.clientX, e.clientY);
       dragBuildOrigin = null;
       uiState.pointerDownPos = null;

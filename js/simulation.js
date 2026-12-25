@@ -366,9 +366,11 @@ export class TrafficSimulation {
       if (!lane.isConnector && v.nextConnector && !v.nextConnector.isRoundaboutLink) {
         const triggerS =
           v.nextConnector.fromTriggerS !== undefined ? v.nextConnector.fromTriggerS : lane.lut.length;
-        const sigColor = this.roadGraph.getApproachSignalColor(lane.toNode, lane.segId);
-        const junctionNode = this.roadGraph.nodes.get(lane.toNode);
+        const isSlipConn = Boolean(v.nextConnector.isSlipMerge);
+        const sigColor = isSlipConn ? 'green' : this.roadGraph.getApproachSignalColor(lane.toNode, lane.segId);
+        const junctionNode = isSlipConn ? null : this.roadGraph.nodes.get(lane.toNode);
         const hasRhk =
+          !isSlipConn &&
           !v.nextConnector.isRoundaboutMerge &&
           !v.nextConnector.isRoundaboutExit &&
           junctionNode &&
@@ -388,6 +390,7 @@ export class TrafficSimulation {
           junctionNode &&
           junctionNode.leftTurnOnRed !== false;
         const signalBlocks =
+          !isSlipConn &&
           !v.nextConnector.isRoundaboutExit &&
           !canLeftTurnOnRed &&
           (sigColor === 'red' ||
@@ -400,7 +403,7 @@ export class TrafficSimulation {
         if (!signalBlocks && distToStop >= -0.8 && distToStop < 20) {
           // 1. Intersection cross-arm clearance check: only yield to vehicles from NON-GREEN (cross-phase) arms
           // so opposing green arms (e.g. North & South in same phase) launch and flow simultaneously!
-          if (!v.nextConnector.isRoundaboutMerge) {
+          if (!isSlipConn && !v.nextConnector.isRoundaboutMerge) {
             const nodeDemand = demandByNode.get(lane.toNode);
             if (nodeDemand && nodeDemand.boxInSegs.size > 0) {
               for (const activeSegId of nodeDemand.boxInSegs) {
@@ -446,7 +449,7 @@ export class TrafficSimulation {
             }
           }
 
-          // 3. Exact target merge-zone check around toStartS (prevents overlap on roundabout entry, exit, & left turns!)
+          // 3. Exact target merge-zone check around toStartS (prevents overlap on roundabout & slip road merges!)
           if (!boxConflict) {
             const outLane = this.laneGraph.lanes.get(v.nextConnector.toLaneId);
             if (outLane) {
@@ -457,7 +460,7 @@ export class TrafficSimulation {
                   const o = outArr[k];
                   const clearBack = o.spec.length * 0.5 + spec.length * 0.5 + 4.0;
                   const clearFwd = o.spec.length * 0.5 + spec.length * 0.5 + 5.5;
-                  if (v.nextConnector.isRoundaboutMerge) {
+                  if (v.nextConnector.isRoundaboutMerge || (isSlipConn && !v.nextConnector.isSlipDiverge)) {
                     if (o.s >= mergeS - clearBack && o.s <= mergeS + clearFwd) {
                       exitBlocked = true;
                       break;

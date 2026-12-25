@@ -450,6 +450,7 @@ export class RoadGraph {
     this.nodes = new Map();
     this.segments = new Map();
     this.roundabouts = []; // metadata for central tropical islands
+    this.slipRoads = new Map(); // independent graph-based Slip Roads (never split host segments)
     this._nextId = 1;
     this.version = 1;
 
@@ -485,10 +486,13 @@ export class RoadGraph {
   }
 
   clear(recordHistory = true) {
-    if (recordHistory && (this.nodes.size > 0 || this.segments.size > 0)) this.pushHistory();
+    if (recordHistory && (this.nodes.size > 0 || this.segments.size > 0 || this.slipRoads.size > 0)) {
+      this.pushHistory();
+    }
     this.nodes.clear();
     this.segments.clear();
     this.roundabouts = [];
+    this.slipRoads.clear();
     this.version++;
   }
 
@@ -923,6 +927,7 @@ export class RoadGraph {
       }
     }
     this._cleanupRoundabouts();
+    this._cleanupSlipRoads();
     this.version++;
     return true;
   }
@@ -942,8 +947,63 @@ export class RoadGraph {
       if (this.getNodeDegree(n.id) === 0) this.nodes.delete(n.id);
     }
     this._cleanupRoundabouts();
+    this._cleanupSlipRoads();
     this.version++;
     return true;
+  }
+
+  /**
+   * Add an independent graph-based Slip Road referencing persistent host segment & lane IDs.
+   * NEVER splits or mutates host segments, so multiple Slip Roads coexist cleanly!
+   */
+  addSlipRoad(startAnchor, endAnchor, config = {}, recordHistory = true) {
+    if (!startAnchor || !endAnchor) return null;
+    if (!this.segments.has(startAnchor.segId) || !this.segments.has(endAnchor.segId)) return null;
+    if (recordHistory) this.pushHistory();
+
+    const slipId = this._id('slip');
+    const slip = {
+      id: slipId,
+      startAnchor: {
+        id: this._id('anch'),
+        segId: startAnchor.segId,
+        t: clamp(startAnchor.t, 0.06, 0.94),
+        laneIndex: startAnchor.laneIndex,
+        dir: startAnchor.dir >= 0 ? 1 : -1,
+        laneId: startAnchor.laneId || `${startAnchor.segId}_L${startAnchor.laneIndex}_${startAnchor.dir >= 0 ? 'f' : 'r'}`,
+      },
+      endAnchor: {
+        id: this._id('anch'),
+        segId: endAnchor.segId,
+        t: clamp(endAnchor.t, 0.06, 0.94),
+        laneIndex: endAnchor.laneIndex,
+        dir: endAnchor.dir >= 0 ? 1 : -1,
+        laneId: endAnchor.laneId || `${endAnchor.segId}_L${endAnchor.laneIndex}_${endAnchor.dir >= 0 ? 'f' : 'r'}`,
+      },
+      type: config.type || startAnchor.type || 'ramp',
+      lanes: 1,
+      speedLimit: config.speedLimit || Math.max(38, Math.min(55, startAnchor.speedLimit || 45)),
+      elevation: Math.round(config.elevation ?? startAnchor.elevation ?? 0),
+    };
+    this.slipRoads.set(slipId, slip);
+    this.version++;
+    return slip;
+  }
+
+  deleteSlipRoad(slipId, recordHistory = true) {
+    if (!this.slipRoads.has(slipId)) return false;
+    if (recordHistory) this.pushHistory();
+    this.slipRoads.delete(slipId);
+    this.version++;
+    return true;
+  }
+
+  _cleanupSlipRoads() {
+    for (const [id, slip] of Array.from(this.slipRoads.entries())) {
+      if (!this.segments.has(slip.startAnchor.segId) || !this.segments.has(slip.endAnchor.segId)) {
+        this.slipRoads.delete(id);
+      }
+    }
   }
 
   _cleanupRoundabouts() {
@@ -1299,12 +1359,14 @@ export class RoadGraph {
       nodes: Array.from(this.nodes.values()),
       segments: Array.from(this.segments.values()),
       roundabouts: this.roundabouts,
+      slipRoads: Array.from(this.slipRoads.values()),
     };
   }
 
   fromJSON(data) {
     this.nodes.clear();
     this.segments.clear();
+    this.slipRoads.clear();
     this.roundabouts = Array.isArray(data.roundabouts) ? data.roundabouts.map((r) => ({ ...r })) : [];
     for (const n of data.nodes || []) {
       this.nodes.set(n.id, { ...n });
@@ -1316,7 +1378,15 @@ export class RoadGraph {
         laneDirs: [...(s.laneDirs || defaultLaneDirs(s.lanes || 2, s.direction || 'both'))],
       });
     }
-    this._nextId = data.nextId || (this.nodes.size + this.segments.size + 10);
+    for (const sl of data.slipRoads || []) {
+      if (!sl || !sl.startAnchor || !sl.endAnchor) continue;
+      this.slipRoads.set(sl.id, {
+        ...sl,
+        startAnchor: { ...sl.startAnchor },
+        endAnchor: { ...sl.endAnchor },
+      });
+    }
+    this._nextId = data.nextId || (this.nodes.size + this.segments.size + this.slipRoads.size + 10);
     this.version++;
   }
 }

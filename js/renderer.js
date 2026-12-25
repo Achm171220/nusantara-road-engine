@@ -10,6 +10,7 @@
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
 import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon } from './geometry.js';
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry } from './roadGraph.js';
+import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING } from './slipRoads.js';
 import { isPointInWater, isPointInBoundary } from './osm.js';
 
 export class GameRenderer {
@@ -2088,9 +2089,25 @@ export class GameRenderer {
       }
     }
 
-    // Engineered 1-Lane Slip Roads (Single Source of Truth: C1 Cubic Bezier + 14m Diverge/Merge Tapers + Clean Curbs!)
+    // Engineered 1-Lane Slip Roads (Single Source of Truth: C1 Cubic Bezier + Diverge/Merge Tapers + Clean Curbs!)
     for (const sSeg of slipSegs) {
       this._drawEngineeredSlipRoad(ctx, roadGraph, sSeg, uiState, elevation);
+    }
+    if (roadGraph.slipRoads && roadGraph.slipRoads.size > 0) {
+      for (const slip of roadGraph.slipRoads.values()) {
+        const slipElev = Math.round(slip.elevation || 0);
+        const matchesLayer =
+          elevation === 0
+            ? slipElev === 0
+            : elevation > 0
+              ? slipElev > 0
+              : slipElev < 0;
+        if (!matchesLayer) continue;
+        const sg = computeIndependentSlipGeometry(roadGraph, slip);
+        if (sg) {
+          this._drawEngineeredSlipRoadGeom(ctx, sg, slip.id, uiState, elevation, true);
+        }
+      }
     }
     ctx.restore();
   }
@@ -2098,7 +2115,12 @@ export class GameRenderer {
   _drawEngineeredSlipRoad(ctx, roadGraph, seg, uiState, elevation) {
     const sg = computeSlipRoadGeometry(roadGraph, seg);
     if (!sg) return;
+    this._drawEngineeredSlipRoadGeom(ctx, sg, seg.id, uiState, elevation, false);
+  }
 
+  _drawEngineeredSlipRoadGeom(ctx, sg, id, uiState, elevation, isIndependent = false) {
+    const hasMainA = sg.hasMainA !== false;
+    const hasMainB = sg.hasMainB !== false;
     const asphalt = elevation < 0 ? '#2b3237' : sg.asphaltColor;
     const strokePoly = (pts) => {
       if (pts.length < 2) return;
@@ -2157,16 +2179,17 @@ export class GameRenderer {
     }
 
     // Selection / Delete hover highlight (only while hovering/selected — 0% visual artifacts otherwise!)
-    if (uiState.selectedSegId === seg.id || (uiState.hoverSegId === seg.id && uiState.tool === 'delete')) {
+    const isSelected = isIndependent ? uiState.selectedSlipId === id : uiState.selectedSegId === id;
+    const isDeleteHover =
+      uiState.tool === 'delete' && (isIndependent ? uiState.hoverSlipId === id : uiState.hoverSegId === id);
+    if (isSelected || isDeleteHover) {
       buildUnifiedAsphaltPath(1.2);
-      ctx.strokeStyle = uiState.hoverSegId === seg.id && uiState.tool === 'delete'
-        ? 'rgba(220, 65, 55, 0.55)'
-        : 'rgba(70, 204, 144, 0.50)';
+      ctx.strokeStyle = isDeleteHover ? 'rgba(220, 65, 55, 0.65)' : 'rgba(70, 204, 144, 0.55)';
       ctx.lineWidth = 1.6;
       ctx.stroke();
     }
 
-    // 2. Cleanly erase main road's solid white edge line ONLY along the 14m Diverge & Merge openings
+    // 2. Cleanly erase main road's solid white edge line ONLY along the Diverge & Merge openings
     const eraseEdgeStrip = (pStart, pEnd, leftN) => {
       const inX = -leftN.x * 0.75;
       const inY = -leftN.y * 0.75;
@@ -2179,20 +2202,20 @@ export class GameRenderer {
       ctx.fillStyle = asphalt;
       ctx.fill();
     };
-    if (sg.hasMainA) eraseEdgeStrip(sg.divergeEdgeStart, sg.divergeEdgeEnd, sg.leftA);
-    if (sg.hasMainB) eraseEdgeStrip(sg.mergeEdgeStart, sg.mergeEdgeEnd, sg.leftB);
+    if (hasMainA) eraseEdgeStrip(sg.divergeEdgeStart, sg.divergeEdgeEnd, sg.leftA);
+    if (hasMainB) eraseEdgeStrip(sg.mergeEdgeStart, sg.mergeEdgeEnd, sg.leftB);
 
     // 3. Crisp Highway Dashed Diverge & Merge Guide Lines right along the leftmost lane boundary!
     ctx.strokeStyle = 'rgba(248, 250, 248, 0.88)';
     ctx.lineWidth = 0.28;
-    if (sg.hasMainA) {
+    if (hasMainA) {
       ctx.setLineDash([2.0, 1.8]);
       ctx.beginPath();
       ctx.moveTo(sg.divergeEdgeStart.x, sg.divergeEdgeStart.y);
       ctx.lineTo(sg.divergeEdgeEnd.x, sg.divergeEdgeEnd.y);
       ctx.stroke();
     }
-    if (sg.hasMainB) {
+    if (hasMainB) {
       ctx.setLineDash([1.2, 1.1]); // Tighter Give-Way merge dashes on exit
       ctx.beginPath();
       ctx.moveTo(sg.mergeEdgeStart.x, sg.mergeEdgeStart.y);
@@ -3268,21 +3291,175 @@ export class GameRenderer {
       return;
     }
 
-    // Straight / Curve / Slip Road live road preview
-    if ((tool === 'straight' || tool === 'curve' || tool === 'slip') && buildStart && pointerWorld) {
-      const isSlip = tool === 'slip';
-      const slipLanes = 1;
-      const previewCfg = isSlip
-        ? { ...buildConfig, lanes: slipLanes, direction: 'forward', median: false, sidewalk: false, shoulder: false }
-        : buildConfig;
+    // Interactive Slip Road Smart Anchor Node Preview (ONLY visible while Slip tool is active!)
+    if (tool === 'slip') {
+      const drawAnchorNode = (anc, color, label, isGhost = false) => {
+        if (!anc) return;
+        ctx.save();
+        // Outer glow ring snapped cleanly onto lane centerline
+        ctx.beginPath();
+        ctx.arc(anc.x, anc.y, (isGhost ? 4.6 : 5.4) * invScale, 0, Math.PI * 2);
+        ctx.fillStyle = isGhost ? 'rgba(15, 28, 22, 0.35)' : color;
+        ctx.fill();
+        ctx.strokeStyle = isGhost ? color : '#ffffff';
+        ctx.lineWidth = 2.0 * invScale;
+        ctx.stroke();
+
+        // Directional travel arrow inside Anchor Node showing exact lane flow
+        ctx.save();
+        ctx.translate(anc.x, anc.y);
+        ctx.rotate(Math.atan2(anc.ty, anc.tx));
+        ctx.fillStyle = isGhost ? color : '#ffffff';
+        const s = 2.6 * invScale;
+        ctx.beginPath();
+        ctx.moveTo(s, 0);
+        ctx.lineTo(-s * 0.65, -s * 0.58);
+        ctx.lineTo(-s * 0.3, 0);
+        ctx.lineTo(-s * 0.65, s * 0.58);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Subtle connector tick from lane centerline to ramp curb edge
+        ctx.beginPath();
+        ctx.moveTo(anc.x, anc.y);
+        ctx.lineTo(anc.rampX, anc.rampY);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.4 * invScale;
+        ctx.setLineDash([2.2, 2.0]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (label) {
+          drawPinLabel(anc.x, anc.y - 4 * invScale, label, color);
+        }
+        ctx.restore();
+      };
+
+      // 1. Show subtle existing Slip Road Anchor Nodes so players see spacing clearances
+      if (roadGraph.slipRoads && roadGraph.slipRoads.size > 0) {
+        ctx.save();
+        for (const sl of roadGraph.slipRoads.values()) {
+          for (const ancRef of [sl.startAnchor, sl.endAnchor]) {
+            const ev = evaluateSlipAnchor(roadGraph, ancRef);
+            if (!ev) continue;
+            ctx.beginPath();
+            ctx.arc(ev.x, ev.y, 3.0 * invScale, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(245, 196, 81, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.1 * invScale;
+            ctx.stroke();
+            // Highlight spacing zone if hover pointer is close to this anchor
+            if (uiState.slipHoverAnchor && dist(ev.x, ev.y, uiState.slipHoverAnchor.x, uiState.slipHoverAnchor.y) < MIN_ANCHOR_SPACING * 1.45) {
+              ctx.beginPath();
+              ctx.arc(ev.x, ev.y, MIN_ANCHOR_SPACING, 0, Math.PI * 2);
+              ctx.strokeStyle = 'rgba(245, 196, 81, 0.35)';
+              ctx.lineWidth = 1.1 * invScale;
+              ctx.setLineDash([3, 3]);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      const startAnc = uiState.slipStartAnchor;
+      const hoverAnc = uiState.slipHoverAnchor;
+      const val = uiState.slipValidation;
+
+      // 2. Live Preview of the curved 1-lane Slip Road + Diverge/Merge Tapers + Conflict Warning
+      if (startAnc && hoverAnc) {
+        const isValid = !val || val.valid;
+        const previewSg = computeIndependentSlipGeometry(roadGraph, {
+          startAnchor: startAnc,
+          endAnchor: hoverAnc,
+        });
+
+        if (previewSg && previewSg.fullOuterCurb.length >= 2) {
+          ctx.save();
+          // Unified preview silhouette
+          ctx.beginPath();
+          ctx.moveTo(previewSg.fullOuterCurb[0].x, previewSg.fullOuterCurb[0].y);
+          for (let i = 1; i < previewSg.fullOuterCurb.length; i++) {
+            ctx.lineTo(previewSg.fullOuterCurb[i].x, previewSg.fullOuterCurb[i].y);
+          }
+          ctx.lineTo(previewSg.mergeEdgeStart.x, previewSg.mergeEdgeStart.y);
+          for (let i = previewSg.innerCurbPts.length - 1; i >= 0; i--) {
+            ctx.lineTo(previewSg.innerCurbPts[i].x, previewSg.innerCurbPts[i].y);
+          }
+          ctx.lineTo(previewSg.divergeEdgeStart.x, previewSg.divergeEdgeStart.y);
+          ctx.closePath();
+
+          ctx.fillStyle = isValid ? 'rgba(38, 198, 138, 0.32)' : 'rgba(229, 72, 77, 0.34)';
+          ctx.fill();
+          ctx.strokeStyle = isValid ? '#26c68a' : '#e5484d';
+          ctx.lineWidth = 1.6 * invScale;
+          ctx.stroke();
+
+          // Centerline dashed trajectory + flow arrows
+          ctx.beginPath();
+          ctx.moveTo(previewSg.rampPts[0].x, previewSg.rampPts[0].y);
+          for (let i = 1; i < previewSg.rampPts.length; i++) {
+            ctx.lineTo(previewSg.rampPts[i].x, previewSg.rampPts[i].y);
+          }
+          ctx.strokeStyle = isValid ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 220, 220, 0.9)';
+          ctx.lineWidth = 1.3 * invScale;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Flow chevrons along preview
+          ctx.fillStyle = isValid ? '#ffffff' : '#ffe3e3';
+          const np = previewSg.rampPts.length;
+          for (const f of [0.25, 0.5, 0.75]) {
+            const pt = previewSg.rampPts[Math.min(np - 1, Math.round(f * (np - 1)))];
+            ctx.save();
+            ctx.translate(pt.x, pt.y);
+            ctx.rotate(Math.atan2(pt.ty, pt.tx));
+            ctx.beginPath();
+            ctx.moveTo(2.0, 0);
+            ctx.lineTo(-1.1, -1.0);
+            ctx.lineTo(-0.5, 0);
+            ctx.lineTo(-1.1, 1.0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Conflict reason pill at midpoint when invalid
+          if (!isValid && val && val.reason) {
+            const midPt = previewSg.rampPts[Math.floor(np * 0.5)];
+            drawPinLabel(midPt.x, midPt.y - 6 * invScale, `⚠ ${val.reason}`, '#c93338');
+          }
+          ctx.restore();
+        }
+      }
+
+      // 3. Draw Start Anchor & Hover End Anchor
+      if (startAnc) {
+        drawAnchorNode(startAnc, '#10b981', 'AWAL SLIP', false);
+        if (hoverAnc) {
+          const isValid = !val || val.valid;
+          drawAnchorNode(hoverAnc, isValid ? '#0ea5e9' : '#e5484d', isValid ? 'AKHIR SLIP (KLIK)' : 'KONFLIK', true);
+        }
+      } else if (hoverAnc) {
+        const roadLabel = (ROAD_TYPES[hoverAnc.type]?.name || 'Jalan').toUpperCase();
+        drawAnchorNode(hoverAnc, '#10b981', `ANCHOR · ${roadLabel} (${hoverAnc.laneCount}L)`, true);
+      }
+      return;
+    }
+
+    // Straight / Curve live road preview
+    if ((tool === 'straight' || tool === 'curve') && buildStart && pointerWorld) {
+      const previewCfg = buildConfig;
       const spec = computeRoadGeometrySpec(previewCfg);
       const end = snapPoint || pointerWorld;
       const ctrl =
-        isSlip && uiState.slipCtrl
-          ? uiState.slipCtrl
-          : tool === 'curve' && curveCtrl
-            ? curveCtrl
-            : { x: (buildStart.x + end.x) * 0.5, y: (buildStart.y + end.y) * 0.5 };
+        tool === 'curve' && curveCtrl
+          ? curveCtrl
+          : { x: (buildStart.x + end.x) * 0.5, y: (buildStart.y + end.y) * 0.5 };
 
       ctx.save();
 
