@@ -662,7 +662,7 @@ select:focus {
   background: var(--danger-soft);
 }
 
-/* ==================== Iconic Bottom Dock ==================== */
+/* ==================== Clean & Fresh Floating Bottom Dock ==================== */
 
 .tool-dock {
   position: fixed;
@@ -673,27 +673,88 @@ select:focus {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 6px 8px;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(14px);
+  gap: 6px;
   max-width: calc(100vw - 16px);
+  pointer-events: none;
+}
+
+.dock-sub-bar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(20, 48, 36, 0.1);
+  box-shadow: 0 6px 20px rgba(15, 35, 26, 0.1);
+  backdrop-filter: blur(16px);
+  max-width: 100%;
+}
+
+.sub-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: rgba(240, 245, 242, 0.85);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.sub-pill-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.sub-pill-btn.active {
+  background: linear-gradient(135deg, #1d7a56, #156244);
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(21, 98, 68, 0.28);
+}
+
+.sub-pill-btn.props-trigger-btn.open {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dock-main-card {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.93);
+  border: 1px solid rgba(20, 48, 36, 0.1);
+  box-shadow: 0 12px 32px rgba(15, 35, 26, 0.14), 0 2px 6px rgba(15, 35, 26, 0.06);
+  backdrop-filter: blur(18px);
+  max-width: 100%;
 }
 
 .tool-row {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 
-.tool-sep {
-  width: 1px;
-  height: 28px;
-  background: var(--border);
-  margin: 0 2px;
+.tool-row::-webkit-scrollbar {
+  display: none;
 }
 
 .tool-btn {
@@ -701,33 +762,29 @@ select:focus {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-width: 52px;
-  height: 44px;
-  padding: 4px 8px;
+  gap: 3px;
+  min-width: 56px;
+  height: 46px;
+  padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 13px;
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
   cursor: pointer;
-  transition: all 0.14s ease;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
 }
 
 .tool-btn:hover {
-  background: var(--surface-hover);
+  background: rgba(24, 107, 76, 0.07);
   color: var(--text);
 }
 
 .tool-btn.active {
-  background: var(--accent);
+  background: linear-gradient(135deg, #1d7a56, #156244);
   color: #fff;
-}
-
-.tool-btn.props-trigger-btn.open {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  box-shadow: 0 4px 12px rgba(21, 98, 68, 0.28);
 }
 
 .tool-svg {
@@ -740,26 +797,28 @@ select:focus {
   font-size: 10px;
   font-weight: 700;
   line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .elev-quick-pill {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px 4px;
-  border-radius: 10px;
-  background: var(--surface-solid);
-  border: 1px solid var(--border);
-  height: 34px;
+  padding: 2px 3px;
+  border-radius: 999px;
+  background: rgba(240, 245, 242, 0.9);
+  border: 1px solid rgba(20, 48, 36, 0.08);
+  height: 30px;
   flex-shrink: 0;
 }
 
 .elev-step-btn {
-  width: 22px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border: none;
-  border-radius: 7px;
-  background: transparent;
+  border-radius: 999px;
+  background: #fff;
   color: var(--text);
   font-size: 14px;
   font-weight: 700;
@@ -767,18 +826,19 @@ select:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   transition: background 0.14s ease, color 0.14s ease;
 }
 
 .elev-step-btn:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  color: #fff;
 }
 
 .elev-val {
-  min-width: 30px;
+  min-width: 32px;
   text-align: center;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -793,15 +853,15 @@ select:focus {
 }
 
 .dock-divider {
-  width: 100%;
+  width: calc(100% - 8px);
   height: 1px;
-  background: var(--border);
+  background: rgba(20, 48, 36, 0.08);
 }
 
 .road-type-strip {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   overflow-x: auto;
   max-width: 100%;
   padding: 1px 2px;
@@ -817,14 +877,14 @@ select:focus {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 7px;
+  gap: 5px;
+  padding: 5px 10px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-solid);
+  border: 1px solid rgba(20, 48, 36, 0.1);
+  background: rgba(247, 250, 248, 0.95);
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.14s ease;
@@ -839,13 +899,14 @@ select:focus {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
+  font-weight: 700;
 }
 
 .road-swatch {
   width: 9px;
   height: 9px;
   border-radius: 3px;
-  border: 1px solid rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(0, 0, 0, 0.18);
 }
 
 /* ==================== Collapsible Properties Drawer ==================== */
@@ -1108,11 +1169,11 @@ select:focus {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 98px);
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 144px);
   z-index: 24;
   padding: 4px 11px;
   border-radius: 999px;
-  background: rgba(250, 252, 248, 0.85);
+  background: rgba(250, 252, 248, 0.88);
   border: 1px solid var(--border);
   font-size: 11px;
   font-weight: 600;
@@ -1171,10 +1232,26 @@ select:focus {
   }
 
   .tool-dock {
-    width: calc(100vw - 12px);
-    padding: 5px 6px;
-    gap: 4px;
-    border-radius: 16px;
+    width: calc(100vw - 14px);
+    gap: 5px;
+  }
+
+  .dock-sub-bar {
+    padding: 3px 5px;
+    gap: 5px;
+  }
+
+  .sub-pill-btn {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 11px;
+  }
+
+  .dock-main-card {
+    width: 100%;
+    padding: 6px 6px;
+    gap: 5px;
+    border-radius: 18px;
   }
 
   .tool-row {
@@ -1184,33 +1261,39 @@ select:focus {
   }
 
   .tool-btn {
-    min-width: 40px;
-    flex: 1;
-    height: 42px;
-    padding: 4px 2px;
+    min-width: 44px;
+    flex: 1 0 auto;
+    height: 44px;
+    padding: 4px 3px;
+    border-radius: 11px;
+  }
+
+  .tool-svg {
+    width: 17px;
+    height: 17px;
   }
 
   .tool-txt {
-    font-size: 9px;
+    font-size: 9.5px;
   }
 
   /* Properties drawer becomes a sleek bottom sheet on mobile */
   .props-panel {
     top: auto;
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 96px);
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 142px);
     left: 8px;
     right: 8px;
     width: auto;
-    border-radius: 16px;
+    border-radius: 18px;
   }
 
   .props-body {
-    max-height: 42dvh;
+    max-height: 40dvh;
   }
 
   .camera-controls {
     right: 8px;
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 102px);
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 144px);
   }
 
   .build-hint {

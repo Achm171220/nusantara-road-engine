@@ -187,56 +187,62 @@
     </div>
   </header>
 
-  <!-- Iconic Floating Bottom Construction Dock -->
+  <!-- Clean, Fresh & Responsive Floating Bottom Construction Dock -->
   <nav id="tool-dock" class="tool-dock hidden" aria-label="Peralatan pembangunan jalan">
-    <div class="tool-row" id="mode-tools">
-      <button class="tool-btn" data-tool="select" title="Pilih & Edit (V)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3l5.5 13.5 2.2-5 5-2.2L4 3z"/></svg>
-        <span class="tool-txt">Edit</span>
-      </button>
-      <button class="tool-btn active" data-tool="straight" title="Jalan Lurus (1)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 16L16 4"/><circle cx="4" cy="16" r="1.8" fill="currentColor"/><circle cx="16" cy="4" r="1.8" fill="currentColor"/></svg>
-        <span class="tool-txt">Lurus</span>
-      </button>
-      <button class="tool-btn" data-tool="curve" title="Jalan Lengkung Bezier (2)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3.5 15.5Q4 4.5 16.5 4.5"/><circle cx="3.5" cy="15.5" r="1.6" fill="currentColor"/><circle cx="16.5" cy="4.5" r="1.6" fill="currentColor"/></svg>
-        <span class="tool-txt">Lengkung</span>
-      </button>
-      <button class="tool-btn" data-tool="roundabout" title="Bundaran (3)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3" stroke-linecap="round"/></svg>
-        <span class="tool-txt">Bundaran</span>
-      </button>
-      <button class="tool-btn" data-tool="upgrade" title="Upgrade / Ganti Tipe Jalan (U)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15V5M6 9l4-4 4 4"/><path d="M4 17h12"/></svg>
-        <span class="tool-txt">Upgrade</span>
-      </button>
-      <button class="tool-btn" data-tool="delete" title="Hapus Jalan (X)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
-        <span class="tool-txt">Hapus</span>
-      </button>
-      <button class="tool-btn" data-tool="pan" title="Geser Peta (H)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/></svg>
-        <span class="tool-txt">Geser</span>
-      </button>
-      <div class="tool-sep" aria-hidden="true"></div>
-      <button id="btn-parallel" class="tool-btn" type="button" title="Mode Jalan Kembar / Paralel (K)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M7 4v12M13 4v12"/><path d="M5 7l2-3 2 3M11 13l2 3 2-3"/></svg>
-        <span class="tool-txt">Paralel</span>
-      </button>
+    <!-- Contextual Quick Controls Bar (Elevation, Parallel Road, Lane/Properties Drawer) -->
+    <div class="dock-sub-bar" aria-label="Pengaturan cepat pembangunan">
       <div class="elev-quick-pill" title="Elevasi Jalan: PgUp / PgDn atau [ / ] (-2 s/d +2)">
         <button id="btn-elev-down" class="elev-step-btn" type="button" aria-label="Turunkan elevasi">−</button>
         <span id="dock-elev-badge" class="elev-val">0m</span>
         <button id="btn-elev-up" class="elev-step-btn" type="button" aria-label="Naikkan elevasi">+</button>
       </div>
-      <button id="btn-toggle-props" class="tool-btn props-trigger-btn" type="button" title="Atur Lajur, Arah & Properti Jalan (P)">
-        <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.8" fill="currentColor"/><circle cx="13" cy="10" r="1.8" fill="currentColor"/><circle cx="8" cy="14" r="1.8" fill="currentColor"/></svg>
-        <span class="tool-txt">Lajur</span>
+      <button id="btn-parallel" class="sub-pill-btn" type="button" title="Mode Jalan Kembar / Paralel (K)">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v12M13 4v12"/><path d="M5 7l2-3 2 3M11 13l2 3 2-3"/></svg>
+        <span>Paralel</span>
+      </button>
+      <button id="btn-toggle-props" class="sub-pill-btn props-trigger-btn" type="button" title="Atur Lajur, Arah & Properti Jalan (P)">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.8" fill="currentColor"/><circle cx="13" cy="10" r="1.8" fill="currentColor"/><circle cx="8" cy="14" r="1.8" fill="currentColor"/></svg>
+        <span>Lajur</span>
       </button>
     </div>
 
-    <div class="dock-divider" aria-hidden="true"></div>
+    <!-- Main Fresh Glassmorphic Tool Card -->
+    <div class="dock-main-card">
+      <div class="tool-row" id="mode-tools">
+        <button class="tool-btn" data-tool="select" title="Pilih & Edit (V)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3l5.5 13.5 2.2-5 5-2.2L4 3z"/></svg>
+          <span class="tool-txt">Edit</span>
+        </button>
+        <button class="tool-btn active" data-tool="straight" title="Jalan Lurus (1)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 16L16 4"/><circle cx="4" cy="16" r="1.8" fill="currentColor"/><circle cx="16" cy="4" r="1.8" fill="currentColor"/></svg>
+          <span class="tool-txt">Lurus</span>
+        </button>
+        <button class="tool-btn" data-tool="curve" title="Jalan Lengkung Bezier (2)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3.5 15.5Q4 4.5 16.5 4.5"/><circle cx="3.5" cy="15.5" r="1.6" fill="currentColor"/><circle cx="16.5" cy="4.5" r="1.6" fill="currentColor"/></svg>
+          <span class="tool-txt">Lengkung</span>
+        </button>
+        <button class="tool-btn" data-tool="roundabout" title="Bundaran (3)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3" stroke-linecap="round"/></svg>
+          <span class="tool-txt">Bundaran</span>
+        </button>
+        <button class="tool-btn" data-tool="upgrade" title="Upgrade / Ganti Tipe Jalan (U)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15V5M6 9l4-4 4 4"/><path d="M4 17h12"/></svg>
+          <span class="tool-txt">Upgrade</span>
+        </button>
+        <button class="tool-btn" data-tool="delete" title="Hapus Jalan (X)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
+          <span class="tool-txt">Hapus</span>
+        </button>
+        <button class="tool-btn" data-tool="pan" title="Geser Peta (H)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/></svg>
+          <span class="tool-txt">Geser</span>
+        </button>
+      </div>
 
-    <div class="road-type-strip" id="road-type-strip" aria-label="Tipe jalan"></div>
+      <div class="dock-divider" aria-hidden="true"></div>
+
+      <div class="road-type-strip" id="road-type-strip" aria-label="Tipe jalan"></div>
+    </div>
   </nav>
 
   <!-- Contextual Road / Junction Properties Drawer (Starts Closed to Maximize Map!) -->

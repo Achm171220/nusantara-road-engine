@@ -11,7 +11,7 @@ import {
   quadTangent,
   dist,
 } from './geometry.js';
-import { computeRoadGeometrySpec } from './roadGraph.js';
+import { computeRoadGeometrySpec, computeJunctionArmSetbacks } from './roadGraph.js';
 
 export class LaneGraph {
   constructor() {
@@ -34,6 +34,18 @@ export class LaneGraph {
     this.nodeOutgoing.clear();
     this.segmentLanes.clear();
 
+    // Precompute exact junction setbacks shared with Renderer (guarantees stop lines match Zebra & RHK!)
+    const junctionArmSetbackMap = new Map(); // `${nodeId}_${segId}` -> setback
+    for (const node of roadGraph.nodes.values()) {
+      const conn = roadGraph.getNodeSegments(node.id);
+      if (conn.length >= 3) {
+        const info = computeJunctionArmSetbacks(roadGraph, node, conn);
+        for (const arm of info.arms) {
+          junctionArmSetbackMap.set(`${node.id}_${arm.seg.id}`, arm.setback);
+        }
+      }
+    }
+
     // 1. Build directed lanes for every road segment
     for (const seg of roadGraph.segments.values()) {
       const n0 = roadGraph.nodes.get(seg.n0);
@@ -52,7 +64,7 @@ export class LaneGraph {
       // Trim lane ends carefully:
       // - Roundabout ring segments trim minimally so vehicles circulate smoothly along the circle
       // - Approach roads meeting a roundabout trim right outside the ring outer edge for sweeping entry/exit
-      // - True intersections (degree >= 3) trim back to the stop line
+      // - True intersections (degree >= 3) trim EXACTLY to the front of the Red Motorcycle Box (behind Zebra Cross!)
       // - Degree-2 bends match the exact curved bend fillet setback so inner/outer lanes sweep smoothly with ZERO kink!
       const calcTrim = (nodeObj, deg, isRbSeg) => {
         if (deg < 2) return 0;
@@ -63,31 +75,15 @@ export class LaneGraph {
           return rbHalfW + 3.0 + Math.min(5.5, spec.carriagewayW * 0.16);
         }
         if (deg >= 3) {
-          let base = Math.max(spec.carriagewayW * 0.72 + 4.2, Math.min(spec.totalW * 0.62, 15.5));
-          if (deg >= 5) base *= 1.15;
-          // Check minimum angle with neighboring arms at this junction so acute Y/X/5-way arms stop cleanly behind Zebra!
-          const connected = roadGraph.getNodeSegments(nodeObj.id);
-          const myStart = seg.n0 === nodeObj.id;
-          const myTan = quadTangent(n0, seg.ctrl, n1, myStart ? 0.03 : 0.97);
-          const myDir = myStart ? myTan : { x: -myTan.x, y: -myTan.y };
-          let minDelta = Math.PI;
-          for (const other of connected) {
-            if (other.id === seg.id) continue;
-            const o0 = roadGraph.nodes.get(other.n0);
-            const o1 = roadGraph.nodes.get(other.n1);
-            if (!o0 || !o1) continue;
-            const oStart = other.n0 === nodeObj.id;
-            const oTan = quadTangent(o0, other.ctrl, o1, oStart ? 0.03 : 0.97);
-            const oDir = oStart ? oTan : { x: -oTan.x, y: -oTan.y };
-            const ang = Math.acos(Math.max(-1, Math.min(1, myDir.x * oDir.x + myDir.y * oDir.y)));
-            if (ang < minDelta) minDelta = ang;
-          }
-          if (minDelta < 1.5) {
-            const needed = (spec.totalW * 0.5) / Math.tan(Math.max(0.26, minDelta * 0.5)) + 4.8;
-            base = Math.max(base, Math.min(needed, 26));
-          }
           const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
-          return Math.min(base, segLen * 0.40);
+          const exactSetback = junctionArmSetbackMap.get(`${nodeObj.id}_${seg.id}`);
+          if (exactSetback !== undefined) {
+            // Zebra Cross is at exactSetback + 1.8 (back edge at +3.15).
+            // Front white Stop Line of Red Motorcycle Stop Zone (RHK) is at exactSetback + 3.65!
+            return Math.min(exactSetback + 3.7, segLen * 0.45);
+          }
+          const base = Math.max(spec.carriagewayW * 0.72 + 4.2, Math.min(spec.totalW * 0.62, 15.5));
+          return Math.min(base, segLen * 0.42);
         }
 
         // Degree-2 bend: compute exact angle between the two connected segments

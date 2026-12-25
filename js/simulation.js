@@ -274,8 +274,10 @@ export class TrafficSimulation {
           demandByNode.set(v.lane.nodeId, d);
         }
         d.boxOccupied = true;
-        if (v.lane.inSegId) d.boxInSegs.add(v.lane.inSegId);
-      } else if (v.lane.lut.length - v.s < 42) {
+        if (v.lane.inSegId && v.s < v.lane.lut.length * 0.68) {
+          d.boxInSegs.add(v.lane.inSegId);
+        }
+      } else if (v.lane.lut.length - v.s < 46) {
         let d = demandByNode.get(v.lane.toNode);
         if (!d) {
           d = { bySeg: new Map(), boxOccupied: false, boxInSegs: new Set() };
@@ -343,14 +345,23 @@ export class TrafficSimulation {
         }
       }
 
-      // Check traffic light, Anti-Yellow-Box-Stacking, Cross-Arm Conflict & Roundabout Entry/Exit Yield
+      // Check traffic light, Red Motorcycle Box (RHK), Anti-Yellow-Box-Stacking, Cross-Arm Conflict & Roundabout Yield
       let mustStopForSignal = false;
       if (!lane.isConnector && v.nextConnector && !v.nextConnector.isRoundaboutLink) {
         const triggerS =
           v.nextConnector.fromTriggerS !== undefined ? v.nextConnector.fromTriggerS : lane.lut.length;
-        const distToStop = triggerS - v.s - spec.length * 0.5;
         const sigColor = this.roadGraph.getApproachSignalColor(lane.toNode, lane.segId);
         const junctionNode = this.roadGraph.nodes.get(lane.toNode);
+        const hasRhk =
+          !v.nextConnector.isRoundaboutMerge &&
+          !v.nextConnector.isRoundaboutExit &&
+          junctionNode &&
+          junctionNode.signalMode !== 'priority' &&
+          lane.lut.length > 14;
+        // Motorcycles stop at the front white line inside the Red RHK Box;
+        // Cars, angkots, buses, and trucks stop cleanly behind the rear white line of the Red RHK Box!
+        const rhkStopBack = hasRhk && v.type !== 'motorcycle' ? 4.6 : 0.25;
+        const distToStop = triggerS - rhkStopBack - v.s - spec.length * 0.5;
         // Belok Kiri Jalan Terus (Indonesia Left-Turn-On-Red): yield & proceed safely on red when turning left!
         const canLeftTurnOnRed =
           sigColor === 'red' &&
@@ -363,20 +374,24 @@ export class TrafficSimulation {
           !canLeftTurnOnRed &&
           (sigColor === 'red' ||
             sigColor === 'allred' ||
-            (sigColor === 'yellow' && distToStop > Math.max(3.5, v.speed * 0.85)));
+            (sigColor === 'yellow' && distToStop > Math.max(3.2, v.speed * 0.8)));
 
         let boxConflict = false;
         let exitBlocked = false;
 
         if (!signalBlocks && distToStop >= -0.8 && distToStop < 20) {
-          // 1. Intersection cross-arm clearance check (non-roundabout intersections)
+          // 1. Intersection cross-arm clearance check: only yield to vehicles from NON-GREEN (cross-phase) arms
+          // so opposing green arms (e.g. North & South in same phase) launch and flow simultaneously!
           if (!v.nextConnector.isRoundaboutMerge) {
             const nodeDemand = demandByNode.get(lane.toNode);
             if (nodeDemand && nodeDemand.boxInSegs.size > 0) {
               for (const activeSegId of nodeDemand.boxInSegs) {
                 if (activeSegId !== lane.segId) {
-                  boxConflict = true;
-                  break;
+                  const otherSig = this.roadGraph.getApproachSignalColor(lane.toNode, activeSegId);
+                  if (otherSig !== 'green') {
+                    boxConflict = true;
+                    break;
+                  }
                 }
               }
             }
@@ -441,11 +456,12 @@ export class TrafficSimulation {
 
         if (signalBlocks || boxConflict || exitBlocked) {
           if (distToStop >= -1.2 && distToStop < 45) {
-            const stopGap = Math.max(0.15, distToStop - 0.8);
+            const stopGap = Math.max(0.05, distToStop - 0.35);
             if (stopGap < gap) {
               gap = stopGap;
               leaderSpeed = 0;
               mustStopForSignal = true;
+              if (distToStop <= 0.25) hardStop = true;
             }
           }
         }

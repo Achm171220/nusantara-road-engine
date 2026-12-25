@@ -9,7 +9,7 @@
 
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
 import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon } from './geometry.js';
-import { computeRoadGeometrySpec } from './roadGraph.js';
+import { computeRoadGeometrySpec, computeJunctionArmSetbacks } from './roadGraph.js';
 import { isPointInWater, isPointInBoundary } from './osm.js';
 
 export class GameRenderer {
@@ -1210,81 +1210,11 @@ export class GameRenderer {
       if (s.sidewalk) hasSidewalk = true;
     }
 
-    const arms = connected.map((s) => {
-      const isStart = s.n0 === node.id;
-      const tan = quadTangent(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.03 : 0.97);
-      const dir = isStart ? tan : { x: -tan.x, y: -tan.y };
-      const angle = Math.atan2(dir.y, dir.x);
-      const sp = computeRoadGeometrySpec(s);
-      return {
-        seg: s,
-        dir,
-        norm: { x: -dir.y, y: dir.x },
-        angle,
-        halfC: sp.carriagewayW * 0.5,
-        halfP: sp.pavedW * 0.5,
-        halfT: sp.totalW * 0.5,
-        isStart,
-        isRoundabout: Boolean(s.isRoundabout),
-      };
-    });
-    arms.sort((a, b) => a.angle - b.angle);
-
-    const apronR = maxCarriage * 0.58;
-    const armCount = arms.length;
-    // 5-way+ Perlimaan needs a slightly wider central plaza so all 5 arms sweep smoothly without pinching
-    const multiArmBoost = armCount >= 5 ? 1.18 : 1.0;
-    const baseSetback = node.roundaboutId
-      ? Math.max(apronR + 2.2, maxCarriage * 0.65)
-      : Math.max(apronR + 3.4, maxCarriage * 0.78) * multiArmBoost;
-
-    if (node.roundaboutId) {
-      let rbHalfP = 5.5;
-      let maxApproachHalfC = 3.5;
-      for (const a of arms) {
-        if (a.isRoundabout) rbHalfP = Math.max(rbHalfP, a.halfP);
-        else maxApproachHalfC = Math.max(maxApproachHalfC, a.halfC);
-      }
-      for (const a of arms) {
-        const s0 = roadGraph.nodes.get(a.seg.n0);
-        const s1 = roadGraph.nodes.get(a.seg.n1);
-        const segLen = s0 && s1 ? Math.max(1, dist(s0.x, s0.y, s1.x, s1.y)) : 30;
-        a.segLen = segLen;
-        if (a.isRoundabout) {
-          a.setback = Math.min(Math.max(6.8, maxApproachHalfC * 0.92 + 3.2), segLen * 0.42);
-        } else {
-          a.setback = Math.min(rbHalfP + 3.0 + Math.min(6.2, a.halfC * 0.36), segLen * 0.40);
-        }
-      }
-    } else {
-      for (const a of arms) {
-        const s0 = roadGraph.nodes.get(a.seg.n0);
-        const s1 = roadGraph.nodes.get(a.seg.n1);
-        a.segLen = s0 && s1 ? Math.max(1, dist(s0.x, s0.y, s1.x, s1.y)) : 40;
-        a.setback = Math.min(baseSetback, a.segLen * 0.40);
-      }
-    }
-
-    // Compute exact smooth sweeping corner fillet clearance for every adjacent arm pair (T, Y, +, X, Perlimaan)
-    for (let i = 0; i < arms.length; i++) {
-      const a = arms[i];
-      const b = arms[(i + 1) % arms.length];
-      let delta = b.angle - a.angle;
-      if (delta <= 0) delta += Math.PI * 2;
-      if (delta < 1.65 && !(a.isRoundabout && b.isRoundabout)) {
-        const halfAng = Math.max(0.24, delta * 0.5);
-        const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) + 3.4;
-        const maxAllowA = Math.min(baseSetback * 2.2, (a.segLen || 40) * 0.42);
-        const maxAllowB = Math.min(baseSetback * 2.2, (b.segLen || 40) * 0.42);
-        if (!a.isRoundabout) a.setback = Math.max(a.setback, Math.min(maxAllowA, minNeeded));
-        if (!b.isRoundabout) b.setback = Math.max(b.setback, Math.min(maxAllowB, minNeeded));
-      }
-    }
-
+    const shared = computeJunctionArmSetbacks(roadGraph, node, connected);
     return {
       node,
-      arms,
-      maxCarriage,
+      arms: shared.arms,
+      maxCarriage: shared.maxCarriage,
       matchColor,
       hasSidewalk,
       isRoundaboutNode: Boolean(node.roundaboutId),
@@ -2092,58 +2022,88 @@ export class GameRenderer {
 
   _drawYellowBoxJunction(ctx, node, arms, maxCarriage) {
     if (arms.length < 3) return;
-    // Align yellow box with the widest road arm
     let mainArm = arms[0];
     let widest = 0;
-    let minArmW = Infinity;
+    let maxReach = 10;
     for (const a of arms) {
       if (a.halfC > widest) {
         widest = a.halfC;
         mainArm = a;
       }
-      if (a.halfC * 2 < minArmW) minArmW = a.halfC * 2;
+      if (a.setback > maxReach) maxReach = a.setback;
     }
-    // Adapt box size cleanly to Y / T (3-way) vs X (4-way)
-    const baseSize = arms.length === 3 ? Math.min(maxCarriage * 0.85, minArmW * 1.15) : maxCarriage * 0.92;
-    const boxW = Math.max(6.8, Math.min(18, baseSize));
-    const boxH = boxW;
-    const halfW = boxW * 0.5;
-    const halfH = boxH * 0.5;
+
+    // Trace exact-fit intersection polygon right up to every arm mouth & curved corner fillet
+    // (Automatically forms T-box, Y-box, + square, skewed X diamond/parallelogram, or 5-way Perlimaan!)
+    const traceExactBox = () => {
+      ctx.beginPath();
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i];
+        const b = arms[(i + 1) % arms.length];
+        let delta = b.angle - a.angle;
+        if (delta <= 0) delta += Math.PI * 2;
+
+        const reachA = Math.max(2.6, a.setback - 0.75);
+        const reachB = Math.max(2.6, b.setback - 0.75);
+        const hwA = Math.max(2.2, a.halfC * 0.88);
+        const hwB = Math.max(2.2, b.halfC * 0.88);
+
+        const pA = {
+          x: node.x + a.dir.x * reachA + a.norm.x * hwA,
+          y: node.y + a.dir.y * reachA + a.norm.y * hwA,
+        };
+        const pB = {
+          x: node.x + b.dir.x * reachB - b.norm.x * hwB,
+          y: node.y + b.dir.y * reachB - b.norm.y * hwB,
+        };
+
+        if (i === 0) ctx.moveTo(pA.x, pA.y);
+        else ctx.lineTo(pA.x, pA.y);
+
+        if (Math.abs(delta - Math.PI) < 0.24) {
+          ctx.lineTo(pB.x, pB.y);
+        } else {
+          const ctrl = this._computeCurbFilletCtrl(pA, a.dir, pB, b.dir, node, Math.max(reachA, reachB));
+          ctx.quadraticCurveTo(ctrl.x, ctrl.y, pB.x, pB.y);
+        }
+      }
+      ctx.closePath();
+    };
 
     ctx.save();
-    ctx.translate(node.x, node.y);
-    ctx.rotate(mainArm.angle);
 
-    // Subtle dark asphalt backing inside box for high contrast
-    ctx.fillStyle = 'rgba(34, 38, 42, 0.25)';
-    ctx.fillRect(-halfW, -halfH, boxW, boxH);
+    // 1. Subtle dark asphalt contrast backing inside the exact yellow box
+    traceExactBox();
+    ctx.fillStyle = 'rgba(26, 30, 34, 0.24)';
+    ctx.fill();
 
-    // Clipped diagonal yellow criss-cross hatch lines (Yellow Box khas Indonesia)
+    // 2. Clipped diagonal yellow criss-cross hatch lines (Yellow Box khas Indonesia)
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(-halfW, -halfH, boxW, boxH);
+    traceExactBox();
     ctx.clip();
 
+    ctx.translate(node.x, node.y);
+    ctx.rotate(mainArm.angle);
+    const span = maxReach + maxCarriage + 10;
+    const step = 3.2;
     ctx.strokeStyle = 'rgba(245, 198, 48, 0.88)';
-    ctx.lineWidth = 0.45;
-    const step = 2.8;
-    for (let d = -boxW * 1.6; d <= boxW * 1.6; d += step) {
-      ctx.beginPath();
-      ctx.moveTo(d - boxH, -halfH - 1);
-      ctx.lineTo(d + boxH, halfH + 1);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(d + boxH, -halfH - 1);
-      ctx.lineTo(d - boxH, halfH + 1);
-      ctx.stroke();
+    ctx.lineWidth = 0.46;
+    ctx.beginPath();
+    for (let d = -span * 1.5; d <= span * 1.5; d += step) {
+      ctx.moveTo(d - span, -span);
+      ctx.lineTo(d + span, span);
+      ctx.moveTo(d + span, -span);
+      ctx.lineTo(d - span, span);
     }
+    ctx.stroke();
     ctx.restore();
 
-    // Crisp outer yellow box frame
+    // 3. Crisp outer yellow box border hugging the exact intersection silhouette
+    traceExactBox();
     ctx.strokeStyle = '#f5c630';
-    ctx.lineWidth = 0.62;
-    ctx.strokeRect(-halfW, -halfH, boxW, boxH);
+    ctx.lineWidth = 0.66;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -2338,22 +2298,74 @@ export class GameRenderer {
       ctx.fillRect(-1.35, y, 2.7, 0.72);
     }
 
-    // 2. Thick white Stop Line (Garis Berhenti) & Approach Turn Arrows on incoming lanes ONLY (Indonesia LHT)
+    // 2. Indonesian Red Motorcycle Stop Zone (Zona Henti Motor Merah / RHK), Stop Lines & Approach Turn Arrows
     const inLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === -1 : l.dir === 1));
     if (drawStopLine && inLanes.length > 0) {
       const yMin = Math.min(...inLanes.map((l) => l.offset * flip - l.width * 0.48));
       const yMax = Math.max(...inLanes.map((l) => l.offset * flip + l.width * 0.48));
-      ctx.fillStyle = 'rgba(250, 252, 250, 0.96)';
-      ctx.fillRect(2.15, yMin, 0.72, Math.max(1.2, yMax - yMin));
+      const boxH = Math.max(1.4, yMax - yMin);
+      const canDrawRhk = segLen > distFromCenter + 8.6;
 
-      // Crisp Indonesian approach lane turn arrows right behind the Stop Line
-      if (segLen > distFromCenter + 9) {
+      // Front white Stop Line (Garis Berhenti Depan / Motor) right behind Zebra Cross
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.96)';
+      ctx.fillRect(1.85, yMin, 0.56, boxH);
+
+      if (canDrawRhk) {
+        // Authentic Indonesian Red Motorcycle Box (Ruang Henti Khusus / RHK)
+        const rhkX = 2.41;
+        const rhkW = 4.15;
+        ctx.fillStyle = 'rgba(198, 46, 40, 0.86)';
+        ctx.fillRect(rhkX, yMin, rhkW, boxH);
+
+        // Crisp white side borders framing the red RHK zone
+        ctx.strokeStyle = 'rgba(250, 252, 250, 0.78)';
+        ctx.lineWidth = 0.24;
+        ctx.beginPath();
+        ctx.moveTo(rhkX, yMin + 0.12);
+        ctx.lineTo(rhkX + rhkW, yMin + 0.12);
+        ctx.moveTo(rhkX, yMax - 0.12);
+        ctx.lineTo(rhkX + rhkW, yMax - 0.12);
+        ctx.stroke();
+
+        // Rear thick white Stop Line (Garis Berhenti Mobil / Bus / Truk)
+        ctx.fillStyle = 'rgba(250, 252, 250, 0.96)';
+        ctx.fillRect(rhkX + rhkW, yMin, 0.68, boxH);
+
+        // Painted white top-down motorcycle stencils inside each incoming lane of the RHK
+        ctx.fillStyle = 'rgba(252, 253, 252, 0.92)';
+        ctx.strokeStyle = 'rgba(252, 253, 252, 0.92)';
+        for (let i = 0; i < inLanes.length; i++) {
+          const ly = inLanes[i].offset * flip;
+          ctx.save();
+          ctx.translate(rhkX + rhkW * 0.5, ly);
+          // Front & rear tires (facing -x into the intersection)
+          ctx.fillRect(-1.25, -0.14, 0.62, 0.28);
+          ctx.fillRect(0.62, -0.15, 0.62, 0.30);
+          // Sleek motorcycle body / seat
+          ctx.beginPath();
+          ctx.ellipse(0.05, 0, 0.68, 0.28, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Handlebars
+          ctx.lineWidth = 0.22;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-0.55, -0.62);
+          ctx.lineTo(-0.78, 0);
+          ctx.lineTo(-0.55, 0.62);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Crisp Indonesian approach lane turn arrows right behind the RHK (or stop line)
+      const arrowX = canDrawRhk ? 9.4 : 5.2;
+      if (segLen > distFromCenter + arrowX + 3.2) {
         const at = node.allowedTurns || { left: true, straight: true, right: true };
         ctx.fillStyle = 'rgba(246, 249, 246, 0.78)';
         for (let i = 0; i < inLanes.length; i++) {
           const ly = inLanes[i].offset * flip;
           ctx.save();
-          ctx.translate(5.2, ly);
+          ctx.translate(arrowX, ly);
           // Straight shaft pointing into intersection (-x)
           if (at.straight !== false || (!at.left && !at.right)) {
             ctx.beginPath();
@@ -2416,8 +2428,8 @@ export class GameRenderer {
         if (inLanes.length === 0) continue;
 
         const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
-        // Align pole precisely beside the Stop Line (NEVER inside intersection asphalt, even on Y/X/5-way!)
-        const distFromNode = arm.setback + 4.1;
+        // Align pole precisely beside the Red Motorcycle Box (NEVER inside intersection asphalt!)
+        const distFromNode = arm.setback + 4.4;
         const t = isStart ? Math.min(0.45, distFromNode / segLen) : Math.max(0.55, 1 - distFromNode / segLen);
         const p = quadPoint(n0, seg.ctrl, n1, t);
         const tan = quadTangent(n0, seg.ctrl, n1, t);

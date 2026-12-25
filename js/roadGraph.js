@@ -14,6 +14,7 @@ import {
 import {
   dist,
   quadPoint,
+  quadTangent,
   quadLength,
   closestPointOnQuad,
   splitQuad,
@@ -96,6 +97,88 @@ export function computeRoadGeometrySpec(seg) {
     totalW,
     laneOffsets,
   };
+}
+
+/**
+ * Shared exact junction arm setback calculation used by BOTH Renderer and LaneGraph.
+ * Ensures Zebra Cross, Red Motorcycle Stop Zone (RHK), Yellow Box, and Vehicle Stop Lines
+ * align to the millimeter on T, Y, +, skewed X, and 5-way+ Perlimaan intersections.
+ */
+export function computeJunctionArmSetbacks(roadGraph, node, connected) {
+  let maxCarriage = 8;
+  for (const s of connected) {
+    const sp = computeRoadGeometrySpec(s);
+    if (sp.carriagewayW > maxCarriage) maxCarriage = sp.carriagewayW;
+  }
+
+  const arms = connected.map((s) => {
+    const isStart = s.n0 === node.id;
+    const n0 = roadGraph.nodes.get(s.n0);
+    const n1 = roadGraph.nodes.get(s.n1);
+    const tan = n0 && n1 ? quadTangent(n0, s.ctrl, n1, isStart ? 0.03 : 0.97) : { x: 1, y: 0 };
+    const dir = isStart ? tan : { x: -tan.x, y: -tan.y };
+    const angle = Math.atan2(dir.y, dir.x);
+    const sp = computeRoadGeometrySpec(s);
+    const segLen = n0 && n1 ? Math.max(1, dist(n0.x, n0.y, n1.x, n1.y)) : 40;
+    return {
+      seg: s,
+      dir,
+      norm: { x: -dir.y, y: dir.x },
+      angle,
+      halfC: sp.carriagewayW * 0.5,
+      halfP: sp.pavedW * 0.5,
+      halfT: sp.totalW * 0.5,
+      isStart,
+      isRoundabout: Boolean(s.isRoundabout),
+      segLen,
+      setback: 8,
+    };
+  });
+  arms.sort((a, b) => a.angle - b.angle);
+
+  const apronR = maxCarriage * 0.58;
+  const multiArmBoost = arms.length >= 5 ? 1.18 : 1.0;
+  const baseSetback = node.roundaboutId
+    ? Math.max(apronR + 2.2, maxCarriage * 0.65)
+    : Math.max(apronR + 3.4, maxCarriage * 0.78) * multiArmBoost;
+
+  if (node.roundaboutId) {
+    let rbHalfP = 5.5;
+    let maxApproachHalfC = 3.5;
+    for (const a of arms) {
+      if (a.isRoundabout) rbHalfP = Math.max(rbHalfP, a.halfP);
+      else maxApproachHalfC = Math.max(maxApproachHalfC, a.halfC);
+    }
+    for (const a of arms) {
+      if (a.isRoundabout) {
+        a.setback = Math.min(Math.max(6.8, maxApproachHalfC * 0.92 + 3.2), a.segLen * 0.42);
+      } else {
+        a.setback = Math.min(rbHalfP + 3.0 + Math.min(6.2, a.halfC * 0.36), a.segLen * 0.40);
+      }
+    }
+  } else {
+    for (const a of arms) {
+      a.setback = Math.min(baseSetback, a.segLen * 0.40);
+    }
+  }
+
+  // Exact sweeping corner fillet clearance for every adjacent arm pair (T, Y, +, skewed X, Perlimaan)
+  for (let i = 0; i < arms.length; i++) {
+    const a = arms[i];
+    const b = arms[(i + 1) % arms.length];
+    let delta = b.angle - a.angle;
+    if (delta <= 0) delta += Math.PI * 2;
+    if (delta < 1.65 && !(a.isRoundabout && b.isRoundabout)) {
+      const halfAng = Math.max(0.24, delta * 0.5);
+      const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) + 3.4;
+      const maxAllowA = Math.min(baseSetback * 2.4, a.segLen * 0.43);
+      const maxAllowB = Math.min(baseSetback * 2.4, b.segLen * 0.43);
+      if (!a.isRoundabout) a.setback = Math.max(a.setback, Math.min(maxAllowA, minNeeded));
+      if (!b.isRoundabout) b.setback = Math.max(b.setback, Math.min(maxAllowB, minNeeded));
+    }
+  }
+
+  return { arms, maxCarriage, baseSetback };
 }
 
 export class RoadGraph {
