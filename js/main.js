@@ -732,6 +732,60 @@ function initGameUI() {
     el.moreMenuPop.classList.add('hidden');
     restoreSavedGame();
   });
+  const btnExportJson = document.getElementById('btn-export-json');
+  const btnImportJson = document.getElementById('btn-import-json');
+  const importJsonInput = document.getElementById('import-json-input');
+  if (btnExportJson) {
+    btnExportJson.addEventListener('click', () => {
+      el.moreMenuPop.classList.add('hidden');
+      if (!currentTerrain) return;
+      const payload = {
+        app: 'Nusantara Road Engine',
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        region: {
+          name: currentTerrain.regionName,
+          lat: currentTerrain.lat,
+          lon: currentTerrain.lon,
+          size: currentTerrain.size,
+        },
+        roadGraph: roadGraph.toJSON(),
+        camera: camera.toJSON(),
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const slug = (currentTerrain.regionName || 'nusantara').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      a.href = url;
+      a.download = `nusantara-road-${slug}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('File kota (.json) berhasil diekspor!');
+    });
+  }
+  if (btnImportJson && importJsonInput) {
+    btnImportJson.addEventListener('click', () => {
+      el.moreMenuPop.classList.add('hidden');
+      importJsonInput.value = '';
+      importJsonInput.click();
+    });
+    importJsonInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        if (!data || !data.region || !data.roadGraph) {
+          showToast('Format file JSON tidak valid.');
+          return;
+        }
+        await enterGameWithRegion(data.region, data.roadGraph, data.camera || null);
+        showToast(`Kota "${data.region.name}" berhasil diimpor!`);
+      } catch {
+        showToast('Gagal membaca file JSON.');
+      }
+    });
+  }
   el.btnGrid.addEventListener('click', () => {
     uiState.showGrid = !uiState.showGrid;
     el.btnGrid.classList.toggle('active', uiState.showGrid);
@@ -1473,23 +1527,28 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         n1.signalMode = 'priority';
         n1.isSlipNode = true;
       }
-      const slipLanes = Math.min(2, Math.max(1, uiState.buildConfig.lanes <= 2 ? 1 : 2));
+      const slipLanes = 1;
+      const matchRoadType =
+        (startObj.snap && startObj.snap.seg && startObj.snap.seg.type) ||
+        (endSnap && endSnap.seg && endSnap.seg.type) ||
+        uiState.buildConfig.type ||
+        'arterial';
       const slipCfg = {
         ...uiState.buildConfig,
-        type: 'ramp',
+        type: matchRoadType,
         lanes: slipLanes,
         direction: 'forward',
-        laneDirs: Array(slipLanes).fill(1),
+        laneDirs: [1],
         median: false,
         sidewalk: false,
         shoulder: false,
         barrier: false,
-        speedLimit: 48,
+        speedLimit: Math.max(40, (ROAD_TYPES[matchRoadType]?.speedLimit || 45)),
         isSlipRoad: true,
       };
       roadGraph.insertSegmentWithIntersections(n0.id, n1.id, slipCfg, ctrl);
       rebuildLaneGraph();
-      showToast(`Slip Road ${slipLanes} lajur (bypass bebas hambatan) dibuat!`);
+      showToast(`Slip Road 1 lajur (${ROAD_TYPES[matchRoadType]?.name || 'Bypass'}) dibuat!`);
     }
     // Automatically finish so player can immediately place the next Slip Road on another corner!
     finishRoadChain();

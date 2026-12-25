@@ -76,6 +76,14 @@ export class LaneGraph {
         }
         if (deg >= 3) {
           const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+          if (nodeObj && nodeObj.isSlipNode) {
+            const exactSetback = junctionArmSetbackMap.get(`${nodeObj.id}_${seg.id}`);
+            if (seg.isSlipRoad) {
+              return Math.min((exactSetback || 8) + 1.2, segLen * 0.36);
+            }
+            // Main road passes straight through slip-road node with tiny smooth trim!
+            return Math.min(3.0, segLen * 0.15);
+          }
           const exactSetback = junctionArmSetbackMap.get(`${nodeObj.id}_${seg.id}`);
           if (exactSetback !== undefined) {
             // Zebra Cross is at exactSetback + 1.8 (back edge at +3.15).
@@ -162,6 +170,7 @@ export class LaneGraph {
           rightNeighbor: null,
           segTurnMap: new Map(), // outSegId -> 'left' | 'straight' | 'right' at toNode
           isDedicatedLeft: false,
+          isSlipRoad: Boolean(seg.isSlipRoad),
           isRoundabout: Boolean(seg.isRoundabout),
           roundaboutId: seg.roundaboutId || null,
         };
@@ -270,8 +279,9 @@ export class LaneGraph {
             }
           }
         } else {
-          // Standard intersection / bend: classify every outgoing arm's turn direction first
+          // Standard intersection / bend / Slip Road node: classify every outgoing arm's turn direction first
           const turnByOutSeg = new Map();
+          const turnAngleByOutSeg = new Map();
           let hasLeftArm = false;
           let hasStraightArm = false;
           const refEnd = sampleLUT(inLane.lut, inLane.lut.length);
@@ -281,44 +291,82 @@ export class LaneGraph {
             const tAng = angleDiff(refEnd.angle, refStart.angle);
             const tt = tAng < -0.38 ? 'left' : tAng > 0.38 ? 'right' : 'straight';
             turnByOutSeg.set(outSegId, tt);
+            turnAngleByOutSeg.set(outSegId, tAng);
             inLane.segTurnMap.set(outSegId, tt);
             if (tt === 'left') hasLeftArm = true;
             if (tt === 'straight') hasStraightArm = true;
           }
 
-          const isMultiArmJunction = turnByOutSeg.size >= 2;
-          const isDedicatedLeft = isMultiArmJunction && inGroup.length >= 3 && inPos === 0 && hasLeftArm && hasStraightArm;
-          inLane.isDedicatedLeft = isDedicatedLeft;
+          const hasSlipAtNode =
+            Boolean(node.isSlipNode) ||
+            inLane.isSlipRoad ||
+            outgoing.some((o) => o.isSlipRoad);
 
-          for (const [outSegId, outGroup] of outBySeg.entries()) {
-            if (outSegId === inLane.segId || outGroup.length === 0) continue;
-            const tt = turnByOutSeg.get(outSegId) || 'straight';
+          if (hasSlipAtNode) {
+            // STRICT SAME-SIDE-ONLY SLIP ROAD RULES:
+            // 1. Exiting a Slip Road -> merge ONLY into the same-direction road's outermost LEFT lane (outGroup[0])!
+            //    NEVER cross the median into opposing traffic and NEVER cut across to middle/right lanes!
+            // 2. Entering a Slip Road -> branch ONLY from the same-direction road's outermost LEFT lane (inPos === 0)!
+            //    NEVER turn from opposing direction across the median!
+            // 3. Main road lanes passing through a slip node -> continue STRAIGHT only (no U-turns / median crossing)!
+            for (const [outSegId, outGroup] of outBySeg.entries()) {
+              if (outSegId === inLane.segId || outGroup.length === 0) continue;
+              const tAng = turnAngleByOutSeg.get(outSegId) ?? 0;
+              const outIsSlip = Boolean(outGroup[0].isSlipRoad);
 
-            if (isMultiArmJunction && inGroup.length >= 2) {
-              if (tt === 'left') {
-                // Belok Kiri Langsung: ONLY from outermost LEFT lane (inPos === 0) -> outermost LEFT target lane!
-                if (inPos === 0) targets.push(outGroup[0]);
-                continue;
+              if (inLane.isSlipRoad) {
+                // Exiting Slip Road: must align smoothly with target direction (< 78 deg, never opposite!)
+                if (!outIsSlip && Math.abs(tAng) < 1.36) {
+                  targets.push(outGroup[0]);
+                }
+              } else if (outIsSlip) {
+                // Entering Slip Road: ONLY from outermost LEFT lane (inPos === 0) on same-direction side (< 78 deg!)
+                if (inPos === 0 && Math.abs(tAng) < 1.36) {
+                  targets.push(outGroup[0]);
+                }
+              } else {
+                // Main road continuing straight past the slip branch/merge
+                if (Math.abs(tAng) < 0.62) {
+                  const targetIdx = Math.min(outGroup.length - 1, Math.round(inFrac * (outGroup.length - 1)));
+                  targets.push(outGroup[targetIdx]);
+                }
               }
-              if (tt === 'right') {
-                // Belok Kanan: ONLY from innermost RIGHT lane -> innermost RIGHT target lane!
-                if (inPos === inGroup.length - 1) targets.push(outGroup[outGroup.length - 1]);
-                continue;
-              }
-              // Straight: reserve leftmost lane exclusively for smooth Left Turn when 3+ lanes & left arm exists
-              if (isDedicatedLeft) continue;
             }
+          } else {
+            const isMultiArmJunction = turnByOutSeg.size >= 2;
+            const isDedicatedLeft = isMultiArmJunction && inGroup.length >= 3 && inPos === 0 && hasLeftArm && hasStraightArm;
+            inLane.isDedicatedLeft = isDedicatedLeft;
 
-            if (outGroup.length === 1) {
-              targets.push(outGroup[0]);
-            } else {
-              const targetIdx = Math.min(outGroup.length - 1, Math.round(inFrac * (outGroup.length - 1)));
-              targets.push(outGroup[targetIdx]);
+            for (const [outSegId, outGroup] of outBySeg.entries()) {
+              if (outSegId === inLane.segId || outGroup.length === 0) continue;
+              const tt = turnByOutSeg.get(outSegId) || 'straight';
+
+              if (isMultiArmJunction && inGroup.length >= 2) {
+                if (tt === 'left') {
+                  // Belok Kiri Langsung: ONLY from outermost LEFT lane (inPos === 0) -> outermost LEFT target lane!
+                  if (inPos === 0) targets.push(outGroup[0]);
+                  continue;
+                }
+                if (tt === 'right') {
+                  // Belok Kanan: ONLY from innermost RIGHT lane -> innermost RIGHT target lane!
+                  if (inPos === inGroup.length - 1) targets.push(outGroup[outGroup.length - 1]);
+                  continue;
+                }
+                // Straight: reserve leftmost lane exclusively for smooth Left Turn when 3+ lanes & left arm exists
+                if (isDedicatedLeft) continue;
+              }
+
+              if (outGroup.length === 1) {
+                targets.push(outGroup[0]);
+              } else {
+                const targetIdx = Math.min(outGroup.length - 1, Math.round(inFrac * (outGroup.length - 1)));
+                targets.push(outGroup[targetIdx]);
+              }
             }
           }
 
-          // Safety fallback so no lane is ever stranded without an exit
-          if (targets.length === 0) {
+          // Safety fallback so no non-slip lane is ever stranded without an exit
+          if (targets.length === 0 && !hasSlipAtNode) {
             for (const [outSegId, outGroup] of outBySeg.entries()) {
               if (outSegId === inLane.segId || outGroup.length === 0) continue;
               const targetIdx = Math.min(outGroup.length - 1, Math.round(inFrac * (outGroup.length - 1)));

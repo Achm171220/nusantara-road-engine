@@ -142,6 +142,9 @@ export function computeJunctionArmSetbacks(roadGraph, node, connected) {
     ? Math.max(apronR + 2.2, maxCarriage * 0.65)
     : Math.max(apronR + 3.4, maxCarriage * 0.78) * multiArmBoost;
 
+  const hasSlipArm = arms.some((a) => Boolean(a.seg.isSlipRoad));
+  const isSlipJunction = !node.roundaboutId && (Boolean(node.isSlipNode) || (hasSlipArm && node.signalMode === 'priority'));
+
   if (node.roundaboutId) {
     let rbHalfP = 5.5;
     let maxApproachHalfC = 3.5;
@@ -156,6 +159,19 @@ export function computeJunctionArmSetbacks(roadGraph, node, connected) {
         a.setback = Math.min(rbHalfP + 3.0 + Math.min(6.2, a.halfC * 0.36), a.segLen * 0.40);
       }
     }
+  } else if (isSlipJunction) {
+    // Slip Road merge/branch node: keep main road tight & continuous, trim slip arm cleanly to main road edge!
+    let maxMainHalfP = 5.0;
+    for (const a of arms) {
+      if (!a.seg.isSlipRoad) maxMainHalfP = Math.max(maxMainHalfP, a.halfP);
+    }
+    for (const a of arms) {
+      if (a.seg.isSlipRoad) {
+        a.setback = Math.min(maxMainHalfP + 2.6, a.segLen * 0.34);
+      } else {
+        a.setback = Math.min(Math.max(6.0, maxMainHalfP * 0.62), a.segLen * 0.25);
+      }
+    }
   } else {
     for (const a of arms) {
       a.setback = Math.min(baseSetback, a.segLen * 0.40);
@@ -163,22 +179,24 @@ export function computeJunctionArmSetbacks(roadGraph, node, connected) {
   }
 
   // Exact sweeping corner fillet clearance for every adjacent arm pair (T, Y, +, skewed X, Perlimaan)
-  for (let i = 0; i < arms.length; i++) {
-    const a = arms[i];
-    const b = arms[(i + 1) % arms.length];
-    let delta = b.angle - a.angle;
-    if (delta <= 0) delta += Math.PI * 2;
-    if (delta < 1.65 && !(a.isRoundabout && b.isRoundabout)) {
-      const halfAng = Math.max(0.24, delta * 0.5);
-      const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) + 3.4;
-      const maxAllowA = Math.min(baseSetback * 2.4, a.segLen * 0.43);
-      const maxAllowB = Math.min(baseSetback * 2.4, b.segLen * 0.43);
-      if (!a.isRoundabout) a.setback = Math.max(a.setback, Math.min(maxAllowA, minNeeded));
-      if (!b.isRoundabout) b.setback = Math.max(b.setback, Math.min(maxAllowB, minNeeded));
+  if (!isSlipJunction) {
+    for (let i = 0; i < arms.length; i++) {
+      const a = arms[i];
+      const b = arms[(i + 1) % arms.length];
+      let delta = b.angle - a.angle;
+      if (delta <= 0) delta += Math.PI * 2;
+      if (delta < 1.65 && !(a.isRoundabout && b.isRoundabout)) {
+        const halfAng = Math.max(0.24, delta * 0.5);
+        const minNeeded = (Math.max(a.halfT, b.halfT) / Math.tan(halfAng)) + 3.4;
+        const maxAllowA = Math.min(baseSetback * 2.4, a.segLen * 0.43);
+        const maxAllowB = Math.min(baseSetback * 2.4, b.segLen * 0.43);
+        if (!a.isRoundabout) a.setback = Math.max(a.setback, Math.min(maxAllowA, minNeeded));
+        if (!b.isRoundabout) b.setback = Math.max(b.setback, Math.min(maxAllowB, minNeeded));
+      }
     }
   }
 
-  return { arms, maxCarriage, baseSetback };
+  return { arms, maxCarriage, baseSetback, isSlipJunction };
 }
 
 export class RoadGraph {
@@ -329,6 +347,7 @@ export class RoadGraph {
       busway: config.busway ?? preset.busway,
       elevation: avgElev,
       speedLimit: config.speedLimit ?? preset.speedLimit,
+      isSlipRoad: Boolean(config.isSlipRoad),
       isRoundabout: Boolean(config.isRoundabout),
       roundaboutId: config.roundaboutId || null,
     };

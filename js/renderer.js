@@ -502,6 +502,8 @@ export class GameRenderer {
       this._drawRoadsideLandPlots(ctx);
       // Subtle tropical trees (cleared accurately with animated "poof!" effect when roads are built)
       this._drawTrees(ctx, terrain, camera);
+      // Phase 4: Dynamic Nusantara roadside houses & modern ruko along built roads (0% parallax!)
+      this._drawRoadsideBuildings(ctx, camera);
       // Hillside embankments & over-water bridge shadows sit cleanly beneath roads
       this._drawHillEmbankments(ctx);
       this._drawBridgeShadows(ctx);
@@ -541,9 +543,10 @@ export class GameRenderer {
     this._drawVehicles(ctx, sim.vehicles, 1, sim.time);
     this._drawTrafficLights(ctx, roadGraph, 1);
 
-    // 7b. Traffic Density Heatmap Overlay (Fase 3: Green -> Amber -> Red congestion diagnosis!)
+    // 7b. Traffic Density Heatmap & Phase 4 Live Bottleneck Alerts!
     if (uiState.showHeatmap) {
       this._drawTrafficHeatmap(ctx, roadGraph, sim);
+      this._drawBottleneckAlerts(ctx, roadGraph, sim);
     }
 
     // 7c. Animated "poof!" puff & leaf particles where trees were just cleared by newly built roads
@@ -771,6 +774,140 @@ export class GameRenderer {
         }
       }
     }
+
+    // Phase 4: Generate lightweight, deterministic Nusantara roadside buildings (rumah limasan & ruko kota)
+    this.roadsideBuildings = [];
+    const maxBuildings = 260;
+    const roofPalettes = ['#c46342', '#b5563b', '#d1784e', '#7e8c8d', '#9ba8a3', '#a85a46'];
+    for (let sIdx = 0; sIdx < segSamples.length && this.roadsideBuildings.length < maxBuildings; sIdx++) {
+      const ss = segSamples[sIdx];
+      const seg = ss.seg;
+      if (ss.elev !== 0 || seg.isRoundabout || seg.isSlipRoad || !seg.sidewalk || ss.approxLen < 42) continue;
+      if (seg.type === 'highway' || seg.type === 'ramp') continue;
+
+      const isUrban = seg.type === 'arterial' || seg.type === 'avenue' || seg.type === 'busway';
+      const stepMeters = isUrban ? 24 : 28;
+      const slots = Math.min(8, Math.floor((ss.approxLen - 28) / stepMeters));
+      let seed = 0;
+      for (let c = 0; c < seg.id.length; c++) seed = (seed * 31 + seg.id.charCodeAt(c)) | 0;
+
+      for (let k = 0; k < slots && this.roadsideBuildings.length < maxBuildings; k++) {
+        const t = (16 + (k + 0.5) * stepMeters) / ss.approxLen;
+        if (t <= 0.16 || t >= 0.84) continue;
+        const p = quadPoint(ss.n0, seg.ctrl, ss.n1, t);
+        const n = quadNormal(ss.n0, seg.ctrl, ss.n1, t);
+        const tan = quadTangent(ss.n0, seg.ctrl, ss.n1, t);
+        const ang = Math.atan2(tan.y, tan.x);
+
+        for (const side of [-1, 1]) {
+          const h = Math.abs((seed + k * 73 + (side > 0 ? 19 : 5)) % 100);
+          if (h > 58) continue; // Keep natural breathing room & gardens between buildings
+          const bw = isUrban ? 10 + (h % 5) : 7.5 + (h % 4);
+          const bd = isUrban ? 8.5 + (h % 4) : 6.5 + (h % 3);
+          const off = ss.spec.totalW * 0.5 + bd * 0.5 + 3.4;
+          const bx = p.x + n.x * side * off;
+          const by = p.y + n.y * side * off;
+
+          if (!isPointInBoundary(terrain, bx, by)) continue;
+          if (isPointInWater(terrain, bx, by, 7)) continue;
+
+          // Ensure building never overlaps ANY road segment in the network!
+          let overlapsRoad = false;
+          for (let j = 0; j < segSamples.length; j++) {
+            const o = segSamples[j];
+            if (o.elev !== 0) continue;
+            const pad = o.spec.totalW * 0.5 + Math.max(bw, bd) * 0.56 + 1.8;
+            if (bx < o.minX - pad || bx > o.maxX + pad || by < o.minY - pad || by > o.maxY + pad) continue;
+            for (let m = 0; m < o.pts.length; m++) {
+              if (dist(bx, by, o.pts[m].x, o.pts[m].y) < pad) {
+                overlapsRoad = true;
+                break;
+              }
+            }
+            if (overlapsRoad) break;
+          }
+          if (overlapsRoad) continue;
+
+          this.roadsideBuildings.push({
+            x: bx,
+            y: by,
+            w: bw,
+            d: bd,
+            angle: ang,
+            isUrban,
+            roof: roofPalettes[h % roofPalettes.length],
+          });
+        }
+      }
+    }
+  }
+
+  _drawRoadsideBuildings(ctx, camera) {
+    if (!this.roadsideBuildings || this.roadsideBuildings.length === 0 || camera.zoom < 0.32) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 22;
+    ctx.save();
+    for (let i = 0; i < this.roadsideBuildings.length; i++) {
+      const b = this.roadsideBuildings[i];
+      if (b.x < bounds.minX - pad || b.x > bounds.maxX + pad || b.y < bounds.minY - pad || b.y > bounds.maxY + pad) {
+        continue;
+      }
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(b.angle);
+
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(18, 34, 24, 0.18)';
+      ctx.fillRect(-b.w * 0.5 + 1.4, -b.d * 0.5 + 1.6, b.w, b.d);
+
+      // Building footprint / wall base
+      ctx.fillStyle = b.isUrban ? '#e7ebe6' : '#f1eee6';
+      ctx.fillRect(-b.w * 0.5, -b.d * 0.5, b.w, b.d);
+
+      if (b.isUrban) {
+        // Modern low-rise ruko / urban flat roof with subtle skylight & parapet
+        ctx.fillStyle = '#c8d1cb';
+        ctx.fillRect(-b.w * 0.44, -b.d * 0.44, b.w * 0.88, b.d * 0.88);
+        ctx.fillStyle = '#9aa8a1';
+        ctx.fillRect(-b.w * 0.22, -b.d * 0.22, b.w * 0.44, b.d * 0.44);
+      } else {
+        // Traditional Indonesian terracotta hipped roof (atap limasan / genteng)
+        ctx.fillStyle = b.roof;
+        ctx.fillRect(-b.w * 0.48, -b.d * 0.48, b.w * 0.96, b.d * 0.96);
+        // Roof ridge highlight
+        ctx.strokeStyle = 'rgba(255, 236, 214, 0.55)';
+        ctx.lineWidth = 0.55;
+        ctx.beginPath();
+        ctx.moveTo(-b.w * 0.28, 0);
+        ctx.lineTo(b.w * 0.28, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  _drawBottleneckAlerts(ctx, roadGraph, sim) {
+    if (!sim || !sim.congestionBySeg || sim.congestionBySeg.size === 0) return;
+    const pulse = 0.5 + 0.5 * Math.sin((sim.time || 0) * 4.5);
+    ctx.save();
+    for (const node of roadGraph.nodes.values()) {
+      const segs = roadGraph.getNodeSegments(node.id);
+      if (segs.length < 3 || node.isSlipNode) continue;
+      let maxC = 0;
+      for (const s of segs) {
+        const c = sim.congestionBySeg.get(s.id) || 0;
+        if (c > maxC) maxC = c;
+      }
+      if (maxC < 0.58) continue;
+      const r = 14 + pulse * 6;
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = maxC > 0.78 ? `rgba(235, 64, 52, ${(0.45 + pulse * 0.4).toFixed(2)})` : `rgba(245, 166, 35, ${(0.4 + pulse * 0.35).toFixed(2)})`;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   _spawnTreePoof(x, y, radius, kind) {
@@ -1218,7 +1355,8 @@ export class GameRenderer {
       matchColor,
       hasSidewalk,
       isRoundaboutNode: Boolean(node.roundaboutId),
-      isSignalized: !node.roundaboutId && node.signalMode !== 'priority' && connected.length >= 3,
+      isSlipJunction: Boolean(shared.isSlipJunction),
+      isSignalized: !node.roundaboutId && !shared.isSlipJunction && node.signalMode !== 'priority' && connected.length >= 3,
     };
   }
 
@@ -1258,13 +1396,15 @@ export class GameRenderer {
   _drawJunctionEdgeCurves(ctx, jInfo) {
     const { node, arms } = jInfo;
     ctx.save();
-    ctx.strokeStyle = 'rgba(236, 240, 237, 0.88)';
+    ctx.strokeStyle = 'rgba(236, 240, 237, 0.90)';
     ctx.lineWidth = 0.35;
     for (let i = 0; i < arms.length; i++) {
       const a = arms[i];
       const b = arms[(i + 1) % arms.length];
       // Skip inner roundabout curb edge (central island sits flush there)
       if (a.isRoundabout && b.isRoundabout) continue;
+      // On Slip Road merge/branch nodes, keep main road's opposite edge clean & continuous (draw only slip-to-main curves!)
+      if (jInfo.isSlipJunction && !a.seg.isSlipRoad && !b.seg.isSlipRoad) continue;
       let delta = b.angle - a.angle;
       if (delta <= 0) delta += Math.PI * 2;
 
@@ -1624,6 +1764,10 @@ export class GameRenderer {
         pushTo(junctionsByLayer, targetLayer, jInfo);
         for (const arm of jInfo.arms) {
           const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
+          if (jInfo.isSlipJunction && !arm.seg.isSlipRoad) {
+            // Keep main road median & lane markings 100% continuous across Slip Road mouth!
+            continue;
+          }
           if (!arm.isRoundabout) {
             trimDistByEnd.set(key, Math.max(trimDistByEnd.get(key) || 0, arm.setback));
           } else {
@@ -2944,9 +3088,9 @@ export class GameRenderer {
     // Straight / Curve / Slip Road live road preview
     if ((tool === 'straight' || tool === 'curve' || tool === 'slip') && buildStart && pointerWorld) {
       const isSlip = tool === 'slip';
-      const slipLanes = Math.min(2, Math.max(1, buildConfig.lanes <= 2 ? 1 : 2));
+      const slipLanes = 1;
       const previewCfg = isSlip
-        ? { ...buildConfig, type: 'ramp', lanes: slipLanes, direction: 'forward', median: false, sidewalk: false, shoulder: false }
+        ? { ...buildConfig, lanes: slipLanes, direction: 'forward', median: false, sidewalk: false, shoulder: false }
         : buildConfig;
       const spec = computeRoadGeometrySpec(previewCfg);
       const end = snapPoint || pointerWorld;

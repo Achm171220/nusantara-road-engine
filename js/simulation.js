@@ -135,7 +135,23 @@ export class TrafficSimulation {
     const eligible = minTriggerS > 0
       ? conns.filter((c) => (c.fromTriggerS !== undefined ? c.fromTriggerS : lane.lut.length) >= minTriggerS)
       : conns;
-    const pool = eligible.length > 0 ? eligible : conns;
+    let pool = eligible.length > 0 ? eligible : conns;
+    // Phase 4: Dedicated Busway / TransJakarta Corridor Enforcement
+    if (v && pool.length > 1) {
+      if (v.type !== 'bus') {
+        const nonBusway = pool.filter((c) => {
+          const tl = this.laneGraph.lanes.get(c.toLaneId);
+          return !tl || !tl.busway;
+        });
+        if (nonBusway.length > 0) pool = nonBusway;
+      } else {
+        const buswayOnly = pool.filter((c) => {
+          const tl = this.laneGraph.lanes.get(c.toLaneId);
+          return tl && tl.busway;
+        });
+        if (buswayOnly.length > 0 && Math.random() < 0.8) pool = buswayOnly;
+      }
+    }
     if (pool.length === 1) return pool[0];
 
     // Follow planned OD fastest-path route when available
