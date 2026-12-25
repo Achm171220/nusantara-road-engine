@@ -117,10 +117,14 @@ export class TrafficSimulation {
       : conns;
     const pool = eligible.length > 0 ? eligible : conns;
     if (pool.length === 1) return pool[0];
-    // Prefer straight-ahead / ring continuation slightly more than sharp turns for natural flow
+    // Distribute evenly across all roundabout entry lanes; prefer straight/ring continuation slightly elsewhere
+    const allRbEntry = pool.every((c) => c.isRoundaboutEntry);
+    if (allRbEntry) {
+      return pool[Math.floor(Math.random() * pool.length)];
+    }
     let totalW = 0;
     const weights = pool.map((c) => {
-      const w = c.isRoundaboutLink ? 1.6 : c.turnSignal === 'none' ? 2.2 : 1.0;
+      const w = c.isRoundaboutLink ? 1.8 : c.turnSignal === 'none' ? 2.2 : 1.0;
       totalW += w;
       return w;
     });

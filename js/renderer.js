@@ -709,6 +709,251 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  _traceSubQuad(ctx, p0, p1, p2, tStart, tEnd) {
+    if (tStart <= 0.0005 && tEnd >= 0.9995) {
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.quadraticCurveTo(p1.x, p1.y, p2.x, p2.y);
+      return;
+    }
+    const q0 = quadPoint(p0, p1, p2, tStart);
+    const q2 = quadPoint(p0, p1, p2, tEnd);
+    const dt = tEnd - tStart;
+    const dx = (1 - tStart) * (p1.x - p0.x) + tStart * (p2.x - p1.x);
+    const dy = (1 - tStart) * (p1.y - p0.y) + tStart * (p2.y - p1.y);
+    const q1 = { x: q0.x + dt * dx, y: q0.y + dt * dy };
+    ctx.beginPath();
+    ctx.moveTo(q0.x, q0.y);
+    ctx.quadraticCurveTo(q1.x, q1.y, q2.x, q2.y);
+  }
+
+  _buildBendInfo(roadGraph, node, connected, elevation) {
+    if (connected.length !== 2) return null;
+    const s0 = connected[0];
+    const s1 = connected[1];
+    const n0a = roadGraph.nodes.get(s0.n0);
+    const n1a = roadGraph.nodes.get(s0.n1);
+    const n0b = roadGraph.nodes.get(s1.n0);
+    const n1b = roadGraph.nodes.get(s1.n1);
+    if (!n0a || !n1a || !n0b || !n1b) return null;
+
+    const isStartA = s0.n0 === node.id;
+    const isStartB = s1.n0 === node.id;
+    const tanA0 = quadTangent(n0a, s0.ctrl, n1a, isStartA ? 0.02 : 0.98);
+    const tanB0 = quadTangent(n0b, s1.ctrl, n1b, isStartB ? 0.02 : 0.98);
+    const dirA0 = isStartA ? tanA0 : { x: -tanA0.x, y: -tanA0.y };
+    const dirB0 = isStartB ? tanB0 : { x: -tanB0.x, y: -tanB0.y };
+    const dot = Math.max(-1, Math.min(1, dirA0.x * dirB0.x + dirA0.y * dirB0.y));
+    const theta = Math.acos(dot);
+    if (theta > Math.PI - 0.08) return null; // Nearly straight continuation
+
+    const spA = computeRoadGeometrySpec(s0);
+    const spB = computeRoadGeometrySpec(s1);
+    const lenA = Math.max(1, dist(n0a.x, n0a.y, n1a.x, n1a.y));
+    const lenB = Math.max(1, dist(n0b.x, n0b.y, n1b.x, n1b.y));
+    const minLen = Math.min(lenA, lenB);
+
+    const maxHalfP = Math.max(spA.pavedW, spB.pavedW) * 0.5;
+    const maxHalfT = Math.max(spA.totalW, spB.totalW) * 0.5;
+    const halfTheta = Math.max(0.28, theta * 0.5);
+    const minInnerSetback = maxHalfT / Math.tan(halfTheta);
+    const desiredSetback = Math.max(maxHalfP * 1.45 + 3.2, minInnerSetback + maxHalfP * 0.45 + 1.8);
+    const setback = Math.min(desiredSetback, minLen * 0.38);
+    if (setback < 1.5) return null;
+
+    const makeArm = (seg, n0, n1, isStart, spec, approxLen) => {
+      const tTrim = Math.min(0.38, setback / approxLen);
+      const tEval = isStart ? tTrim : 1 - tTrim;
+      const pTrim = quadPoint(n0, seg.ctrl, n1, tEval);
+      const tan = quadTangent(n0, seg.ctrl, n1, tEval);
+      const dir = isStart ? tan : { x: -tan.x, y: -tan.y };
+      const norm = { x: -dir.y, y: dir.x };
+      const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
+      return {
+        seg,
+        spec,
+        preset,
+        isStart,
+        approxLen,
+        tTrim,
+        trimMeters: tTrim * approxLen,
+        pTrim,
+        dir,
+        norm,
+        halfC: spec.carriagewayW * 0.5,
+        halfP: spec.pavedW * 0.5,
+        halfT: spec.totalW * 0.5,
+        halfOuter: (spec.totalW + (seg.barrier ? 1.4 : 0)) * 0.5,
+      };
+    };
+
+    const armA = makeArm(s0, n0a, n1a, isStartA, spA, lenA);
+    const armB = makeArm(s1, n0b, n1b, isStartB, spB, lenB);
+    const matchColor =
+      elevation < 0
+        ? '#2b3237'
+        : spA.pavedW >= spB.pavedW
+          ? armA.preset.asphalt
+          : armB.preset.asphalt;
+    const sidewalkColor =
+      elevation < 0
+        ? '#1d2226'
+        : s0.sidewalk || s1.sidewalk
+          ? '#c7ccc7'
+          : '#32383c';
+
+    return {
+      node,
+      armA,
+      armB,
+      setback,
+      theta,
+      matchColor,
+      sidewalkColor,
+      hasSidewalk: Boolean(s0.sidewalk || s1.sidewalk),
+    };
+  }
+
+  _computeBendOffsetCtrl(armA, armB, offA, offB, node, maxReach) {
+    const pA = {
+      x: armA.pTrim.x + armA.norm.x * offA,
+      y: armA.pTrim.y + armA.norm.y * offA,
+    };
+    const pB = {
+      x: armB.pTrim.x - armB.norm.x * offB,
+      y: armB.pTrim.y - armB.norm.y * offB,
+    };
+    const dAx = -armA.dir.x;
+    const dAy = -armA.dir.y;
+    const dBx = -armB.dir.x;
+    const dBy = -armB.dir.y;
+    const denom = dAx * dBy - dAy * dBx;
+    if (Math.abs(denom) > 0.05) {
+      const dx = pB.x - pA.x;
+      const dy = pB.y - pA.y;
+      const t = (dx * dBy - dy * dBx) / denom;
+      if (t > 0 && t < maxReach * 2.6) {
+        return { pA, pB, ctrl: { x: pA.x + dAx * t, y: pA.y + dAy * t } };
+      }
+    }
+    const midX = (pA.x + pB.x) * 0.5;
+    const midY = (pA.y + pB.y) * 0.5;
+    return {
+      pA,
+      pB,
+      ctrl: {
+        x: midX * 0.72 + node.x * 0.28,
+        y: midY * 0.72 + node.y * 0.28,
+      },
+    };
+  }
+
+  _traceBendFilletPoly(ctx, bendInfo, widthKey) {
+    const { node, armA, armB, setback } = bendInfo;
+    const hwA = armA[widthKey];
+    const hwB = armB[widthKey];
+    const lap = 0.35; // Tiny overlap onto butt-capped segment end eliminates antialiasing seams
+
+    const side1 = this._computeBendOffsetCtrl(armA, armB, hwA, hwB, node, setback + Math.max(hwA, hwB));
+    const side2 = this._computeBendOffsetCtrl(armA, armB, -hwA, -hwB, node, setback + Math.max(hwA, hwB));
+
+    const pA1Ext = { x: side1.pA.x + armA.dir.x * lap, y: side1.pA.y + armA.dir.y * lap };
+    const pB1Ext = { x: side1.pB.x + armB.dir.x * lap, y: side1.pB.y + armB.dir.y * lap };
+    const pB2Ext = { x: side2.pB.x + armB.dir.x * lap, y: side2.pB.y + armB.dir.y * lap };
+    const pA2Ext = { x: side2.pA.x + armA.dir.x * lap, y: side2.pA.y + armA.dir.y * lap };
+
+    ctx.beginPath();
+    ctx.moveTo(pA1Ext.x, pA1Ext.y);
+    ctx.lineTo(side1.pA.x, side1.pA.y);
+    ctx.quadraticCurveTo(side1.ctrl.x, side1.ctrl.y, side1.pB.x, side1.pB.y);
+    ctx.lineTo(pB1Ext.x, pB1Ext.y);
+    ctx.lineTo(pB2Ext.x, pB2Ext.y);
+    ctx.lineTo(side2.pB.x, side2.pB.y);
+    ctx.quadraticCurveTo(side2.ctrl.x, side2.ctrl.y, side2.pA.x, side2.pA.y);
+    ctx.lineTo(pA2Ext.x, pA2Ext.y);
+    ctx.closePath();
+  }
+
+  _drawBendMarkings(ctx, bendInfo, elevation) {
+    const { node, armA, armB, setback } = bendInfo;
+    const maxReach = setback + Math.max(armA.halfT, armB.halfT);
+
+    const strokeCurve = (offA, offB, style, width, dash = []) => {
+      const { pA, pB, ctrl } = this._computeBendOffsetCtrl(armA, armB, offA, offB, node, maxReach);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.quadraticCurveTo(ctrl.x, ctrl.y, pB.x, pB.y);
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'butt';
+      ctx.setLineDash(dash);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // 1. Continuous curved outer solid edge lines
+    const edgeColor = armA.preset.edgeColor || 'rgba(236, 240, 237, 0.88)';
+    strokeCurve(armA.halfC, armB.halfC, edgeColor, 0.35);
+    strokeCurve(-armA.halfC, -armB.halfC, edgeColor, 0.35);
+
+    // 2. Continuous curved guardrails / barriers
+    if (armA.seg.barrier && armB.seg.barrier) {
+      strokeCurve(armA.halfP, armB.halfP, '#d2d7d4', 0.65);
+      strokeCurve(-armA.halfP, -armB.halfP, '#d2d7d4', 0.65);
+    }
+
+    // 3. Continuous curved internal lane dividers (double yellow center + dashed white dividers)
+    const getDividers = (arm, flip) => {
+      const list = [];
+      const lanes = arm.spec.laneOffsets;
+      for (let i = 0; i < lanes.length - 1; i++) {
+        const l1 = lanes[i];
+        const l2 = lanes[i + 1];
+        const rawMid = (l1.offset + l2.offset) * 0.5;
+        const sign = (arm.isStart ? 1 : -1) * (flip ? -1 : 1);
+        list.push({
+          off: rawMid * sign,
+          isCenter: l1.dir !== l2.dir,
+          skipMedian: l1.dir !== l2.dir && arm.spec.hasMedian,
+        });
+      }
+      return list.sort((x, y) => x.off - y.off);
+    };
+
+    const divA = getDividers(armA, false);
+    const divB = getDividers(armB, true);
+
+    const centerA = divA.find((d) => d.isCenter && !d.skipMedian);
+    const centerB = divB.find((d) => d.isCenter && !d.skipMedian);
+    if (centerA && centerB) {
+      strokeCurve(centerA.off - 0.32, centerB.off - 0.32, '#f2c14e', 0.28);
+      strokeCurve(centerA.off + 0.32, centerB.off + 0.32, '#f2c14e', 0.28);
+    }
+
+    const dashA = divA.filter((d) => !d.isCenter);
+    const dashB = divB.filter((d) => !d.isCenter);
+    const pairCount = Math.min(dashA.length, dashB.length);
+    for (let i = 0; i < pairCount; i++) {
+      strokeCurve(dashA[i].off, dashB[i].off, 'rgba(244, 246, 244, 0.85)', 0.24, [3.2, 3.6]);
+    }
+
+    // 4. Continuous curved raised median
+    if (armA.spec.hasMedian && armB.spec.hasMedian && armA.spec.medianOffset !== null && armB.spec.medianOffset !== null) {
+      const medOffA = armA.spec.medianOffset * (armA.isStart ? 1 : -1);
+      const medOffB = armB.spec.medianOffset * (armB.isStart ? -1 : 1);
+      const medW = (armA.spec.medianW + armB.spec.medianW) * 0.5;
+      strokeCurve(medOffA, medOffB, '#c9cfc9', medW);
+      strokeCurve(medOffA, medOffB, '#639e56', Math.max(0.5, medW - 0.6));
+    }
+
+    // 5. Underpass subtle dashed roof edge
+    if (elevation < 0) {
+      strokeCurve(armA.halfT, armB.halfT, 'rgba(255,255,255,0.45)', 0.5, [4, 4]);
+      strokeCurve(-armA.halfT, -armB.halfT, 'rgba(255,255,255,0.45)', 0.5, [4, 4]);
+    }
+  }
+
   _drawRoadLayer(ctx, roadGraph, elevation, uiState) {
     const segs = [];
     for (const seg of roadGraph.segments.values()) {
@@ -716,10 +961,11 @@ export class GameRenderer {
     }
     if (segs.length === 0) return;
 
-    // Precompute unified junction & roundabout connection geometry + exact marking trims
+    // Precompute unified junction, bend & roundabout connection geometry + exact marking trims
     const junctions = [];
-    const bendNodes = [];
+    const bendInfos = [];
     const trimDistByEnd = new Map();
+    const bendTrimByEnd = new Map();
 
     for (const node of roadGraph.nodes.values()) {
       if ((node.elevation || 0) !== elevation) continue;
@@ -734,9 +980,24 @@ export class GameRenderer {
           }
         }
       } else if (connected.length === 2 && !node.roundaboutId) {
-        bendNodes.push({ node, connected });
+        const bInfo = this._buildBendInfo(roadGraph, node, connected, elevation);
+        if (bInfo) {
+          bendInfos.push(bInfo);
+          for (const arm of [bInfo.armA, bInfo.armB]) {
+            const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
+            trimDistByEnd.set(key, Math.max(trimDistByEnd.get(key) || 0, arm.trimMeters));
+            bendTrimByEnd.set(key, Math.max(bendTrimByEnd.get(key) || 0, arm.tTrim));
+          }
+        }
       }
     }
+
+    const traceSegBody = (seg, n0, n1) => {
+      const btS = bendTrimByEnd.get(`${seg.id}_s`) || 0;
+      const btE = bendTrimByEnd.get(`${seg.id}_e`) || 0;
+      ctx.lineCap = btS > 0 || btE > 0 ? 'butt' : 'round';
+      this._traceSubQuad(ctx, n0, seg.ctrl, n1, btS, 1 - btE);
+    };
 
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -750,25 +1011,26 @@ export class GameRenderer {
         const n1 = roadGraph.nodes.get(seg.n1);
         if (!n0 || !n1) continue;
         const spec = computeRoadGeometrySpec(seg);
-        ctx.beginPath();
-        ctx.moveTo(n0.x, n0.y);
-        ctx.quadraticCurveTo(seg.ctrl.x, seg.ctrl.y, n1.x, n1.y);
+        traceSegBody(seg, n0, n1);
         ctx.strokeStyle = 'rgba(12, 24, 18, 0.28)';
         ctx.lineWidth = spec.totalW + 2;
         ctx.stroke();
       }
+      for (const bInfo of bendInfos) {
+        this._traceBendFilletPoly(ctx, bInfo, 'halfOuter');
+        ctx.fillStyle = 'rgba(12, 24, 18, 0.28)';
+        ctx.fill();
+      }
       ctx.restore();
     }
 
-    // PASS 1: Unified Sidewalks & Curbs (all segments + all junction fillets together -> zero seams!)
+    // PASS 1: Unified Sidewalks & Curbs (segments + junction fillets + smooth bend fillets -> zero seams!)
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
-      ctx.beginPath();
-      ctx.moveTo(n0.x, n0.y);
-      ctx.quadraticCurveTo(seg.ctrl.x, seg.ctrl.y, n1.x, n1.y);
+      traceSegBody(seg, n0, n1);
       ctx.strokeStyle = elevation < 0 ? '#1d2226' : seg.sidewalk ? '#c7ccc7' : '#32383c';
       ctx.lineWidth = spec.totalW + (seg.barrier ? 1.4 : 0);
       ctx.stroke();
@@ -781,17 +1043,20 @@ export class GameRenderer {
         ctx.fill();
       }
     }
+    for (const bInfo of bendInfos) {
+      this._traceBendFilletPoly(ctx, bInfo, 'halfOuter');
+      ctx.fillStyle = bInfo.sidewalkColor;
+      ctx.fill();
+    }
 
-    // PASS 2: Unified Asphalt Surface (segments + junction fillets + bend caps -> completely seamless!)
+    // PASS 2: Unified Asphalt Surface (segments + junction fillets + smooth bend fillets -> completely seamless!)
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
       const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
-      ctx.beginPath();
-      ctx.moveTo(n0.x, n0.y);
-      ctx.quadraticCurveTo(seg.ctrl.x, seg.ctrl.y, n1.x, n1.y);
+      traceSegBody(seg, n0, n1);
       ctx.strokeStyle = elevation < 0 ? '#2b3237' : preset.asphalt;
       ctx.lineWidth = spec.pavedW;
       ctx.stroke();
@@ -805,27 +1070,14 @@ export class GameRenderer {
         ctx.fill();
       }
     }
-    for (const { node, connected } of bendNodes) {
-      const dirs = connected.map((s) => {
-        const isStart = s.n0 === node.id;
-        const t = quadTangent(roadGraph.nodes.get(s.n0), s.ctrl, roadGraph.nodes.get(s.n1), isStart ? 0.05 : 0.95);
-        return isStart ? t : { x: -t.x, y: -t.y };
-      });
-      const dot = Math.max(-1, Math.min(1, dirs[0].x * dirs[1].x + dirs[0].y * dirs[1].y));
-      if (Math.acos(dot) > Math.PI - 0.25) continue;
-      let maxP = 8;
-      let col = '#464d52';
-      for (const s of connected) {
-        const sp = computeRoadGeometrySpec(s);
-        if (sp.pavedW >= maxP) {
-          maxP = sp.pavedW;
-          col = elevation < 0 ? '#2b3237' : (ROAD_TYPES[s.type] || ROAD_TYPES.local).asphalt;
-        }
-      }
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, maxP * 0.5, 0, Math.PI * 2);
+    for (const bInfo of bendInfos) {
+      this._traceBendFilletPoly(ctx, bInfo, 'halfP');
+      ctx.fillStyle = bInfo.matchColor;
       ctx.fill();
+      if (this.asphaltPattern) {
+        ctx.fillStyle = this.asphaltPattern;
+        ctx.fill();
+      }
     }
 
     // PASS 3: Subtle asphalt grain & selection highlight
@@ -834,9 +1086,7 @@ export class GameRenderer {
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
-      ctx.beginPath();
-      ctx.moveTo(n0.x, n0.y);
-      ctx.quadraticCurveTo(seg.ctrl.x, seg.ctrl.y, n1.x, n1.y);
+      traceSegBody(seg, n0, n1);
       if (this.asphaltPattern) {
         ctx.strokeStyle = this.asphaltPattern;
         ctx.lineWidth = spec.pavedW;
@@ -853,7 +1103,8 @@ export class GameRenderer {
       }
     }
 
-    // PASS 4: Road markings trimmed cleanly at junction & roundabout mouths!
+    // PASS 4: Road markings trimmed cleanly at junction, bend & roundabout mouths!
+    ctx.lineCap = 'butt';
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
@@ -863,7 +1114,10 @@ export class GameRenderer {
       this._drawSegmentMarkings(ctx, roadGraph, seg, n0, n1, trimS, trimE);
     }
 
-    // PASS 5: Unified Junction Markings (curved corner edge lines, Yellow Box, Zebra/Stop, Roundabout Yield)
+    // PASS 5: Unified Bend & Junction Markings (curved edge/lane lines, Yellow Box, Zebra/Stop, Roundabout Yield)
+    for (const bInfo of bendInfos) {
+      this._drawBendMarkings(ctx, bInfo, elevation);
+    }
     for (const jInfo of junctions) {
       // Crisp curved white outer edge lines seamlessly connecting approach edges around every corner
       this._drawJunctionEdgeCurves(ctx, jInfo);

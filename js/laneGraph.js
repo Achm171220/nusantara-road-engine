@@ -180,10 +180,10 @@ export class LaneGraph {
               targets.push(exGroup[targetIdx]);
             }
           } else {
-            // Approach road entering roundabout -> merge ONLY onto the clockwise ring in matched parallel lane!
+            // Approach road entering roundabout -> allow smooth entry into ALL clockwise ring lanes
+            // so outer, middle, and inner roundabout lanes are all actively utilized!
             if (rbOutLanes.length > 0) {
-              const targetIdx = Math.min(rbOutLanes.length - 1, Math.round(inFrac * (rbOutLanes.length - 1)));
-              targets.push(rbOutLanes[targetIdx]);
+              for (const rbL of rbOutLanes) targets.push(rbL);
             }
           }
         } else {
@@ -214,14 +214,14 @@ export class LaneGraph {
           let toStartS = 0;
 
           if (isRbEntry) {
-            // Merge forward along the clockwise ring lane so p3 is cleanly past the approach road's left edge
-            const desiredMerge = Math.max(7.5, inGroup.length * 2.2 + 5.5);
-            toStartS = Math.min(outLane.lut.length * 0.68, desiredMerge);
+            // Merge forward along the clockwise ring lane; inner ring lanes sweep slightly further ahead
+            const desiredMerge = Math.max(7.5, inGroup.length * 2.2 + 5.5 + (outLane.laneIndex || 0) * 2.2);
+            toStartS = Math.min(outLane.lut.length * 0.72, desiredMerge);
           } else if (isRbExit) {
             // Branch off early from the ring lane before reaching the node so p0 sweeps naturally into the exit lane
             const outGroup = outBySeg.get(outLane.segId) || [outLane];
-            const desiredExit = Math.max(7.5, outGroup.length * 2.2 + 5.5);
-            fromTriggerS = Math.max(inLane.lut.length * 0.32, inLane.lut.length - desiredExit);
+            const desiredExit = Math.max(7.5, outGroup.length * 2.2 + 5.5 + (inLane.laneIndex || 0) * 2.0);
+            fromTriggerS = Math.max(inLane.lut.length * 0.28, inLane.lut.length - desiredExit);
           }
 
           const endS = sampleLUT(inLane.lut, fromTriggerS);
