@@ -62,6 +62,7 @@ const uiState = {
   showGrid: true,
   snappedAngleDeg: null,
   propsOpen: false,
+  timeOfDay: 'day', // 'day' | 'dusk' | 'night'
 };
 
 // Active touch points for simultaneous 2-finger pinch-to-zoom & pan
@@ -139,6 +140,7 @@ const el = {
   btnClearRoads: document.getElementById('btn-clear-roads'),
   btnResetVehicles: document.getElementById('btn-reset-vehicles'),
   btnResetVehiclesHud: document.getElementById('btn-reset-vehicles-hud'),
+  btnTimeOfDay: document.getElementById('btn-time-of-day'),
 
   toolDock: document.getElementById('tool-dock'),
   modeTools: document.getElementById('mode-tools'),
@@ -979,6 +981,21 @@ function initGameUI() {
       uiState.showHeatmap = !uiState.showHeatmap;
       el.btnHeatmap.classList.toggle('active', uiState.showHeatmap);
       showToast(uiState.showHeatmap ? 'Peta Panas Kepadatan aktif (Hijau → Merah)' : 'Peta Panas Kepadatan nonaktif');
+    });
+  }
+  if (el.btnTimeOfDay) {
+    const todOrder = ['day', 'dusk', 'night'];
+    const todMeta = {
+      day: { label: 'Siang Cerah', active: false },
+      dusk: { label: 'Sore (Senja)', active: true },
+      night: { label: 'Malam (Lampu PJU & Kendaraan)', active: true },
+    };
+    el.btnTimeOfDay.addEventListener('click', () => {
+      const idx = todOrder.indexOf(uiState.timeOfDay || 'day');
+      const next = todOrder[(idx + 1) % todOrder.length];
+      uiState.timeOfDay = next;
+      el.btnTimeOfDay.classList.toggle('active', todMeta[next].active);
+      showToast(`Suasana 2D: ${todMeta[next].label}`, 1600);
     });
   }
   if (el.btnParallel) {

@@ -477,6 +477,7 @@ export class GameRenderer {
     } = state;
 
     const ctx = this.ctx;
+    this._timeOfDay = uiState.timeOfDay || 'day';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Seamless cartographic outside-region backdrop (zero harsh rectangular canvas frame!)
@@ -552,6 +553,16 @@ export class GameRenderer {
 
     // 7c. Animated "poof!" puff & leaf particles where trees were just cleared by newly built roads
     this._drawPoofEffects(ctx);
+
+    // 7d. Pure 2D Time-of-Day atmosphere (Siang / Sore / Malam — 0% parallax, 60 FPS)
+    const tod = uiState.timeOfDay || 'day';
+    if (tod === 'dusk' || tod === 'night') {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = tod === 'night' ? 'rgba(10, 20, 44, 0.36)' : 'rgba(255, 148, 68, 0.12)';
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      ctx.restore();
+    }
 
     // 8. Node handles in Edit/Select mode
     if (uiState.tool === 'select' || uiState.tool === 'delete') {
@@ -848,6 +859,7 @@ export class GameRenderer {
     if (!this.roadsideBuildings || this.roadsideBuildings.length === 0 || camera.zoom < 0.32) return;
     const bounds = camera.getVisibleBounds();
     const pad = 22;
+    const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
     ctx.save();
     for (let i = 0; i < this.roadsideBuildings.length; i++) {
       const b = this.roadsideBuildings[i];
@@ -858,31 +870,72 @@ export class GameRenderer {
       ctx.translate(b.x, b.y);
       ctx.rotate(b.angle);
 
+      const hw = b.w * 0.5;
+      const hd = b.d * 0.5;
+
+      // Subtle pekarangan / paved courtyard border
+      ctx.fillStyle = b.isUrban ? 'rgba(205, 212, 208, 0.55)' : 'rgba(136, 178, 114, 0.52)';
+      ctx.fillRect(-hw - 1.0, -hd - 1.0, b.w + 2.0, b.d + 2.0);
+
       // Soft ground shadow
-      ctx.fillStyle = 'rgba(18, 34, 24, 0.18)';
-      ctx.fillRect(-b.w * 0.5 + 1.4, -b.d * 0.5 + 1.6, b.w, b.d);
+      ctx.fillStyle = 'rgba(18, 34, 24, 0.22)';
+      ctx.fillRect(-hw + 1.3, -hd + 1.5, b.w, b.d);
 
       // Building footprint / wall base
       ctx.fillStyle = b.isUrban ? '#e7ebe6' : '#f1eee6';
-      ctx.fillRect(-b.w * 0.5, -b.d * 0.5, b.w, b.d);
+      ctx.fillRect(-hw, -hd, b.w, b.d);
 
       if (b.isUrban) {
-        // Modern low-rise ruko / urban flat roof with subtle skylight & parapet
-        ctx.fillStyle = '#c8d1cb';
-        ctx.fillRect(-b.w * 0.44, -b.d * 0.44, b.w * 0.88, b.d * 0.88);
+        // Modern 2D Ruko Nusantara: parapet roof, recessed deck, rooftop AC/toren unit & front awning
+        ctx.fillStyle = '#c5cfc9';
+        ctx.fillRect(-hw * 0.88, -hd * 0.88, b.w * 0.88, b.d * 0.88);
         ctx.fillStyle = '#9aa8a1';
-        ctx.fillRect(-b.w * 0.22, -b.d * 0.22, b.w * 0.44, b.d * 0.44);
-      } else {
-        // Traditional Indonesian terracotta hipped roof (atap limasan / genteng)
-        ctx.fillStyle = b.roof;
-        ctx.fillRect(-b.w * 0.48, -b.d * 0.48, b.w * 0.96, b.d * 0.96);
-        // Roof ridge highlight
-        ctx.strokeStyle = 'rgba(255, 236, 214, 0.55)';
-        ctx.lineWidth = 0.55;
+        ctx.fillRect(-hw * 0.42, -hd * 0.42, b.w * 0.42, b.d * 0.42);
+        // Rooftop AC / water tank detail
+        ctx.fillStyle = '#dce4e0';
+        ctx.fillRect(hw * 0.2, -hd * 0.58, b.w * 0.16, b.d * 0.24);
+        ctx.fillStyle = '#3b82c4';
         ctx.beginPath();
-        ctx.moveTo(-b.w * 0.28, 0);
-        ctx.lineTo(b.w * 0.28, 0);
+        ctx.arc(-hw * 0.55, hd * 0.35, Math.min(1.1, b.d * 0.14), 0, Math.PI * 2);
+        ctx.fill();
+        // Warm storefront glow at dusk/night
+        if (isLit) {
+          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 224, 145, 0.65)' : 'rgba(255, 224, 145, 0.38)';
+          ctx.fillRect(-hw * 0.78, -hd - 0.5, b.w * 0.78, 0.85);
+        }
+      } else {
+        // Traditional Indonesian 2D Rumah Limasan (4-slope terracotta hipped roof with ridge lines)
+        ctx.fillStyle = b.roof;
+        ctx.fillRect(-hw * 0.96, -hd * 0.96, b.w * 0.96, b.d * 0.96);
+        // Subtle shaded lower roof slope for crisp 2D depth
+        ctx.fillStyle = 'rgba(24, 16, 12, 0.14)';
+        ctx.beginPath();
+        ctx.moveTo(-hw * 0.96, hd * 0.96);
+        ctx.lineTo(hw * 0.96, hd * 0.96);
+        ctx.lineTo(hw * 0.45, 0);
+        ctx.lineTo(-hw * 0.45, 0);
+        ctx.closePath();
+        ctx.fill();
+        // Hip & ridge lines (bubungan atap limasan)
+        ctx.strokeStyle = 'rgba(255, 238, 218, 0.6)';
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(-hw * 0.45, 0);
+        ctx.lineTo(hw * 0.45, 0);
+        ctx.moveTo(-hw * 0.95, -hd * 0.95);
+        ctx.lineTo(-hw * 0.45, 0);
+        ctx.lineTo(-hw * 0.95, hd * 0.95);
+        ctx.moveTo(hw * 0.95, -hd * 0.95);
+        ctx.lineTo(hw * 0.45, 0);
+        ctx.lineTo(hw * 0.95, hd * 0.95);
         ctx.stroke();
+        // Warm porch lamp glow at dusk/night
+        if (isLit && i % 2 === 0) {
+          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 218, 128, 0.55)' : 'rgba(255, 218, 128, 0.30)';
+          ctx.beginPath();
+          ctx.arc(0, -hd - 0.6, 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.restore();
     }
@@ -2869,16 +2922,48 @@ export class GameRenderer {
     };
 
     // Helper: crisp top-down PJU street lamp (single-arm roadside or double-arm center median)
+    const isNight = this._timeOfDay === 'night';
+    const isDusk = this._timeOfDay === 'dusk';
+    const glowScale = isNight ? 2.35 : isDusk ? 1.55 : 1.0;
+    const glowAlpha = isNight ? 0.46 : isDusk ? 0.32 : 0.20;
+
+    // Sleek 2D Halte Busway (Trans-Nusantara BRT shelter) at midpoint of busway corridors
+    if (seg.busway && usableLen >= 34) {
+      const { p, n, ang } = sampleAtDist(approxLen * 0.5);
+      const shelterOff = spec.pavedW * 0.5 + (spec.sidewalkW > 0 ? spec.sidewalkW * 0.52 : 1.6);
+      const sx = p.x - n.x * shelterOff;
+      const sy = p.y - n.y * shelterOff;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(ang);
+      ctx.fillStyle = 'rgba(14, 26, 22, 0.24)';
+      ctx.fillRect(-5.8 + 0.6, -1.6 + 0.7, 11.6, 3.2);
+      // Metallic canopy roof
+      ctx.fillStyle = '#dde5e9';
+      this._roundRect(ctx, -5.8, -1.6, 11.6, 3.2, 0.7);
+      ctx.fill();
+      // Signature Trans-Nusantara blue-sky glass roof strip & orange accent bar
+      ctx.fillStyle = '#2678c5';
+      ctx.fillRect(-5.0, -1.05, 10.0, 2.1);
+      ctx.fillStyle = '#f28b30';
+      ctx.fillRect(-5.4, 1.05, 10.8, 0.42);
+      if (isNight || isDusk) {
+        ctx.fillStyle = 'rgba(225, 245, 255, 0.42)';
+        ctx.fillRect(-4.6, -0.5, 9.2, 1.0);
+      }
+      ctx.restore();
+    }
+
     const drawLamp = (x, y, ang, armDir, isDouble, style) => {
       const armLen = style === 'highway' ? 3.2 : style === 'major' ? 2.8 : style === 'local' ? 1.9 : 2.35;
       const headR = style === 'highway' ? 1.05 : style === 'local' ? 0.72 : 0.88;
-      const glowR = style === 'highway' ? 4.4 : style === 'local' ? 2.8 : 3.5;
+      const glowR = (style === 'highway' ? 4.4 : style === 'local' ? 2.8 : 3.5) * glowScale;
       const glowColor =
         style === 'local'
-          ? 'rgba(255, 224, 140, 0.22)'
+          ? `rgba(255, 220, 130, ${glowAlpha})`
           : style === 'collector'
-            ? 'rgba(255, 242, 198, 0.20)'
-            : 'rgba(222, 244, 255, 0.20)';
+            ? `rgba(255, 240, 190, ${glowAlpha})`
+            : `rgba(218, 242, 255, ${glowAlpha})`;
       const headColor = style === 'local' ? '#fff3c4' : '#f4fbff';
 
       ctx.save();
@@ -3340,6 +3425,9 @@ export class GameRenderer {
 
   _drawVehicles(ctx, vehicles, elevation, simTime) {
     const blinkOn = Math.floor(simTime * 3.5) % 2 === 0;
+    const isNight = this._timeOfDay === 'night';
+    const isDusk = this._timeOfDay === 'dusk';
+    const headlightsOn = isNight || isDusk;
 
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
@@ -3350,6 +3438,20 @@ export class GameRenderer {
       ctx.save();
       ctx.translate(v.x, v.y);
       ctx.rotate(v.angle);
+
+      // 2D Headlight beams at Sore (dusk) & Malam (night)
+      if (headlightsOn) {
+        const beamLen = v.type === 'motorcycle' ? 5.5 : 8.5;
+        const beamSpread = v.type === 'motorcycle' ? 1.5 : width * 0.95;
+        ctx.fillStyle = isNight ? 'rgba(255, 246, 200, 0.34)' : 'rgba(255, 246, 200, 0.18)';
+        ctx.beginPath();
+        ctx.moveTo(length * 0.45, -width * 0.32);
+        ctx.lineTo(length * 0.45 + beamLen, -beamSpread);
+        ctx.lineTo(length * 0.45 + beamLen, beamSpread);
+        ctx.lineTo(length * 0.45, width * 0.32);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       // Soft grounded shadow
       ctx.fillStyle = 'rgba(10, 18, 14, 0.28)';
@@ -3385,9 +3487,9 @@ export class GameRenderer {
         }
       }
 
-      // Brake lights
-      if (v.braking) {
-        ctx.fillStyle = '#ff3b30';
+      // Brake lights (or dimmed night taillights)
+      if (v.braking || headlightsOn) {
+        ctx.fillStyle = v.braking ? '#ff3b30' : 'rgba(255, 65, 54, 0.72)';
         ctx.fillRect(-length * 0.5 - 0.12, -width * 0.38, 0.32, width * 0.24);
         ctx.fillRect(-length * 0.5 - 0.12, width * 0.14, 0.32, width * 0.24);
       }
