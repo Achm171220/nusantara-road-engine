@@ -136,28 +136,34 @@ export class LaneGraph {
       const outgoing = this.nodeOutgoing.get(node.id) || [];
       if (incoming.length === 0 || outgoing.length === 0) continue;
 
-      // Group outgoing lanes by segment for clean 1-to-1 parallel lane matching
+      // Group lanes by segment and sort EVERY group consistently from OUTER (left kerbside) -> INNER (centerline)
+      const sortOuterToInner = (arr) => {
+        arr.sort((a, b) => (a.dir >= 0 ? a.laneIndex - b.laneIndex : b.laneIndex - a.laneIndex));
+      };
       const outBySeg = new Map();
       for (const o of outgoing) {
         if (!outBySeg.has(o.segId)) outBySeg.set(o.segId, []);
         outBySeg.get(o.segId).push(o);
       }
+      for (const arr of outBySeg.values()) sortOuterToInner(arr);
+
       const inBySeg = new Map();
       for (const inc of incoming) {
         if (!inBySeg.has(inc.segId)) inBySeg.set(inc.segId, []);
         inBySeg.get(inc.segId).push(inc);
       }
+      for (const arr of inBySeg.values()) sortOuterToInner(arr);
 
       for (const inLane of incoming) {
-        const endS = sampleLUT(inLane.lut, inLane.lut.length);
         const inGroup = inBySeg.get(inLane.segId) || [inLane];
         const inPos = Math.max(0, inGroup.indexOf(inLane));
         const inFrac = inGroup.length > 1 ? inPos / (inGroup.length - 1) : 0;
 
         let targets = [];
         if (node.roundaboutId) {
-          // Roundabout node: enforce smooth clockwise circulation & matched lane indices!
+          // Roundabout node: enforce smooth clockwise circulation & Outer->Outer / Inner->Inner lane matching!
           const rbOutLanes = outgoing.filter((o) => o.isRoundabout);
+          sortOuterToInner(rbOutLanes);
           const exitSegIds = new Set(outgoing.filter((o) => !o.isRoundabout && o.segId !== inLane.segId).map((o) => o.segId));
 
           if (inLane.isRoundabout) {
@@ -166,7 +172,7 @@ export class LaneGraph {
               const matchedRb = rbOutLanes[Math.min(inPos, rbOutLanes.length - 1)];
               if (matchedRb) targets.push(matchedRb);
             }
-            // 2. Allow exiting smoothly onto connected approach roads with parallel lane matching
+            // 2. Allow exiting smoothly onto connected approach roads with parallel Outer->Inner matching
             for (const exitSegId of exitSegIds) {
               const exGroup = outBySeg.get(exitSegId) || [];
               if (exGroup.length === 0) continue;
@@ -187,35 +193,63 @@ export class LaneGraph {
             if (outGroup.length === 1) {
               targets.push(outGroup[0]);
             } else {
-              // Map incoming lane position to corresponding outgoing lane position (prevents chaotic lane-crossing!)
               const targetIdx = Math.min(outGroup.length - 1, Math.round(inFrac * (outGroup.length - 1)));
               targets.push(outGroup[targetIdx]);
             }
           }
-          // Fallback U-turn only if literally no other outgoing arm exists
           if (targets.length === 0) {
             targets = outgoing.filter((o) => o.id !== inLane.id);
           }
         }
 
         for (const outLane of targets) {
-          const startS = sampleLUT(outLane.lut, 0);
-          const d = Math.hypot(startS.x - endS.x, startS.y - endS.y);
           const isRbLink = inLane.isRoundabout && outLane.isRoundabout;
-          const isRbMerge = Boolean(node.roundaboutId) && !isRbLink;
-          const handleLen = isRbLink
-            ? Math.max(0.5, d * 0.38)
-            : isRbMerge
-              ? Math.min(Math.max(d * 0.42, 2.4), 12.5)
-              : Math.min(Math.max(d * 0.52, 3.2), 20);
+          const isRbEntry = Boolean(node.roundaboutId) && !inLane.isRoundabout && outLane.isRoundabout;
+          const isRbExit = Boolean(node.roundaboutId) && inLane.isRoundabout && !outLane.isRoundabout;
+          const isRbMerge = isRbEntry || isRbExit;
+
+          // Compute exact start/end arc-length points so roundabout entries merge AHEAD clockwise
+          // and exits branch EARLY before the node -> 100% monotonic sweeping curves with ZERO hook!
+          let fromTriggerS = inLane.lut.length;
+          let toStartS = 0;
+
+          if (isRbEntry) {
+            // Merge forward along the clockwise ring lane so p3 is cleanly past the approach road's left edge
+            const desiredMerge = Math.max(7.5, inGroup.length * 2.2 + 5.5);
+            toStartS = Math.min(outLane.lut.length * 0.68, desiredMerge);
+          } else if (isRbExit) {
+            // Branch off early from the ring lane before reaching the node so p0 sweeps naturally into the exit lane
+            const outGroup = outBySeg.get(outLane.segId) || [outLane];
+            const desiredExit = Math.max(7.5, outGroup.length * 2.2 + 5.5);
+            fromTriggerS = Math.max(inLane.lut.length * 0.32, inLane.lut.length - desiredExit);
+          }
+
+          const endS = sampleLUT(inLane.lut, fromTriggerS);
+          const startS = sampleLUT(outLane.lut, toStartS);
+          const dx = startS.x - endS.x;
+          const dy = startS.y - endS.y;
+          const d = Math.hypot(dx, dy);
+
+          let h0, h1;
+          if (isRbLink) {
+            h0 = h1 = Math.max(0.5, d * 0.38);
+          } else if (isRbMerge) {
+            // Project chord onto entry/exit tangents so Cubic Bezier stays strictly convex (zero S-dip!)
+            const proj0 = Math.max(2.0, dx * endS.tx + dy * endS.ty);
+            const proj1 = Math.max(2.0, dx * startS.tx + dy * startS.ty);
+            h0 = Math.min(Math.max(proj0 * 0.58, d * 0.32), d * 0.56, 13);
+            h1 = Math.min(Math.max(proj1 * 0.58, d * 0.32), d * 0.56, 13);
+          } else {
+            h0 = h1 = Math.min(Math.max(d * 0.52, 3.2), 20);
+          }
 
           const p0 = { x: endS.x, y: endS.y };
-          const p1 = { x: endS.x + endS.tx * handleLen, y: endS.y + endS.ty * handleLen };
-          const p2 = { x: startS.x - startS.tx * handleLen, y: startS.y - startS.ty * handleLen };
+          const p1 = { x: endS.x + endS.tx * h0, y: endS.y + endS.ty * h0 };
+          const p2 = { x: startS.x - startS.tx * h1, y: startS.y - startS.ty * h1 };
           const p3 = { x: startS.x, y: startS.y };
 
           const pts = [];
-          const steps = isRbLink ? 10 : 22;
+          const steps = isRbLink ? 10 : 24;
           for (let i = 0; i <= steps; i++) {
             pts.push(cubicPoint(p0, p1, p2, p3, i / steps));
           }
@@ -225,7 +259,9 @@ export class LaneGraph {
           // Determine turn direction for blinking turn signals (in Canvas y-down coords)
           const turnAngle = angleDiff(endS.angle, startS.angle);
           let turnSignal = 'none';
-          if (!isRbLink) {
+          if (isRbExit) {
+            turnSignal = 'left'; // Left indicator when exiting a clockwise Indonesian roundabout
+          } else if (!isRbLink && !isRbEntry) {
             if (turnAngle < -0.38) turnSignal = 'left';
             else if (turnAngle > 0.38) turnSignal = 'right';
           }
@@ -236,6 +272,10 @@ export class LaneGraph {
             isConnector: true,
             isRoundaboutLink: isRbLink,
             isRoundaboutMerge: isRbMerge,
+            isRoundaboutEntry: isRbEntry,
+            isRoundaboutExit: isRbExit,
+            fromTriggerS,
+            toStartS,
             nodeId: node.id,
             inSegId: inLane.segId,
             outSegId: outLane.segId,
@@ -245,7 +285,7 @@ export class LaneGraph {
             speedLimitMS: Math.min(
               inLane.speedLimitMS,
               outLane.speedLimitMS,
-              isRbLink ? 10.5 : turnSignal === 'none' ? 16 : 9.2
+              isRbLink ? 10.5 : isRbMerge ? 9.8 : turnSignal === 'none' ? 16 : 9.2
             ),
             turnSignal,
             lut,

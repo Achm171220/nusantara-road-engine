@@ -109,23 +109,27 @@ export class TrafficSimulation {
     this.vehicles = kept;
   }
 
-  _pickNextConnector(lane) {
+  _pickNextConnector(lane, minTriggerS = 0) {
     const conns = lane.outgoingConnectors;
     if (!conns || conns.length === 0) return null;
-    if (conns.length === 1) return conns[0];
-    // Prefer straight-ahead slightly more than sharp turns for natural flow
+    const eligible = minTriggerS > 0
+      ? conns.filter((c) => (c.fromTriggerS !== undefined ? c.fromTriggerS : lane.lut.length) >= minTriggerS)
+      : conns;
+    const pool = eligible.length > 0 ? eligible : conns;
+    if (pool.length === 1) return pool[0];
+    // Prefer straight-ahead / ring continuation slightly more than sharp turns for natural flow
     let totalW = 0;
-    const weights = conns.map((c) => {
-      const w = c.turnSignal === 'none' ? 2.2 : 1.0;
+    const weights = pool.map((c) => {
+      const w = c.isRoundaboutLink ? 1.6 : c.turnSignal === 'none' ? 2.2 : 1.0;
       totalW += w;
       return w;
     });
     let r = Math.random() * totalW;
-    for (let i = 0; i < conns.length; i++) {
+    for (let i = 0; i < pool.length; i++) {
       r -= weights[i];
-      if (r <= 0) return conns[i];
+      if (r <= 0) return pool[i];
     }
-    return conns[0];
+    return pool[0];
   }
 
   _isSpawnClear(lane, minClearDist = 11) {
@@ -446,16 +450,22 @@ export class TrafficSimulation {
         v.laneChangeBlend = 0;
       }
 
-      // Advance along current arc-length LUT
+      // Advance along current arc-length LUT (supports early tangential exit via fromTriggerS & forward merge via toStartS)
       v.s += v.speed * dt;
-      if (v.s >= v.lane.lut.length) {
-        const overflow = v.s - v.lane.lut.length;
+      const transitionS =
+        !v.lane.isConnector && v.nextConnector && v.nextConnector.fromTriggerS !== undefined
+          ? v.nextConnector.fromTriggerS
+          : v.lane.lut.length;
+
+      if (v.s >= transitionS) {
+        const overflow = v.s - transitionS;
         if (v.lane.isConnector) {
           const outLane = this.laneGraph.lanes.get(v.lane.toLaneId);
           if (outLane) {
+            const startOffset = v.lane.toStartS || 0;
             v.lane = outLane;
-            v.s = Math.min(overflow, outLane.lut.length * 0.5);
-            v.nextConnector = this._pickNextConnector(outLane);
+            v.s = Math.min(startOffset + overflow, Math.max(0.1, outLane.lut.length - 0.1));
+            v.nextConnector = this._pickNextConnector(outLane, v.s + 0.5);
             v.signal = 'none';
           } else {
             v.dead = true;
