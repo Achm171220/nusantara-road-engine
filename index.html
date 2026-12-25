@@ -70,149 +70,294 @@
     </div>
   </div>
 
-  <!-- Modern Nusantara Splash & Map Loading Screen -->
-  <section id="splash-loader" class="splash-loader" aria-label="Memuat Nusantara Road Engine" aria-live="polite">
-    <div class="splash-card">
-      <div class="splash-emblem" aria-hidden="true">
-        <div class="splash-ring"></div>
-        <svg viewBox="0 0 64 64" width="54" height="54" fill="none">
-          <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#splashBgGrad)" />
-          <path d="M18 50 C18 35 46 29 46 14" stroke="#eef5f0" stroke-width="6.5" stroke-linecap="round" class="emblem-road" />
-          <path d="M18 50 C18 35 46 29 46 14" stroke="#f5c630" stroke-width="2.1" stroke-dasharray="5 5" stroke-linecap="round" class="emblem-dash" />
-          <circle cx="46" cy="14" r="4.5" fill="#4ae3a0" />
-          <defs>
-            <linearGradient id="splashBgGrad" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
-              <stop stop-color="#194d38" />
-              <stop offset="1" stop-color="#0d291e" />
-            </linearGradient>
-          </defs>
-        </svg>
-      </div>
+  <!-- Unified Modern Start Modal (Menu, New Game, Load Game, Settings, Guide & Loading in ONE clean card) -->
+  <section id="region-overlay" class="region-overlay" aria-label="Menu Utama Nusantara Road Engine">
+    <div id="start-modal" class="start-modal view-menu">
 
-      <div class="splash-badge">2D ROAD &amp; TRAFFIC SANDBOX</div>
-      <h1 class="splash-title">NUSANTARA <span>ROAD ENGINE</span></h1>
-      <p id="splash-subtitle" class="splash-subtitle">Menyiapkan peta geografis &amp; mesin lalu lintas...</p>
-
-      <div class="splash-progress-wrap">
-        <div class="splash-progress-track">
-          <div id="splash-progress-bar" class="splash-progress-bar" style="width: 12%"></div>
+      <!-- VIEW 1: ICONIC MAIN MENU (Default Landing + Quick Boot Progress) -->
+      <div id="start-view-menu" class="modal-view">
+        <div class="menu-top-bar">
+          <span class="menu-ver-pill">v2.0 • OSM Live</span>
+          <button id="btn-close-region" class="pill-back-btn hidden" type="button" title="Kembali ke permainan">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3L5 8l5 5"/></svg>
+            <span>Lanjut Main</span>
+          </button>
         </div>
-        <div class="splash-progress-meta">
-          <span id="splash-status-text">Memuat komponen inti...</span>
-          <span id="splash-pct" class="splash-pct">12%</span>
-        </div>
-      </div>
 
-      <div id="splash-tip" class="splash-tip">
-        <span class="tip-dot" aria-hidden="true"></span>
-        <span>Tip: Gunakan lajur paling kiri untuk Belok Kiri Langsung tanpa terhambat lampu merah.</span>
-      </div>
-    </div>
-  </section>
-
-  <!-- Modern Fresh Region Selection Screen (Halaman Awal / Pilih Wilayah) -->
-  <section id="region-overlay" class="region-overlay" aria-label="Pilih Wilayah">
-    <div class="region-card">
-      <header class="region-header">
-        <div class="brand-row">
-          <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
-              <rect x="2" y="2" width="24" height="24" rx="7" fill="url(#hdrGrad)" />
-              <path d="M9 23C9 17 19 11 19 5" stroke="#eef5f0" stroke-width="2.6" stroke-linecap="round" />
-              <path d="M9 23C9 17 19 11 19 5" stroke="#f5c630" stroke-width="1.1" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
-              <circle cx="19" cy="5" r="2.2" fill="#4ae3a0" />
+        <div class="menu-hero">
+          <div class="splash-emblem" aria-hidden="true">
+            <div class="splash-ring"></div>
+            <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
+              <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#splashBgGrad)" />
+              <path d="M18 50 C18 35 46 29 46 14" stroke="#eef5f0" stroke-width="6.5" stroke-linecap="round" />
+              <path d="M18 50 C18 35 46 29 46 14" stroke="#f5c630" stroke-width="2.1" stroke-dasharray="5 5" stroke-linecap="round" class="emblem-dash" />
+              <circle cx="46" cy="14" r="4.5" fill="#4ae3a0" />
               <defs>
-                <linearGradient id="hdrGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#1e5c42" />
-                  <stop offset="1" stop-color="#113224" />
+                <linearGradient id="splashBgGrad" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#1d5b41" />
+                  <stop offset="1" stop-color="#0d291e" />
                 </linearGradient>
               </defs>
             </svg>
           </div>
-          <div class="brand-copy">
-            <div class="brand-title-row">
-              <h1>NUSANTARA ROAD ENGINE</h1>
-              <span class="hero-pill">OSM Live Terrain</span>
-            </div>
-            <p class="subtitle">Rancang jaringan jalan bebas, simpang cerdas, bundaran Jakarta &amp; simulasi lalu lintas di peta nyata Indonesia</p>
+          <h1 class="menu-title">NUSANTARA <span>ROAD ENGINE</span></h1>
+          <p class="menu-tagline">2D Road Construction &amp; Traffic Simulation</p>
+        </div>
+
+        <!-- Integrated Quick Boot Bar (auto-hides smoothly once ready) -->
+        <div id="boot-bar-wrap" class="boot-bar-wrap" aria-live="polite">
+          <div class="boot-track"><div id="boot-bar-fill" class="boot-fill" style="width: 18%"></div></div>
+          <span id="boot-bar-text" class="boot-text">Menyiapkan mesin simulasi...</span>
+        </div>
+
+        <!-- Clean Iconic Menu Actions -->
+        <div id="menu-actions-list" class="menu-actions hidden">
+          <button id="btn-menu-new" class="menu-action-btn primary" type="button">
+            <span class="menu-act-ico">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19L10 5M20 19L14 5M12 7v2M12 12v2M12 17v2"/></svg>
+            </span>
+            <span class="menu-act-copy">
+              <strong>New Game</strong>
+              <small>Pilih wilayah baru di peta Indonesia</small>
+            </span>
+            <svg class="menu-act-arrow" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4l6 6-6 6"/></svg>
+          </button>
+
+          <button id="btn-continue-saved" class="menu-action-btn" type="button">
+            <span class="menu-act-ico">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/><path d="M10 13l4-2.5L10 8v5z" fill="currentColor" stroke="none"/></svg>
+            </span>
+            <span class="menu-act-copy">
+              <strong>Load Game</strong>
+              <small id="load-game-meta">Memeriksa simpanan...</small>
+            </span>
+            <svg class="menu-act-arrow" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4l6 6-6 6"/></svg>
+          </button>
+
+          <div class="menu-action-grid">
+            <button id="btn-menu-settings" class="menu-mini-btn" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+              <span>Settings</span>
+            </button>
+            <button id="btn-menu-guide" class="menu-mini-btn" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+              <span>Panduan</span>
+            </button>
           </div>
         </div>
-        <button id="btn-close-region" class="icon-btn hidden" title="Kembali ke permainan" aria-label="Kembali ke permainan">
-          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
-        </button>
-      </header>
 
-      <div class="region-body">
-        <div class="region-left">
-          <div class="search-group">
-            <label for="region-search" class="field-label">Cari Kota, Kabupaten, atau Kecamatan</label>
-            <div class="search-row">
-              <div class="search-input-wrap">
-                <svg class="search-ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg>
-                <input id="region-search" type="text" placeholder="Contoh: Jakarta Selatan, Ubud, Bandung, Yogyakarta..." autocomplete="off" />
+        <div class="menu-footer">
+          <span>Peta Asli OSM</span>
+          <i>•</i>
+          <span>0% Jalan Bawaan</span>
+          <i>•</i>
+          <span>60 FPS Sandbox</span>
+        </div>
+      </div>
+
+      <!-- VIEW 2: NEW GAME — PILIH WILAYAH -->
+      <div id="start-view-new" class="modal-view hidden">
+        <header class="subview-header">
+          <button id="btn-back-from-new" class="pill-back-btn" type="button">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3L5 8l5 5"/></svg>
+            <span>Menu</span>
+          </button>
+          <div class="subview-title-group">
+            <h2>Pilih Wilayah Nusantara</h2>
+            <span class="hero-pill">OSM Real Terrain</span>
+          </div>
+          <button id="btn-close-region-sub" class="icon-btn hidden" title="Kembali ke permainan" aria-label="Kembali ke permainan">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
+          </button>
+        </header>
+
+        <div class="region-body">
+          <div class="region-left">
+            <div class="search-group">
+              <label for="region-search" class="field-label">Cari Kota, Kabupaten, atau Kecamatan</label>
+              <div class="search-row">
+                <div class="search-input-wrap">
+                  <svg class="search-ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg>
+                  <input id="region-search" type="text" placeholder="Contoh: Jakarta Selatan, Ubud, Bandung, Yogyakarta..." autocomplete="off" />
+                </div>
+                <button id="btn-search-region" class="btn btn-primary" type="button">Cari</button>
               </div>
-              <button id="btn-search-region" class="btn btn-primary" type="button">Cari</button>
+              <div id="search-results" class="search-results hidden" role="listbox" aria-label="Hasil pencarian lokasi"></div>
             </div>
-            <div id="search-results" class="search-results hidden" role="listbox" aria-label="Hasil pencarian lokasi"></div>
-          </div>
 
-          <div class="presets-group">
-            <div class="field-label">Wilayah Populer Indonesia</div>
-            <div id="preset-chips" class="preset-chips"></div>
-          </div>
-
-          <div class="area-options">
-            <div class="option-block">
-              <label for="area-size-select" class="field-label">Cakupan Area</label>
-              <select id="area-size-select">
-                <option value="1600">1.6 × 1.6 km (Detail Tinggi)</option>
-                <option value="2400" selected>2.4 × 2.4 km (Standar)</option>
-                <option value="3600">3.6 × 3.6 km (Luas)</option>
-              </select>
+            <div class="presets-group">
+              <div class="field-label">Wilayah Populer Indonesia</div>
+              <div id="preset-chips" class="preset-chips"></div>
             </div>
-            <div class="option-block">
-              <span class="field-label">Koordinat Terpilih</span>
-              <div id="selected-coords" class="coords-readout">-8.5069°, 115.2625°</div>
+
+            <div class="area-options">
+              <div class="option-block">
+                <label for="area-size-select" class="field-label">Cakupan Area</label>
+                <select id="area-size-select">
+                  <option value="1600">1.6 × 1.6 km (Detail Tinggi)</option>
+                  <option value="2400" selected>2.4 × 2.4 km (Standar)</option>
+                  <option value="3600">3.6 × 3.6 km (Luas)</option>
+                </select>
+              </div>
+              <div class="option-block">
+                <span class="field-label">Koordinat Terpilih</span>
+                <div id="selected-coords" class="coords-readout">-8.5069°, 115.2625°</div>
+              </div>
+            </div>
+
+            <div class="region-actions">
+              <button id="btn-load-region" class="btn btn-primary btn-lg btn-glow" type="button" style="flex:1">
+                <span>Mulai Bangun di Wilayah Ini</span>
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
+              </button>
+            </div>
+
+            <div id="loading-status" class="loading-status hidden" role="status" aria-live="polite">
+              <div class="spinner" aria-hidden="true"></div>
+              <span id="loading-text">Memuat data geografis OpenStreetMap...</span>
             </div>
           </div>
 
-          <div class="feature-highlights" aria-label="Fitur utama">
-            <span class="feat-pill"><i class="feat-dot"></i>0% Jalan Bawaan</span>
-            <span class="feat-pill"><i class="feat-dot"></i>Sungai, Sawah &amp; Bukit OSM</span>
-            <span class="feat-pill"><i class="feat-dot"></i>Flyover &amp; Bundaran</span>
-          </div>
-
-          <div class="region-actions">
-            <button id="btn-load-region" class="btn btn-primary btn-lg btn-glow" type="button">
-              <span>Mulai Bangun di Wilayah Ini</span>
-              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
-            </button>
-            <button id="btn-continue-saved" class="btn btn-secondary hidden" type="button">
-              Lanjutkan Simpanan
-            </button>
-          </div>
-
-          <div id="loading-status" class="loading-status hidden" role="status" aria-live="polite">
-            <div class="spinner" aria-hidden="true"></div>
-            <span id="loading-text">Memuat data geografis OpenStreetMap...</span>
-          </div>
-        </div>
-
-        <div class="region-right">
-          <div class="map-picker-frame">
-            <canvas id="picker-canvas" width="560" height="340" aria-label="Peta pemilih wilayah Indonesia"></canvas>
-            <div class="map-picker-hint">Ketuk peta Nusantara untuk memilih koordinat</div>
-            <div id="picker-badge" class="picker-badge">Ubud, Bali</div>
-          </div>
-          <div class="legend-row">
-            <span><i style="background:#cfe3be"></i>Daratan</span>
-            <span><i style="background:#dce8a8"></i>Sawah</span>
-            <span><i style="background:#96c78c"></i>Hutan</span>
-            <span><i style="background:#8ac5de"></i>Sungai / Danau</span>
-            <span><i style="background:#b5cc9f"></i>Kontur Bukit</span>
+          <div class="region-right">
+            <div class="map-picker-frame">
+              <canvas id="picker-canvas" width="560" height="340" aria-label="Peta pemilih wilayah Indonesia"></canvas>
+              <div class="map-picker-hint">Ketuk peta Nusantara untuk memilih koordinat</div>
+              <div id="picker-badge" class="picker-badge">Ubud, Bali</div>
+            </div>
+            <div class="legend-row">
+              <span><i style="background:#cfe3be"></i>Daratan</span>
+              <span><i style="background:#dce8a8"></i>Sawah</span>
+              <span><i style="background:#96c78c"></i>Hutan</span>
+              <span><i style="background:#8ac5de"></i>Sungai / Danau</span>
+              <span><i style="background:#b5cc9f"></i>Kontur Bukit</span>
+            </div>
           </div>
         </div>
       </div>
+
+      <!-- VIEW 3: SETTINGS -->
+      <div id="start-view-settings" class="modal-view hidden">
+        <header class="subview-header">
+          <button id="btn-back-from-settings" class="pill-back-btn" type="button">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3L5 8l5 5"/></svg>
+            <span>Menu</span>
+          </button>
+          <div class="subview-title-group">
+            <h2>Settings</h2>
+          </div>
+        </header>
+
+        <div class="settings-body">
+          <label class="setting-row">
+            <span class="setting-copy">
+              <strong>Bantuan Grid Lurus</strong>
+              <small>Panduan snap garis lurus saat menggambar jalan</small>
+            </span>
+            <input type="checkbox" id="set-grid" class="switch-input" checked />
+          </label>
+
+          <label class="setting-row">
+            <span class="setting-copy">
+              <strong>Garis Kontur Bukit &amp; DEM</strong>
+              <small>Tampilkan kontur ketinggian perbukitan peta</small>
+            </span>
+            <input type="checkbox" id="set-contours" class="switch-input" checked />
+          </label>
+
+          <label class="setting-row">
+            <span class="setting-copy">
+              <strong>Peta Panas Lalu Lintas (Heatmap)</strong>
+              <small>Sorot tingkat kepadatan arus kendaraan</small>
+            </span>
+            <input type="checkbox" id="set-heatmap" class="switch-input" />
+          </label>
+
+          <label class="setting-row">
+            <span class="setting-copy">
+              <strong>Latar Parallax Menu</strong>
+              <small>Efek kedalaman halus pada menu awal</small>
+            </span>
+            <input type="checkbox" id="set-parallax" class="switch-input" checked />
+          </label>
+
+          <div class="setting-row">
+            <span class="setting-copy">
+              <strong>Kecepatan Simulasi</strong>
+              <small>Kecepatan laju lalu lintas default</small>
+            </span>
+            <div class="segmented" id="set-speed-group">
+              <button type="button" class="seg-btn active" data-speed="1">1×</button>
+              <button type="button" class="seg-btn" data-speed="2">2×</button>
+              <button type="button" class="seg-btn" data-speed="4">4×</button>
+            </div>
+          </div>
+
+          <div class="settings-footer-actions">
+            <button id="btn-reset-save" class="btn btn-danger btn-sm" type="button">Hapus Simpanan Lokal</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW 4: PANDUAN & KONTROL -->
+      <div id="start-view-guide" class="modal-view hidden">
+        <header class="subview-header">
+          <button id="btn-back-from-guide" class="pill-back-btn" type="button">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3L5 8l5 5"/></svg>
+            <span>Menu</span>
+          </button>
+          <div class="subview-title-group">
+            <h2>Panduan &amp; Pintasan</h2>
+          </div>
+        </header>
+
+        <div class="guide-body">
+          <div class="guide-grid">
+            <div class="guide-item"><kbd>1</kbd><span>Jalan Lurus</span></div>
+            <div class="guide-item"><kbd>2</kbd><span>Jalan Lengkung</span></div>
+            <div class="guide-item"><kbd>3</kbd><span>Bundaran Jakarta</span></div>
+            <div class="guide-item"><kbd>U</kbd><span>Upgrade Tipe Jalan</span></div>
+            <div class="guide-item"><kbd>K</kbd><span>Mode Jalan Paralel</span></div>
+            <div class="guide-item"><kbd>[ / ]</kbd><span>Elevasi Flyover / Underpass</span></div>
+            <div class="guide-item"><kbd>V</kbd><span>Pilih &amp; Edit Simpang</span></div>
+            <div class="guide-item"><kbd>M</kbd><span>Peta Panas Lalu Lintas</span></div>
+            <div class="guide-item"><kbd>X</kbd><span>Hapus Jalan</span></div>
+            <div class="guide-item"><kbd>Spasi</kbd><span>Jeda / Lanjut Simulasi</span></div>
+          </div>
+          <p class="guide-note">
+            Bangun jalan bebas di atas bentang alam asli OpenStreetMap (0% jalan bawaan). Kendaraan hanya muncul &amp; menghilang di ujung jalan terbuka, lengkap dengan Belok Kiri Langsung, RHK Motor Merah, dan Bundaran multi-lajur.
+          </p>
+        </div>
+      </div>
+
+      <!-- VIEW 5: INTEGRATED MAP LOADING STATE -->
+      <div id="start-view-loading" class="modal-view hidden">
+        <div class="loading-view-inner">
+          <div class="splash-emblem" aria-hidden="true">
+            <div class="splash-ring"></div>
+            <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
+              <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#splashBgGrad)" />
+              <path d="M18 50 C18 35 46 29 46 14" stroke="#eef5f0" stroke-width="6.5" stroke-linecap="round" />
+              <path d="M18 50 C18 35 46 29 46 14" stroke="#f5c630" stroke-width="2.1" stroke-dasharray="5 5" stroke-linecap="round" class="emblem-dash" />
+              <circle cx="46" cy="14" r="4.5" fill="#4ae3a0" />
+            </svg>
+          </div>
+          <h2 id="splash-subtitle" class="loading-view-title">Memuat Wilayah Nusantara...</h2>
+          <div class="splash-progress-wrap">
+            <div class="splash-progress-track light">
+              <div id="splash-progress-bar" class="splash-progress-bar" style="width: 15%"></div>
+            </div>
+            <div class="splash-progress-meta light">
+              <span id="splash-status-text">Mengunduh data OpenStreetMap...</span>
+              <span id="splash-pct" class="splash-pct light">15%</span>
+            </div>
+          </div>
+          <div id="splash-tip" class="splash-tip light">
+            <span class="tip-dot" aria-hidden="true"></span>
+            <span>Tip: Gunakan lajur paling kiri untuk Belok Kiri Langsung tanpa terhambat lampu merah.</span>
+          </div>
+        </div>
+      </div>
+
     </div>
   </section>
 

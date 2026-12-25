@@ -35,3 +35,12 @@ export function loadGame() {
     return null;
   }
 }
+
+export function clearSavedGame() {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}

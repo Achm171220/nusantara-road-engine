@@ -7,7 +7,7 @@ import { LaneGraph } from './laneGraph.js';
 import { TrafficSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
 import { loadRegionTerrain, searchLocations } from './osm.js';
-import { hasSavedGame, saveGame, loadGame } from './storage.js';
+import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist } from './geometry.js';
 
 // ==================== App State ====================
@@ -66,7 +66,31 @@ let toastTimer = null;
 // ==================== DOM References ====================
 const el = {
   parallaxStage: document.getElementById('parallax-stage'),
-  splashLoader: document.getElementById('splash-loader'),
+  startModal: document.getElementById('start-modal'),
+  startViewMenu: document.getElementById('start-view-menu'),
+  startViewNew: document.getElementById('start-view-new'),
+  startViewSettings: document.getElementById('start-view-settings'),
+  startViewGuide: document.getElementById('start-view-guide'),
+  startViewLoading: document.getElementById('start-view-loading'),
+  bootBarWrap: document.getElementById('boot-bar-wrap'),
+  bootBarFill: document.getElementById('boot-bar-fill'),
+  bootBarText: document.getElementById('boot-bar-text'),
+  menuActionsList: document.getElementById('menu-actions-list'),
+  btnMenuNew: document.getElementById('btn-menu-new'),
+  btnMenuSettings: document.getElementById('btn-menu-settings'),
+  btnMenuGuide: document.getElementById('btn-menu-guide'),
+  btnBackFromNew: document.getElementById('btn-back-from-new'),
+  btnBackFromSettings: document.getElementById('btn-back-from-settings'),
+  btnBackFromGuide: document.getElementById('btn-back-from-guide'),
+  btnCloseRegionSub: document.getElementById('btn-close-region-sub'),
+  loadGameMeta: document.getElementById('load-game-meta'),
+  setGrid: document.getElementById('set-grid'),
+  setContours: document.getElementById('set-contours'),
+  setHeatmap: document.getElementById('set-heatmap'),
+  setParallax: document.getElementById('set-parallax'),
+  setSpeedGroup: document.getElementById('set-speed-group'),
+  btnResetSave: document.getElementById('btn-reset-save'),
+
   splashSubtitle: document.getElementById('splash-subtitle'),
   splashProgressBar: document.getElementById('splash-progress-bar'),
   splashStatusText: document.getElementById('splash-status-text'),
@@ -359,9 +383,7 @@ function initRegionUI() {
     el.presetChips.appendChild(btn);
   }
 
-  if (hasSavedGame()) {
-    el.btnContinueSaved.classList.remove('hidden');
-  }
+  refreshLoadGameButton();
 
   el.areaSizeSelect.addEventListener('change', () => {
     selectedRegion.size = Number(el.areaSizeSelect.value) || 2400;
@@ -418,11 +440,85 @@ function initRegionUI() {
     if (e.key === 'Enter') doSearch();
   });
 
-  el.btnLoadRegion.addEventListener('click', () => enterGameWithRegion(selectedRegion));
-  el.btnContinueSaved.addEventListener('click', () => restoreSavedGame());
-  el.btnCloseRegion.addEventListener('click', () => {
+  // Unified Start Modal navigation (New Game, Load Game, Settings, Guide)
+  if (el.btnMenuNew) el.btnMenuNew.addEventListener('click', () => setStartView('new'));
+  if (el.btnMenuSettings) el.btnMenuSettings.addEventListener('click', () => {
+    syncSettingsControls();
+    setStartView('settings');
+  });
+  if (el.btnMenuGuide) el.btnMenuGuide.addEventListener('click', () => setStartView('guide'));
+  if (el.btnBackFromNew) el.btnBackFromNew.addEventListener('click', () => setStartView('menu'));
+  if (el.btnBackFromSettings) el.btnBackFromSettings.addEventListener('click', () => setStartView('menu'));
+  if (el.btnBackFromGuide) el.btnBackFromGuide.addEventListener('click', () => setStartView('menu'));
+
+  const closeStartOverlay = () => {
     el.regionOverlay.classList.add('hidden');
     setParallaxActive(false);
+  };
+  el.btnCloseRegion.addEventListener('click', closeStartOverlay);
+  if (el.btnCloseRegionSub) el.btnCloseRegionSub.addEventListener('click', closeStartOverlay);
+
+  // Settings view live controls
+  if (el.setGrid) {
+    el.setGrid.addEventListener('change', () => {
+      uiState.showGrid = el.setGrid.checked;
+      el.btnGrid.classList.toggle('active', uiState.showGrid);
+    });
+  }
+  if (el.setContours) {
+    el.setContours.addEventListener('change', () => {
+      renderer.showContours = el.setContours.checked;
+      renderer.invalidateTerrain();
+      el.btnContours.classList.toggle('active', renderer.showContours);
+    });
+  }
+  if (el.setHeatmap) {
+    el.setHeatmap.addEventListener('change', () => {
+      uiState.showHeatmap = el.setHeatmap.checked;
+      if (el.btnHeatmap) el.btnHeatmap.classList.toggle('active', uiState.showHeatmap);
+    });
+  }
+  if (el.setParallax) {
+    el.setParallax.addEventListener('change', () => {
+      parallaxEnabledPref = el.setParallax.checked;
+      setParallaxActive(parallaxEnabledPref && !el.regionOverlay.classList.contains('hidden'));
+    });
+  }
+  if (el.setSpeedGroup) {
+    el.setSpeedGroup.querySelectorAll('button[data-speed]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const sp = Number(b.dataset.speed) || 1;
+        sim.simSpeed = sp;
+        el.setSpeedGroup.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+        const hudMap = { 0: 'btn-sim-pause', 1: 'btn-sim-1x', 2: 'btn-sim-2x', 4: 'btn-sim-4x' };
+        Object.values(hudMap).forEach((id) => {
+          const btn = document.getElementById(id);
+          if (btn) btn.classList.toggle('active', id === hudMap[sp]);
+        });
+      });
+    });
+  }
+  if (el.btnResetSave) {
+    el.btnResetSave.addEventListener('click', () => {
+      if (!hasSavedGame()) {
+        showToast('Tidak ada data simpanan lokal.');
+        return;
+      }
+      if (window.confirm('Hapus data simpanan peta & jalan lokal?')) {
+        clearSavedGame();
+        refreshLoadGameButton();
+        showToast('Simpanan lokal dihapus.');
+      }
+    });
+  }
+
+  el.btnLoadRegion.addEventListener('click', () => enterGameWithRegion(selectedRegion));
+  el.btnContinueSaved.addEventListener('click', () => {
+    if (!hasSavedGame()) {
+      showToast('Belum ada simpanan permainan. Pilih New Game untuk mulai.');
+      return;
+    }
+    restoreSavedGame();
   });
 
   drawPickerMap();
@@ -472,10 +568,10 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   updateSplash(100, `Siap membangun di ${terrain.regionName}!`);
 
   el.hudRegionName.textContent = terrain.regionName;
-  el.regionOverlay.classList.add('hidden');
   el.loadingStatus.classList.add('hidden');
   el.btnLoadRegion.disabled = false;
   el.btnCloseRegion.classList.remove('hidden');
+  if (el.btnCloseRegionSub) el.btnCloseRegionSub.classList.remove('hidden');
 
   // Show compact iconic HUD (properties drawer stays closed by default to maximize map!)
   el.topHud.classList.remove('hidden');
@@ -489,7 +585,8 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   updateBuildHint();
 
   setTimeout(() => {
-    hideSplash();
+    el.regionOverlay.classList.add('hidden');
+    setStartView('menu');
     setParallaxActive(false);
   }, 240);
   showToast(`Wilayah dimuat: ${terrain.regionName} (${terrain.source})`);
@@ -545,9 +642,10 @@ function initGameUI() {
   // Top HUD actions
   el.btnOpenRegion.addEventListener('click', () => {
     el.moreMenuPop.classList.add('hidden');
-    setParallaxActive(true);
+    refreshLoadGameButton();
+    setStartView('menu');
+    setParallaxActive(parallaxEnabledPref);
     el.regionOverlay.classList.remove('hidden');
-    drawPickerMap();
   });
 
   const simSpeedBtns = [
@@ -1613,6 +1711,7 @@ const SPLASH_TIPS = [
   'Tip: Aktifkan Peta Panas (M) untuk memantau titik kemacetan secara real-time.',
 ];
 
+let parallaxEnabledPref = true;
 let parallaxActive = true;
 let parallaxRafId = null;
 const pxState = { targetX: 0, targetY: 0, curX: 0, curY: 0 };
@@ -1655,7 +1754,7 @@ function tickParallax(now) {
 }
 
 function setParallaxActive(active) {
-  parallaxActive = Boolean(active);
+  parallaxActive = Boolean(active) && parallaxEnabledPref;
   if (el.parallaxStage) {
     el.parallaxStage.classList.toggle('hidden-stage', !parallaxActive);
   }
@@ -1664,9 +1763,51 @@ function setParallaxActive(active) {
   }
 }
 
+function setStartView(view) {
+  if (!el.startModal) return;
+  el.startModal.className = `start-modal view-${view}`;
+  if (el.startViewMenu) el.startViewMenu.classList.toggle('hidden', view !== 'menu');
+  if (el.startViewNew) el.startViewNew.classList.toggle('hidden', view !== 'new');
+  if (el.startViewSettings) el.startViewSettings.classList.toggle('hidden', view !== 'settings');
+  if (el.startViewGuide) el.startViewGuide.classList.toggle('hidden', view !== 'guide');
+  if (el.startViewLoading) el.startViewLoading.classList.toggle('hidden', view !== 'loading');
+  if (view === 'new') {
+    requestAnimationFrame(() => drawPickerMap());
+  }
+}
+
+function refreshLoadGameButton() {
+  if (!el.btnContinueSaved) return;
+  const saved = hasSavedGame() ? loadGame() : null;
+  if (saved && saved.region) {
+    el.btnContinueSaved.disabled = false;
+    if (el.loadGameMeta) {
+      el.loadGameMeta.textContent = `Lanjutkan: ${saved.region.name || 'Wilayah Tersimpan'}`;
+    }
+  } else {
+    el.btnContinueSaved.disabled = true;
+    if (el.loadGameMeta) {
+      el.loadGameMeta.textContent = 'Belum ada simpanan';
+    }
+  }
+}
+
+function syncSettingsControls() {
+  if (el.setGrid) el.setGrid.checked = Boolean(uiState.showGrid);
+  if (el.setContours) el.setContours.checked = Boolean(renderer.showContours);
+  if (el.setHeatmap) el.setHeatmap.checked = Boolean(uiState.showHeatmap);
+  if (el.setParallax) el.setParallax.checked = Boolean(parallaxEnabledPref);
+  if (el.setSpeedGroup) {
+    el.setSpeedGroup.querySelectorAll('button[data-speed]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.speed) === (sim.simSpeed || 1));
+    });
+  }
+}
+
 function showSplash(titleMsg, statusMsg, pct = 15) {
-  if (!el.splashLoader) return;
-  el.splashLoader.classList.remove('hidden', 'fade-out');
+  setStartView('loading');
+  el.regionOverlay.classList.remove('hidden');
+  setParallaxActive(parallaxEnabledPref);
   if (el.splashSubtitle && titleMsg) el.splashSubtitle.textContent = titleMsg;
   if (el.splashTip) {
     const tipText = SPLASH_TIPS[Math.floor(Math.random() * SPLASH_TIPS.length)];
@@ -1683,27 +1824,27 @@ function updateSplash(pct, statusMsg = null) {
   if (statusMsg && el.splashStatusText) el.splashStatusText.textContent = statusMsg;
 }
 
-function hideSplash() {
-  if (!el.splashLoader) return;
-  el.splashLoader.classList.add('fade-out');
-  setTimeout(() => {
-    if (el.splashLoader.classList.contains('fade-out')) {
-      el.splashLoader.classList.add('hidden');
-    }
-  }, 460);
-}
-
 function runBootSplash() {
   setParallaxActive(true);
-  showSplash(
-    'Menyiapkan peta geografis Nusantara & mesin lalu lintas...',
-    'Memuat modul geometri & simulasi...',
-    20
-  );
-  setTimeout(() => updateSplash(56, 'Menyiapkan pemilih wilayah OpenStreetMap...'), 260);
-  setTimeout(() => updateSplash(88, 'Menyelaraskan antarmuka responsif...'), 560);
-  setTimeout(() => updateSplash(100, 'Siap memilih wilayah!'), 820);
-  setTimeout(() => hideSplash(), 1020);
+  setStartView('menu');
+  if (el.bootBarFill) el.bootBarFill.style.width = '24%';
+  if (el.bootBarText) el.bootBarText.textContent = 'Menyiapkan mesin geometri & lalu lintas...';
+
+  setTimeout(() => {
+    if (el.bootBarFill) el.bootBarFill.style.width = '68%';
+    if (el.bootBarText) el.bootBarText.textContent = 'Menyiapkan peta geografis Nusantara...';
+  }, 220);
+
+  setTimeout(() => {
+    if (el.bootBarFill) el.bootBarFill.style.width = '100%';
+    if (el.bootBarText) el.bootBarText.textContent = 'Siap bermain!';
+  }, 480);
+
+  setTimeout(() => {
+    if (el.bootBarWrap) el.bootBarWrap.classList.add('hidden');
+    if (el.menuActionsList) el.menuActionsList.classList.remove('hidden');
+    refreshLoadGameButton();
+  }, 680);
 }
 
 // ==================== Boot ====================
