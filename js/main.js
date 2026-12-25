@@ -1513,19 +1513,45 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     };
   };
 
-  // Helper: commit a Trafficity-style free-flow Slip Road (1-way curved bypass with priority merge!)
+  // Helper: commit a Trafficity-style engineered 1-lane Slip Road (auto-oriented for Indonesia LHT!)
   const commitSlipRoad = (startObj, endSnap) => {
-    if (dist(startObj.x, startObj.y, endSnap.x, endSnap.y) < 10) {
+    if (dist(startObj.x, startObj.y, endSnap.x, endSnap.y) < 16) {
+      showToast('Slip Road terlalu pendek (min 16m)', 1600);
       finishRoadChain();
       return;
     }
-    const startElev = startObj.elevation ?? elev;
-    const endElev = getSnapElevation(endSnap, elev);
-    const ctrl = computeSlipRoadControl(startObj, endSnap);
+
+    // Auto-orient (start -> end) so it always flows as a proper Left-Hand-Traffic (LHT) left-turn bypass!
+    let sObj = startObj;
+    let eSnap = endSnap;
+    const getSegDir = (snapObj, towardPt) => {
+      if (!snapObj || !snapObj.seg) return null;
+      const a0 = roadGraph.nodes.get(snapObj.seg.n0);
+      const a1 = roadGraph.nodes.get(snapObj.seg.n1);
+      if (!a0 || !a1) return null;
+      const tan = quadTangent(a0, snapObj.seg.ctrl, a1, snapObj.t ?? 0.5);
+      const dot = tan.x * (towardPt.x - snapObj.x) + tan.y * (towardPt.y - snapObj.y);
+      return dot >= 0 ? tan : { x: -tan.x, y: -tan.y };
+    };
+    const dA = getSegDir(sObj.snap || sObj, eSnap);
+    const dB = getSegDir(eSnap, { x: eSnap.x + (eSnap.x - sObj.x), y: eSnap.y + (eSnap.y - sObj.y) });
+    if (dA && dB) {
+      // In Canvas y-down coords, left turn has cross(dA, dB) < 0. If player drew right-turn (> 0), flip smoothly!
+      const cross = dA.x * dB.y - dA.y * dB.x;
+      if (cross > 0.18) {
+        const tmpStart = { x: eSnap.x, y: eSnap.y, snap: eSnap, elevation: getSnapElevation(eSnap, elev) };
+        eSnap = sObj.snap || { type: 'free', x: sObj.x, y: sObj.y };
+        sObj = tmpStart;
+      }
+    }
+
+    const startElev = sObj.elevation ?? elev;
+    const endElev = getSnapElevation(eSnap, elev);
+    const ctrl = computeSlipRoadControl(sObj, eSnap);
 
     roadGraph.pushHistory();
-    const n0 = resolveSnapNode(startObj.snap, startElev);
-    const n1 = resolveSnapNode(endSnap, endElev);
+    const n0 = resolveSnapNode(sObj.snap, startElev);
+    const n1 = resolveSnapNode(eSnap, endElev);
     if (n0 && n1 && n0.id !== n1.id) {
       // Keep slip road branch/merge nodes in free-flow priority mode (NO extra traffic lights!)
       if (roadGraph.getNodeDegree(n0.id) <= 2) {
@@ -1538,8 +1564,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       }
       const slipLanes = 1;
       const matchRoadType =
-        (startObj.snap && startObj.snap.seg && startObj.snap.seg.type) ||
-        (endSnap && endSnap.seg && endSnap.seg.type) ||
+        (sObj.snap && sObj.snap.seg && sObj.snap.seg.type) ||
+        (eSnap && eSnap.seg && eSnap.seg.type) ||
         uiState.buildConfig.type ||
         'arterial';
       const slipCfg = {

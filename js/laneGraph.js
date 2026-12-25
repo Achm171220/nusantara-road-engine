@@ -11,7 +11,7 @@ import {
   quadTangent,
   dist,
 } from './geometry.js';
-import { computeRoadGeometrySpec, computeJunctionArmSetbacks } from './roadGraph.js';
+import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry } from './roadGraph.js';
 
 export class LaneGraph {
   constructor() {
@@ -127,17 +127,23 @@ export class LaneGraph {
       const trimStart = calcTrim(n0, deg0, seg.isRoundabout);
       const trimEnd = calcTrim(n1, deg1, seg.isRoundabout);
       const sampleSteps = adaptiveQuadSteps(n0, seg.ctrl, n1, 24, 64);
+      const slipGeom = seg.isSlipRoad ? computeSlipRoadGeometry(roadGraph, seg) : null;
 
       for (const lSpec of spec.laneOffsets) {
-        const rawPts = sampleQuadOffsetPoints(n0, seg.ctrl, n1, lSpec.offset, sampleSteps);
+        let lut;
         const dir = lSpec.dir;
-        const pts = dir === 1 ? rawPts : [...rawPts].reverse();
-
-        const rawLut = buildCurveLUT(pts);
-        const t0 = dir === 1 ? trimStart : trimEnd;
-        const t1 = dir === 1 ? trimEnd : trimStart;
-        const clippedPts = trimPolyline(rawLut, t0, t1);
-        const lut = buildCurveLUT(clippedPts);
+        if (slipGeom && slipGeom.rampPts.length >= 2) {
+          const pts = dir === 1 ? slipGeom.rampPts : [...slipGeom.rampPts].reverse();
+          lut = buildCurveLUT(pts);
+        } else {
+          const rawPts = sampleQuadOffsetPoints(n0, seg.ctrl, n1, lSpec.offset, sampleSteps);
+          const pts = dir === 1 ? rawPts : [...rawPts].reverse();
+          const rawLut = buildCurveLUT(pts);
+          const t0 = dir === 1 ? trimStart : trimEnd;
+          const t1 = dir === 1 ? trimEnd : trimStart;
+          const clippedPts = trimPolyline(rawLut, t0, t1);
+          lut = buildCurveLUT(clippedPts);
+        }
 
         if (lut.length < 0.8) continue;
 
@@ -171,6 +177,7 @@ export class LaneGraph {
           segTurnMap: new Map(), // outSegId -> 'left' | 'straight' | 'right' at toNode
           isDedicatedLeft: false,
           isSlipRoad: Boolean(seg.isSlipRoad),
+          slipGeom,
           isRoundabout: Boolean(seg.isRoundabout),
           roundaboutId: seg.roundaboutId || null,
         };
@@ -289,7 +296,7 @@ export class LaneGraph {
             if (outSegId === inLane.segId || outGroup.length === 0) continue;
             const refStart = sampleLUT(outGroup[0].lut, 0);
             const tAng = angleDiff(refEnd.angle, refStart.angle);
-            const tt = tAng < -0.38 ? 'left' : tAng > 0.38 ? 'right' : 'straight';
+            const tt = outGroup[0].isSlipRoad ? 'left' : tAng < -0.38 ? 'left' : tAng > 0.38 ? 'right' : 'straight';
             turnByOutSeg.set(outSegId, tt);
             turnAngleByOutSeg.set(outSegId, tAng);
             inLane.segTurnMap.set(outSegId, tt);
@@ -402,11 +409,13 @@ export class LaneGraph {
             const desiredExit = Math.max(7.5, outGroup.length * 2.2 + 5.5 + (inLane.laneIndex || 0) * 2.0);
             fromTriggerS = Math.max(inLane.lut.length * 0.28, inLane.lut.length - desiredExit);
           } else if (isSlipEntry) {
-            // Branch off smoothly & early from the main road's outermost LEFT lane into the 1-lane Slip Road
-            fromTriggerS = Math.max(inLane.lut.length * 0.45, inLane.lut.length - 10.5);
+            // Exact C1-continuous diverge taper matching painted Slip Road taper!
+            const tLen = outLane.slipGeom ? outLane.slipGeom.taperLen : 12;
+            fromTriggerS = Math.max(inLane.lut.length * 0.25, inLane.lut.length - tLen);
           } else if (isSlipExit) {
-            // Merge smoothly forward from the 1-lane Slip Road directly into the target road's outermost LEFT lane
-            toStartS = Math.min(outLane.lut.length * 0.45, 10.5);
+            // Exact C1-continuous merge taper matching painted Slip Road taper!
+            const tLen = inLane.slipGeom ? inLane.slipGeom.taperLen : 12;
+            toStartS = Math.min(outLane.lut.length * 0.65, tLen);
           }
 
           const endS = sampleLUT(inLane.lut, fromTriggerS);
@@ -418,7 +427,11 @@ export class LaneGraph {
           let h0, h1;
           if (isRbLink) {
             h0 = h1 = Math.max(0.4, d * 0.36);
-          } else if (isRbMerge || isSlipMerge) {
+          } else if (isSlipMerge) {
+            // Smooth highway S-taper cubic handles (pure tangential alignment along main road!)
+            h0 = Math.min(d * 0.46, 8.5);
+            h1 = Math.min(d * 0.46, 8.5);
+          } else if (isRbMerge) {
             // Project chord onto entry/exit tangents so Cubic Bezier stays strictly convex (zero S-dip!)
             const proj0 = Math.max(2.0, dx * endS.tx + dy * endS.ty);
             const proj1 = Math.max(2.0, dx * startS.tx + dy * startS.ty);
@@ -581,8 +594,9 @@ export class LaneGraph {
 
           const cong = congestionBySeg ? (congestionBySeg.get(nextLane.segId) || 0) : 0;
           const speedFactor = Math.max(4, nextLane.speedLimitMS || 12);
-          // Travel time in seconds + congestion penalty (congested local streets cost up to 3.4x more!)
-          const edgeCost = (nextLane.lut.length / speedFactor) * (1 + cong * 2.4) + (conn.isRoundaboutLink ? 0.3 : 1.0);
+          // Travel time in seconds + congestion penalty; free-flow Slip Roads bypass signal delay!
+          const slipBonus = nextLane.isSlipRoad ? 0.62 : 1.0;
+          const edgeCost = (nextLane.lut.length / speedFactor) * (1 + cong * 2.4) * slipBonus + (conn.isRoundaboutLink ? 0.3 : nextLane.isSlipRoad ? 0.2 : 1.0);
           const nextCost = cur.cost + edgeCost;
           if (nextCost < (distMap.get(nKey) ?? Infinity)) {
             distMap.set(nKey, nextCost);

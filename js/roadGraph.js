@@ -16,6 +16,8 @@ import {
   quadPoint,
   quadTangent,
   quadLength,
+  cubicPoint,
+  cubicTangent,
   closestPointOnQuad,
   splitQuad,
   findQuadIntersections,
@@ -197,6 +199,250 @@ export function computeJunctionArmSetbacks(roadGraph, node, connected) {
   }
 
   return { arms, maxCarriage, baseSetback, isSlipJunction };
+}
+
+/**
+ * SINGLE SOURCE OF TRUTH for Engineered 1-Lane Slip Road Geometry (Highway Ramp Design):
+ * Produces C1-continuous Cubic Bezier centerline, outer/inner curbs, 14m gradual diverge & merge
+ * tapers, painted gore noses, and exact leftmost-lane-to-leftmost-lane vehicle trajectory.
+ * Used identically by GameRenderer, LaneGraph, TrafficSimulation, and Live Build Preview!
+ */
+export function computeSlipRoadGeometry(roadGraph, seg) {
+  const n0 = roadGraph.nodes.get(seg.n0);
+  const n1 = roadGraph.nodes.get(seg.n1);
+  if (!n0 || !n1) return null;
+
+  const dxChord = n1.x - n0.x;
+  const dyChord = n1.y - n0.y;
+  const rawChord = Math.hypot(dxChord, dyChord);
+  if (rawChord < 4) return null;
+  const chordDir = { x: dxChord / rawChord, y: dyChord / rawChord };
+
+  // Helper: find main road tangent & carriageway half-width at a slip node aligned with desired travel direction
+  const inspectEnd = (node, towardVec) => {
+    const connected = roadGraph.getNodeSegments(node.id).filter((s) => s.id !== seg.id && !s.isSlipRoad);
+    if (connected.length === 0) {
+      return {
+        dir: { ...towardVec },
+        halfC: 0,
+        halfP: 0,
+        asphalt: (ROAD_TYPES[seg.type] || ROAD_TYPES.arterial).asphalt,
+        hasMain: false,
+      };
+    }
+    // Pick the widest main road segment at this node
+    let mainSeg = connected[0];
+    let bestW = 0;
+    for (const s of connected) {
+      const sp = computeRoadGeometrySpec(s);
+      if (sp.carriagewayW >= bestW) {
+        bestW = sp.carriagewayW;
+        mainSeg = s;
+      }
+    }
+    const s0 = roadGraph.nodes.get(mainSeg.n0);
+    const s1 = roadGraph.nodes.get(mainSeg.n1);
+    const isStart = mainSeg.n0 === node.id;
+    const rawTan = s0 && s1 ? quadTangent(s0, mainSeg.ctrl, s1, isStart ? 0.03 : 0.97) : towardVec;
+    const dot = rawTan.x * towardVec.x + rawTan.y * towardVec.y;
+    const dir = dot >= 0 ? rawTan : { x: -rawTan.x, y: -rawTan.y };
+    const sp = computeRoadGeometrySpec(mainSeg);
+    const preset = ROAD_TYPES[mainSeg.type] || ROAD_TYPES.arterial;
+    return {
+      dir,
+      halfC: sp.carriagewayW * 0.5,
+      halfP: sp.pavedW * 0.5,
+      asphalt: preset.asphalt,
+      hasMain: true,
+    };
+  };
+
+  const endA = inspectEnd(n0, chordDir);
+  const endB = inspectEnd(n1, chordDir);
+  const dirA = endA.dir;
+  const dirB = endB.dir;
+
+  // In Canvas y-down coordinates, driver's LEFT normal for travel direction T=(tx,ty) is (ty, -tx)
+  const leftA = { x: dirA.y, y: -dirA.x };
+  const leftB = { x: dirB.y, y: -dirB.x };
+
+  const slipHalfC = LANE_WIDTH * 0.5; // 1.75m (strictly 1 lane)
+  const slipHalfP = slipHalfC + 0.55; // 2.30m paved edge
+
+  // Exact tangent points RIGHT OUTSIDE the main road outer curb (0.00m seam, ZERO intrusion into main road!)
+  const pRamp0 = {
+    x: n0.x + leftA.x * (endA.halfC + slipHalfC),
+    y: n0.y + leftA.y * (endA.halfC + slipHalfC),
+  };
+  const pRamp3 = {
+    x: n1.x + leftB.x * (endB.halfC + slipHalfC),
+    y: n1.y + leftB.y * (endB.halfC + slipHalfC),
+  };
+
+  // Compute optimal C1-tangential Cubic Bezier control points (pRamp1, pRamp2)
+  const rDx = pRamp3.x - pRamp0.x;
+  const rDy = pRamp3.y - pRamp0.y;
+  const rChord = Math.max(4, Math.hypot(rDx, rDy));
+  let h0 = clamp(rChord * 0.36, 4, 26);
+  let h1 = h0;
+  const denom = dirA.x * (-dirB.y) - dirA.y * (-dirB.x);
+  if (Math.abs(denom) > 0.12) {
+    const t = (rDx * (-dirB.y) - rDy * (-dirB.x)) / denom;
+    const u = (rDx * (-dirA.y) - rDy * (-dirA.x)) / denom;
+    if (t > 2 && u > 2 && t < rChord * 1.65 && u < rChord * 1.65) {
+      // Circular-arc optimal cubic Bezier kappa (~0.58) -> smooth constant-radius feel!
+      h0 = clamp(t * 0.58, 3.5, rChord * 0.62);
+      h1 = clamp(u * 0.58, 3.5, rChord * 0.62);
+    }
+  }
+  const pRamp1 = { x: pRamp0.x + dirA.x * h0, y: pRamp0.y + dirA.y * h0 };
+  const pRamp2 = { x: pRamp3.x - dirB.x * h1, y: pRamp3.y - dirB.y * h1 };
+
+  // Sample main curved 1-lane ramp centerline + left/right curb polylines
+  const rampSteps = 32;
+  const rampPts = [];
+  const outerCurbPts = []; // driver's LEFT outer curb of Slip Road
+  const innerCurbPts = []; // driver's RIGHT inner curb of Slip Road (faces intersection corner)
+  for (let i = 0; i <= rampSteps; i++) {
+    const t = i / rampSteps;
+    const p = cubicPoint(pRamp0, pRamp1, pRamp2, pRamp3, t);
+    const tan = cubicTangent(pRamp0, pRamp1, pRamp2, pRamp3, t);
+    const lN = { x: tan.y, y: -tan.x };
+    rampPts.push({ x: p.x, y: p.y, tx: tan.x, ty: tan.y, lx: lN.x, ly: lN.y });
+    outerCurbPts.push({ x: p.x + lN.x * slipHalfC, y: p.y + lN.y * slipHalfC });
+    innerCurbPts.push({ x: p.x - lN.x * slipHalfC, y: p.y - lN.y * slipHalfC });
+  }
+
+  // Gradual 14m Highway Diverge Taper (Road A leftmost lane -> pRamp0)
+  const taperLen = Math.min(14, Math.max(8, rChord * 0.25));
+  const divergeEdgeStart = {
+    x: n0.x - dirA.x * taperLen + leftA.x * endA.halfC,
+    y: n0.y - dirA.y * taperLen + leftA.y * endA.halfC,
+  };
+  const divergeEdgeEnd = {
+    x: n0.x + leftA.x * endA.halfC,
+    y: n0.y + leftA.y * endA.halfC,
+  };
+  const divergeOuterEnd = {
+    x: pRamp0.x + leftA.x * slipHalfC,
+    y: pRamp0.y + leftA.y * slipHalfC,
+  };
+  const divergeOuterPts = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    divergeOuterPts.push(
+      cubicPoint(
+        divergeEdgeStart,
+        { x: divergeEdgeStart.x + dirA.x * (taperLen * 0.48), y: divergeEdgeStart.y + dirA.y * (taperLen * 0.48) },
+        { x: divergeOuterEnd.x - dirA.x * (taperLen * 0.48), y: divergeOuterEnd.y - dirA.y * (taperLen * 0.48) },
+        divergeOuterEnd,
+        t
+      )
+    );
+  }
+
+  // Gradual 14m Highway Merge Taper (pRamp3 -> Road B leftmost lane)
+  const mergeEdgeStart = {
+    x: n1.x + leftB.x * endB.halfC,
+    y: n1.y + leftB.y * endB.halfC,
+  };
+  const mergeEdgeEnd = {
+    x: n1.x + dirB.x * taperLen + leftB.x * endB.halfC,
+    y: n1.y + dirB.y * taperLen + leftB.y * endB.halfC,
+  };
+  const mergeOuterStart = {
+    x: pRamp3.x + leftB.x * slipHalfC,
+    y: pRamp3.y + leftB.y * slipHalfC,
+  };
+  const mergeOuterPts = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    mergeOuterPts.push(
+      cubicPoint(
+        mergeOuterStart,
+        { x: mergeOuterStart.x + dirB.x * (taperLen * 0.48), y: mergeOuterStart.y + dirB.y * (taperLen * 0.48) },
+        { x: mergeEdgeEnd.x - dirB.x * (taperLen * 0.48), y: mergeEdgeEnd.y - dirB.y * (taperLen * 0.48) },
+        mergeEdgeEnd,
+        t
+      )
+    );
+  }
+
+  // Exact leftmost-lane-to-leftmost-lane C1-continuous vehicle path (Diverge S-shift -> Ramp -> Merge S-shift)
+  const pLaneA = {
+    x: n0.x - dirA.x * taperLen + leftA.x * Math.max(0, endA.halfC - slipHalfC),
+    y: n0.y - dirA.y * taperLen + leftA.y * Math.max(0, endA.halfC - slipHalfC),
+  };
+  const pLaneB = {
+    x: n1.x + dirB.x * taperLen + leftB.x * Math.max(0, endB.halfC - slipHalfC),
+    y: n1.y + dirB.y * taperLen + leftB.y * Math.max(0, endB.halfC - slipHalfC),
+  };
+
+  const divergePathPts = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    divergePathPts.push(
+      cubicPoint(
+        pLaneA,
+        { x: pLaneA.x + dirA.x * (taperLen * 0.48), y: pLaneA.y + dirA.y * (taperLen * 0.48) },
+        { x: pRamp0.x - dirA.x * (taperLen * 0.48), y: pRamp0.y - dirA.y * (taperLen * 0.48) },
+        pRamp0,
+        t
+      )
+    );
+  }
+
+  const mergePathPts = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    mergePathPts.push(
+      cubicPoint(
+        pRamp3,
+        { x: pRamp3.x + dirB.x * (taperLen * 0.48), y: pRamp3.y + dirB.y * (taperLen * 0.48) },
+        { x: pLaneB.x - dirB.x * (taperLen * 0.48), y: pLaneB.y - dirB.y * (taperLen * 0.48) },
+        pLaneB,
+        t
+      )
+    );
+  }
+
+  // Unified outer curb continuous polyline (diverge taper -> ramp outer -> merge taper)
+  const fullOuterCurb = [...divergeOuterPts, ...outerCurbPts.slice(1), ...mergeOuterPts.slice(1)];
+
+  return {
+    n0,
+    n1,
+    dirA,
+    dirB,
+    leftA,
+    leftB,
+    halfCA: endA.halfC,
+    halfCB: endB.halfC,
+    hasMainA: endA.hasMain,
+    hasMainB: endB.hasMain,
+    asphaltColor: endA.hasMain ? endA.asphalt : endB.asphalt,
+    slipHalfC,
+    slipHalfP,
+    taperLen,
+    pRamp0,
+    pRamp1,
+    pRamp2,
+    pRamp3,
+    pLaneA,
+    pLaneB,
+    rampPts,
+    outerCurbPts,
+    innerCurbPts,
+    fullOuterCurb,
+    divergeOuterPts,
+    mergeOuterPts,
+    divergeEdgeStart,
+    divergeEdgeEnd,
+    mergeEdgeStart,
+    mergeEdgeEnd,
+    divergePathPts,
+    mergePathPts,
+  };
 }
 
 export class RoadGraph {

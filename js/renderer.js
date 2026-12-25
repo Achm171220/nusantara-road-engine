@@ -9,7 +9,7 @@
 
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
 import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon } from './geometry.js';
-import { computeRoadGeometrySpec, computeJunctionArmSetbacks } from './roadGraph.js';
+import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry } from './roadGraph.js';
 import { isPointInWater, isPointInBoundary } from './osm.js';
 
 export class GameRenderer {
@@ -1853,17 +1853,20 @@ export class GameRenderer {
 
   _drawRoadLayer(ctx, roadGraph, elevation, uiState) {
     const segs = [];
+    const slipSegs = [];
     for (const seg of roadGraph.segments.values()) {
       const el = roadGraph.getSegmentElevations(seg);
-      if (el.renderLayer === elevation) segs.push(seg);
+      if (el.renderLayer === elevation) {
+        if (seg.isSlipRoad) slipSegs.push(seg);
+        else segs.push(seg);
+      }
     }
     const geom = this._getRoadLayerGeom(roadGraph);
     const junctions = geom.junctionsByLayer.get(elevation) || [];
     const bendInfos = geom.bendsByLayer.get(elevation) || [];
-    const slipMouths = geom.slipMouthsByLayer ? (geom.slipMouthsByLayer.get(elevation) || []) : [];
     const { trimDistByEnd, rbOuterTrimByEnd, bendTrimByEnd } = geom;
 
-    if (segs.length === 0 && junctions.length === 0 && bendInfos.length === 0) return;
+    if (segs.length === 0 && slipSegs.length === 0 && junctions.length === 0 && bendInfos.length === 0) return;
 
     const traceSegBody = (seg, n0, n1) => {
       const btS = bendTrimByEnd.get(`${seg.id}_s`) || 0;
@@ -2085,91 +2088,144 @@ export class GameRenderer {
       }
     }
 
-    // Draw flush tapered Slip Road asphalt & curb-edge mouths (100% seamless with main road outer edge!)
-    for (const sm of slipMouths) {
-      this._drawSlipRoadMouth(ctx, sm);
+    // Engineered 1-Lane Slip Roads (Single Source of Truth: C1 Cubic Bezier + 14m Diverge/Merge Tapers + Clean Curbs!)
+    for (const sSeg of slipSegs) {
+      this._drawEngineeredSlipRoad(ctx, roadGraph, sSeg, uiState, elevation);
     }
     ctx.restore();
   }
 
-  _drawSlipRoadMouth(ctx, sm) {
-    const { node, slipArm, mainArm, mouthPt, mouthTan, sideSign, isIncomingSlip, asphaltColor } = sm;
-    const slipN = { x: -mouthTan.y, y: mouthTan.x };
-    const hw = slipArm.halfC;
-    const hp = slipArm.halfP;
+  _drawEngineeredSlipRoad(ctx, roadGraph, seg, uiState, elevation) {
+    const sg = computeSlipRoadGeometry(roadGraph, seg);
+    if (!sg) return;
 
-    // Project mouthPt along main road direction to get exact outer-edge anchor points on the main road
-    const relX = mouthPt.x - node.x;
-    const relY = mouthPt.y - node.y;
-    const alongMain = relX * mainArm.dir.x + relY * mainArm.dir.y;
-    const edgeBaseX = node.x + mainArm.dir.x * alongMain + mainArm.norm.x * sideSign * mainArm.halfC;
-    const edgeBaseY = node.y + mainArm.dir.y * alongMain + mainArm.norm.y * sideSign * mainArm.halfC;
-
-    // Taper smoothly along main road outer edge in both directions (+7.5m / -7.5m)
-    const taperLen = 8.5;
-    const mFwd = { x: edgeBaseX + mainArm.dir.x * taperLen, y: edgeBaseY + mainArm.dir.y * taperLen };
-    const mBack = { x: edgeBaseX - mainArm.dir.x * taperLen, y: edgeBaseY - mainArm.dir.y * taperLen };
-
-    // Slip road outer edge points slightly further along the slip road (+1.8m) so curves sweep smoothly
-    const sAnchorX = mouthPt.x + mouthTan.x * 1.6;
-    const sAnchorY = mouthPt.y + mouthTan.y * 1.6;
-    const sPos = { x: sAnchorX + slipN.x * hw, y: sAnchorY + slipN.y * hw };
-    const sNeg = { x: sAnchorX - slipN.x * hw, y: sAnchorY - slipN.y * hw };
-
-    // Pair sPos/sNeg with mFwd/mBack without crossing!
-    const dPosFwd = dist(sPos.x, sPos.y, mFwd.x, mFwd.y) + dist(sNeg.x, sNeg.y, mBack.x, mBack.y);
-    const dPosBack = dist(sPos.x, sPos.y, mBack.x, mBack.y) + dist(sNeg.x, sNeg.y, mFwd.x, mFwd.y);
-    const [pairA, pairB] = dPosFwd <= dPosBack ? [[sPos, mFwd], [sNeg, mBack]] : [[sPos, mBack], [sNeg, mFwd]];
-
-    const ctrlA = { x: (pairA[0].x + pairA[1].x) * 0.5 - mouthTan.x * 1.6, y: (pairA[0].y + pairA[1].y) * 0.5 - mouthTan.y * 1.6 };
-    const ctrlB = { x: (pairB[0].x + pairB[1].x) * 0.5 - mouthTan.x * 1.6, y: (pairB[0].y + pairB[1].y) * 0.5 - mouthTan.y * 1.6 };
+    const asphalt = elevation < 0 ? '#2b3237' : sg.asphaltColor;
+    const strokePoly = (pts) => {
+      if (pts.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    };
 
     ctx.save();
 
-    // 1. Flush tapered asphalt apron bridging the slip road seamlessly into the main road outer lane (covers main road's solid white edge ONLY at the mouth!)
-    ctx.beginPath();
-    ctx.moveTo(pairA[0].x, pairA[0].y);
-    ctx.quadraticCurveTo(ctrlA.x, ctrlA.y, pairA[1].x, pairA[1].y);
-    ctx.lineTo(pairB[1].x, pairB[1].y);
-    ctx.quadraticCurveTo(ctrlB.x, ctrlB.y, pairB[0].x, pairB[0].y);
-    ctx.closePath();
-    ctx.fillStyle = asphaltColor;
+    // 1. Subtle dark shoulder border along outer & inner ramp silhouette
+    const buildUnifiedAsphaltPath = (extraPad = 0) => {
+      const outer = sg.fullOuterCurb.map((p, idx) => {
+        if (extraPad === 0) return p;
+        const prev = sg.fullOuterCurb[Math.max(0, idx - 1)];
+        const next = sg.fullOuterCurb[Math.min(sg.fullOuterCurb.length - 1, idx + 1)];
+        const dx = next.x - prev.x;
+        const dy = next.y - prev.y;
+        const len = Math.hypot(dx, dy) || 1;
+        return { x: p.x + (dy / len) * extraPad, y: p.y - (dx / len) * extraPad };
+      });
+      const innerRev = [...sg.innerCurbPts].reverse().map((p, idx, arr) => {
+        if (extraPad === 0) return p;
+        const prev = arr[Math.max(0, idx - 1)];
+        const next = arr[Math.min(arr.length - 1, idx + 1)];
+        const dx = next.x - prev.x;
+        const dy = next.y - prev.y;
+        const len = Math.hypot(dx, dy) || 1;
+        return { x: p.x + (dy / len) * extraPad, y: p.y - (dx / len) * extraPad };
+      });
+
+      ctx.beginPath();
+      ctx.moveTo(outer[0].x, outer[0].y);
+      for (let i = 1; i < outer.length; i++) ctx.lineTo(outer[i].x, outer[i].y);
+      // Connect cleanly along the merge edge opening back to innerCurb end (flush with main road B outer edge)
+      ctx.lineTo(sg.mergeEdgeStart.x, sg.mergeEdgeStart.y);
+      for (let i = 1; i < innerRev.length; i++) ctx.lineTo(innerRev[i].x, innerRev[i].y);
+      // Connect cleanly along the diverge edge opening back to start (flush with main road A outer edge)
+      ctx.lineTo(sg.divergeEdgeStart.x, sg.divergeEdgeStart.y);
+      ctx.closePath();
+    };
+
+    // Outer shoulder rim
+    buildUnifiedAsphaltPath(0.6);
+    ctx.fillStyle = elevation < 0 ? '#1d2226' : '#32383c';
+    ctx.fill();
+
+    // Main unified Slip Road + Diverge/Merge Taper asphalt (100% flush with main road!)
+    buildUnifiedAsphaltPath(0);
+    ctx.fillStyle = asphalt;
     ctx.fill();
     if (this.asphaltPattern) {
       ctx.fillStyle = this.asphaltPattern;
       ctx.fill();
     }
 
-    // Also fill a thin 1.1m strip inward along the mouth opening to cleanly erase the main road's white edge line ONLY across the merge opening!
-    const inN = { x: -mainArm.norm.x * sideSign, y: -mainArm.norm.y * sideSign };
-    ctx.beginPath();
-    ctx.moveTo(pairA[1].x, pairA[1].y);
-    ctx.lineTo(pairB[1].x, pairB[1].y);
-    ctx.lineTo(pairB[1].x + inN.x * 1.1, pairB[1].y + inN.y * 1.1);
-    ctx.lineTo(pairA[1].x + inN.x * 1.1, pairA[1].y + inN.y * 1.1);
-    ctx.closePath();
-    ctx.fillStyle = asphaltColor;
-    ctx.fill();
+    // Selection / Delete hover highlight (only while hovering/selected — 0% visual artifacts otherwise!)
+    if (uiState.selectedSegId === seg.id || (uiState.hoverSegId === seg.id && uiState.tool === 'delete')) {
+      buildUnifiedAsphaltPath(1.2);
+      ctx.strokeStyle = uiState.hoverSegId === seg.id && uiState.tool === 'delete'
+        ? 'rgba(220, 65, 55, 0.55)'
+        : 'rgba(70, 204, 144, 0.50)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
 
-    // 2. Crisp dashed merge guide line across the mouth opening (separates main road outer lane & slip road merge cleanly!)
-    ctx.strokeStyle = 'rgba(248, 250, 248, 0.85)';
-    ctx.lineWidth = isIncomingSlip ? 0.34 : 0.26;
-    ctx.setLineDash(isIncomingSlip ? [1.2, 1.0] : [2.2, 2.0]);
-    ctx.beginPath();
-    ctx.moveTo(pairA[1].x, pairA[1].y);
-    ctx.lineTo(pairB[1].x, pairB[1].y);
-    ctx.stroke();
+    // 2. Cleanly erase main road's solid white edge line ONLY along the 14m Diverge & Merge openings
+    const eraseEdgeStrip = (pStart, pEnd, leftN) => {
+      const inX = -leftN.x * 0.75;
+      const inY = -leftN.y * 0.75;
+      ctx.beginPath();
+      ctx.moveTo(pStart.x, pStart.y);
+      ctx.lineTo(pEnd.x, pEnd.y);
+      ctx.lineTo(pEnd.x + inX, pEnd.y + inY);
+      ctx.lineTo(pStart.x + inX, pStart.y + inY);
+      ctx.closePath();
+      ctx.fillStyle = asphalt;
+      ctx.fill();
+    };
+    if (sg.hasMainA) eraseEdgeStrip(sg.divergeEdgeStart, sg.divergeEdgeEnd, sg.leftA);
+    if (sg.hasMainB) eraseEdgeStrip(sg.mergeEdgeStart, sg.mergeEdgeEnd, sg.leftB);
+
+    // 3. Crisp Highway Dashed Diverge & Merge Guide Lines right along the leftmost lane boundary!
+    ctx.strokeStyle = 'rgba(248, 250, 248, 0.88)';
+    ctx.lineWidth = 0.28;
+    if (sg.hasMainA) {
+      ctx.setLineDash([2.0, 1.8]);
+      ctx.beginPath();
+      ctx.moveTo(sg.divergeEdgeStart.x, sg.divergeEdgeStart.y);
+      ctx.lineTo(sg.divergeEdgeEnd.x, sg.divergeEdgeEnd.y);
+      ctx.stroke();
+    }
+    if (sg.hasMainB) {
+      ctx.setLineDash([1.2, 1.1]); // Tighter Give-Way merge dashes on exit
+      ctx.beginPath();
+      ctx.moveTo(sg.mergeEdgeStart.x, sg.mergeEdgeStart.y);
+      ctx.lineTo(sg.mergeEdgeEnd.x, sg.mergeEdgeEnd.y);
+      ctx.stroke();
+    }
     ctx.setLineDash([]);
 
-    // 3. Seamless curved outer white edge lines connecting Slip Road curbs directly into main road outer curb!
-    ctx.strokeStyle = 'rgba(238, 242, 239, 0.92)';
-    ctx.lineWidth = 0.36;
-    ctx.beginPath();
-    ctx.moveTo(pairA[0].x, pairA[0].y);
-    ctx.quadraticCurveTo(ctrlA.x, ctrlA.y, pairA[1].x, pairA[1].y);
-    ctx.moveTo(pairB[0].x, pairB[0].y);
-    ctx.quadraticCurveTo(ctrlB.x, ctrlB.y, pairB[1].x, pairB[1].y);
-    ctx.stroke();
+    // 4. Seamless Continuous White Outer & Inner Edge Lines (ZERO breaks, ZERO crossing lines!)
+    ctx.strokeStyle = 'rgba(240, 244, 241, 0.92)';
+    ctx.lineWidth = 0.35;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    strokePoly(sg.fullOuterCurb);
+    strokePoly(sg.innerCurbPts);
+
+    // 5. Crisp One-Way Directional Arrows following the exact actual Cubic Bezier curvature
+    ctx.fillStyle = 'rgba(246, 249, 246, 0.78)';
+    const nPts = sg.rampPts.length;
+    for (const frac of [0.24, 0.5, 0.76]) {
+      const pt = sg.rampPts[Math.min(nPts - 1, Math.round(frac * (nPts - 1)))];
+      ctx.save();
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(Math.atan2(pt.ty, pt.tx));
+      ctx.beginPath();
+      ctx.moveTo(1.75, 0);
+      ctx.lineTo(-1.05, -0.92);
+      ctx.lineTo(-0.5, 0);
+      ctx.lineTo(-1.05, 0.92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.restore();
   }
