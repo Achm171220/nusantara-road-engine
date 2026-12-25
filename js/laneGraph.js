@@ -8,6 +8,8 @@ import {
   cubicPoint,
   angleDiff,
   sampleLUT,
+  quadTangent,
+  dist,
 } from './geometry.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
 
@@ -43,11 +45,15 @@ export class LaneGraph {
       const deg0 = roadGraph.getNodeDegree(n0.id);
       const deg1 = roadGraph.getNodeDegree(n1.id);
 
+      const segElevInfo = roadGraph.getSegmentElevations
+        ? roadGraph.getSegmentElevations(seg)
+        : { renderLayer: Math.round(seg.elevation || 0) };
+
       // Trim lane ends carefully:
       // - Roundabout ring segments trim minimally so vehicles circulate smoothly along the circle
       // - Approach roads meeting a roundabout trim right outside the ring outer edge for sweeping entry/exit
       // - True intersections (degree >= 3) trim back to the stop line
-      // - Degree-2 bends trim lightly for silky-smooth cornering
+      // - Degree-2 bends match the exact curved bend fillet setback so inner/outer lanes sweep smoothly with ZERO kink!
       const calcTrim = (nodeObj, deg, isRbSeg) => {
         if (deg < 2) return 0;
         if (isRbSeg) return 0.5;
@@ -57,6 +63,35 @@ export class LaneGraph {
           return rbHalfW + 3.0 + Math.min(5.5, spec.carriagewayW * 0.16);
         }
         if (deg >= 3) return Math.max(spec.carriagewayW * 0.65 + 3.4, Math.min(spec.totalW * 0.56, 13.5));
+
+        // Degree-2 bend: compute exact angle between the two connected segments
+        const connected = roadGraph.getNodeSegments(nodeObj.id);
+        if (connected.length === 2) {
+          const sA = connected[0];
+          const sB = connected[1];
+          const a0 = roadGraph.nodes.get(sA.n0);
+          const a1 = roadGraph.nodes.get(sA.n1);
+          const b0 = roadGraph.nodes.get(sB.n0);
+          const b1 = roadGraph.nodes.get(sB.n1);
+          if (a0 && a1 && b0 && b1) {
+            const stA = sA.n0 === nodeObj.id;
+            const stB = sB.n0 === nodeObj.id;
+            const tA = quadTangent(a0, sA.ctrl, a1, stA ? 0.02 : 0.98);
+            const tB = quadTangent(b0, sB.ctrl, b1, stB ? 0.02 : 0.98);
+            const dA = stA ? tA : { x: -tA.x, y: -tA.y };
+            const dB = stB ? tB : { x: -tB.x, y: -tB.y };
+            const dot = Math.max(-1, Math.min(1, dA.x * dB.x + dA.y * dB.y));
+            const theta = Math.acos(dot);
+            if (theta > Math.PI - 0.08) return 1.0; // Nearly straight continuation
+            const lenA = Math.max(1, dist(a0.x, a0.y, a1.x, a1.y));
+            const lenB = Math.max(1, dist(b0.x, b0.y, b1.x, b1.y));
+            const minLen = Math.min(lenA, lenB);
+            const halfTheta = Math.max(0.28, theta * 0.5);
+            const minInner = (spec.totalW * 0.5) / Math.tan(halfTheta);
+            const desired = Math.max(spec.pavedW * 0.72 + 2.8, minInner + spec.pavedW * 0.25 + 1.8);
+            return Math.min(desired, minLen * 0.36);
+          }
+        }
         return Math.min(spec.carriagewayW * 0.38, 6.2);
       };
       const trimStart = calcTrim(n0, deg0, seg.isRoundabout);
@@ -92,6 +127,7 @@ export class LaneGraph {
           startElev,
           endElev,
           elevation: (startElev + endElev) * 0.5,
+          renderLayer: segElevInfo.renderLayer,
           speedLimitMS: (seg.speedLimit || 45) / 3.6,
           fromNode,
           toNode,
@@ -245,7 +281,7 @@ export class LaneGraph {
 
           let h0, h1;
           if (isRbLink) {
-            h0 = h1 = Math.max(0.5, d * 0.38);
+            h0 = h1 = Math.max(0.4, d * 0.36);
           } else if (isRbMerge) {
             // Project chord onto entry/exit tangents so Cubic Bezier stays strictly convex (zero S-dip!)
             const proj0 = Math.max(2.0, dx * endS.tx + dy * endS.ty);
@@ -253,7 +289,21 @@ export class LaneGraph {
             h0 = Math.min(Math.max(proj0 * 0.58, d * 0.32), d * 0.56, 13);
             h1 = Math.min(Math.max(proj1 * 0.58, d * 0.32), d * 0.56, 13);
           } else {
-            h0 = h1 = Math.min(Math.max(d * 0.52, 3.2), 20);
+            // Exact forward tangent intersection -> smooth circular-arc-like curve with ZERO overshoot or kink!
+            const denom = endS.tx * (-startS.ty) - endS.ty * (-startS.tx);
+            let usedIntersect = false;
+            if (Math.abs(denom) > 0.08) {
+              const t0 = (dx * (-startS.ty) - dy * (-startS.tx)) / denom;
+              const t1 = (dx * (-endS.ty) - dy * (-endS.tx)) / denom;
+              if (t0 > 0.1 && t1 > 0.1 && t0 < d * 1.45 && t1 < d * 1.45) {
+                h0 = Math.min(t0 * 0.66, d * 0.55, 22);
+                h1 = Math.min(t1 * 0.66, d * 0.55, 22);
+                usedIntersect = true;
+              }
+            }
+            if (!usedIntersect) {
+              h0 = h1 = Math.min(Math.max(d * 0.38, 0.35), 16);
+            }
           }
 
           const p0 = { x: endS.x, y: endS.y };
@@ -279,6 +329,10 @@ export class LaneGraph {
             else if (turnAngle > 0.38) turnSignal = 'right';
           }
 
+          const maxRL = Math.max(inLane.renderLayer || 0, outLane.renderLayer || 0);
+          const minRL = Math.min(inLane.renderLayer || 0, outLane.renderLayer || 0);
+          const connRenderLayer = maxRL > 0 ? maxRL : minRL < 0 ? minRL : (node.elevation || 0);
+
           const connId = `c_${inLane.id}_to_${outLane.id}`;
           const conn = {
             id: connId,
@@ -297,6 +351,7 @@ export class LaneGraph {
             startElev: node.elevation || 0,
             endElev: node.elevation || 0,
             elevation: node.elevation || 0,
+            renderLayer: connRenderLayer,
             speedLimitMS: Math.min(
               inLane.speedLimitMS,
               outLane.speedLimitMS,

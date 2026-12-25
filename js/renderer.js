@@ -1640,41 +1640,56 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  _drawRoadLayer(ctx, roadGraph, elevation, uiState) {
-    const segs = [];
-    for (const seg of roadGraph.segments.values()) {
-      const el = roadGraph.getSegmentElevations(seg);
-      if (el.renderLayer === elevation) segs.push(seg);
+  _getRoadLayerGeom(roadGraph) {
+    if (this._roadGeomCache && this._roadGeomCache.version === roadGraph.version) {
+      return this._roadGeomCache;
     }
-    if (segs.length === 0) return;
-
-    const segIdSet = new Set(segs.map((s) => s.id));
-
-    // Precompute unified junction, bend & roundabout connection geometry + exact marking trims
-    const junctions = [];
-    const bendInfos = [];
+    const junctionsByLayer = new Map();
+    const bendsByLayer = new Map();
     const trimDistByEnd = new Map();
     const rbOuterTrimByEnd = new Map();
     const bendTrimByEnd = new Map();
 
+    const pushTo = (map, layer, item) => {
+      let arr = map.get(layer);
+      if (!arr) {
+        arr = [];
+        map.set(layer, arr);
+      }
+      arr.push(item);
+    };
+
     for (const node of roadGraph.nodes.values()) {
-      if ((node.elevation || 0) !== elevation) continue;
-      const connected = roadGraph.getNodeSegments(node.id).filter((s) => segIdSet.has(s.id));
+      const connected = roadGraph.getNodeSegments(node.id);
+      if (connected.length < 2) continue;
+
+      // Determine the highest/lowest renderLayer among physically connected arms at this node
+      // so ground <-> flyover ramp junctions render cleanly above both arms, and ground <-> underpass align smoothly!
+      let maxL = -99;
+      let minL = 99;
+      for (const s of connected) {
+        const rl = roadGraph.getSegmentElevations(s).renderLayer;
+        if (rl > maxL) maxL = rl;
+        if (rl < minL) minL = rl;
+      }
+      const nodeElev = node.elevation || 0;
+      const targetLayer = maxL > 0 ? maxL : nodeElev;
+
       if (connected.length >= 3) {
-        const jInfo = this._buildJunctionInfo(roadGraph, node, connected, elevation);
-        junctions.push(jInfo);
+        const jInfo = this._buildJunctionInfo(roadGraph, node, connected, nodeElev);
+        pushTo(junctionsByLayer, targetLayer, jInfo);
         for (const arm of jInfo.arms) {
           const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
           if (!arm.isRoundabout) {
-            trimDistByEnd.set(key, arm.setback);
+            trimDistByEnd.set(key, Math.max(trimDistByEnd.get(key) || 0, arm.setback));
           } else {
             rbOuterTrimByEnd.set(key, Math.max(rbOuterTrimByEnd.get(key) || 0, arm.setback));
           }
         }
       } else if (connected.length === 2 && !node.roundaboutId) {
-        const bInfo = this._buildBendInfo(roadGraph, node, connected, elevation);
+        const bInfo = this._buildBendInfo(roadGraph, node, connected, nodeElev);
         if (bInfo) {
-          bendInfos.push(bInfo);
+          pushTo(bendsByLayer, targetLayer, bInfo);
           for (const arm of [bInfo.armA, bInfo.armB]) {
             const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
             trimDistByEnd.set(key, Math.max(trimDistByEnd.get(key) || 0, arm.trimMeters));
@@ -1683,6 +1698,30 @@ export class GameRenderer {
         }
       }
     }
+
+    this._roadGeomCache = {
+      version: roadGraph.version,
+      junctionsByLayer,
+      bendsByLayer,
+      trimDistByEnd,
+      rbOuterTrimByEnd,
+      bendTrimByEnd,
+    };
+    return this._roadGeomCache;
+  }
+
+  _drawRoadLayer(ctx, roadGraph, elevation, uiState) {
+    const segs = [];
+    for (const seg of roadGraph.segments.values()) {
+      const el = roadGraph.getSegmentElevations(seg);
+      if (el.renderLayer === elevation) segs.push(seg);
+    }
+    const geom = this._getRoadLayerGeom(roadGraph);
+    const junctions = geom.junctionsByLayer.get(elevation) || [];
+    const bendInfos = geom.bendsByLayer.get(elevation) || [];
+    const { trimDistByEnd, rbOuterTrimByEnd, bendTrimByEnd } = geom;
+
+    if (segs.length === 0 && junctions.length === 0 && bendInfos.length === 0) return;
 
     const traceSegBody = (seg, n0, n1) => {
       const btS = bendTrimByEnd.get(`${seg.id}_s`) || 0;
@@ -1699,7 +1738,7 @@ export class GameRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Elevated layers (+1, +2): depth-scaled grounded shadow, concrete piers (tiang pancang), and sloped oprit walls
+    // Elevated layers (+1, +2): depth-scaled grounded shadow, concrete piers (tiang pancang), and tapered oprit walls
     if (elevation > 0) {
       const shX = 5.5 * elevation;
       const shY = 7.5 * elevation;
@@ -1710,19 +1749,29 @@ export class GameRenderer {
         const n1 = roadGraph.nodes.get(seg.n1);
         if (!n0 || !n1) continue;
         const spec = computeRoadGeometrySpec(seg);
-        traceSegBody(seg, n0, n1);
+        const el = roadGraph.getSegmentElevations(seg);
+        // For sloped 0 <-> +1 ramps, cast shadow only along the elevated span (t where height >= 0.25) so ground join stays flush!
+        if (el.isSloped && el.minE === 0) {
+          const tStart = el.e0 === 0 ? 0.28 : 0;
+          const tEnd = el.e1 === 0 ? 0.72 : 1;
+          ctx.lineCap = 'round';
+          this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
+        } else {
+          traceSegBody(seg, n0, n1);
+        }
         ctx.strokeStyle = elevation >= 2 ? 'rgba(10, 20, 16, 0.24)' : 'rgba(12, 24, 18, 0.28)';
         ctx.lineWidth = spec.totalW + (elevation >= 2 ? 4.5 : 2.2);
         ctx.stroke();
       }
       for (const bInfo of bendInfos) {
+        if ((bInfo.node.elevation || 0) <= 0) continue;
         this._traceBendFilletPoly(ctx, bInfo, 'halfOuter');
         ctx.fillStyle = 'rgba(12, 24, 18, 0.26)';
         ctx.fill();
       }
       ctx.restore();
 
-      // Concrete Flyover Piers (Tiang Pancang) & Sloped Oprit Retaining Walls
+      // Concrete Flyover Piers (Tiang Pancang) & Tapered Sloped Oprit Retaining Walls
       ctx.save();
       for (const seg of segs) {
         const n0 = roadGraph.nodes.get(seg.n0);
@@ -1732,11 +1781,14 @@ export class GameRenderer {
         const el = roadGraph.getSegmentElevations(seg);
         const approxLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
 
-        // Sloped ramp concrete oprit retaining walls along the lower half of a 0 <-> +1 ramp
+        // Tapered concrete oprit retaining wall on the rising mid-span of a 0 <-> +1 ramp (never blunt at ground join!)
         if (el.isSloped && el.minE === 0) {
-          traceSegBody(seg, n0, n1);
-          ctx.strokeStyle = '#adb5af';
-          ctx.lineWidth = spec.totalW + 2.8;
+          const tStart = el.e0 === 0 ? 0.16 : 0.02;
+          const tEnd = el.e1 === 0 ? 0.84 : 0.98;
+          ctx.lineCap = 'butt';
+          this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
+          ctx.strokeStyle = '#aeb6b0';
+          ctx.lineWidth = spec.totalW + 2.2;
           ctx.stroke();
         }
 
@@ -2368,7 +2420,8 @@ export class GameRenderer {
 
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
-      if (Math.round(v.elevation) !== elevation) continue;
+      const vLayer = v.lane && v.lane.renderLayer !== undefined ? v.lane.renderLayer : Math.round(v.elevation);
+      if (vLayer !== elevation) continue;
 
       const { length, width } = v.spec;
       ctx.save();
