@@ -761,8 +761,27 @@ export class GameRenderer {
       ? Math.max(apronR + 2.2, maxCarriage * 0.65)
       : Math.max(apronR + 2.8, maxCarriage * 0.72);
 
-    for (const a of arms) {
-      a.setback = a.isRoundabout ? Math.min(baseSetback, 7.5) : baseSetback;
+    if (node.roundaboutId) {
+      let rbHalfP = 5.5;
+      let maxApproachHalfC = 3.5;
+      for (const a of arms) {
+        if (a.isRoundabout) rbHalfP = Math.max(rbHalfP, a.halfP);
+        else maxApproachHalfC = Math.max(maxApproachHalfC, a.halfC);
+      }
+      for (const a of arms) {
+        const s0 = roadGraph.nodes.get(a.seg.n0);
+        const s1 = roadGraph.nodes.get(a.seg.n1);
+        const segLen = s0 && s1 ? Math.max(1, dist(s0.x, s0.y, s1.x, s1.y)) : 30;
+        if (a.isRoundabout) {
+          a.setback = Math.min(Math.max(6.8, maxApproachHalfC * 0.92 + 3.2), segLen * 0.42);
+        } else {
+          a.setback = Math.min(rbHalfP + 3.0 + Math.min(6.2, a.halfC * 0.36), segLen * 0.40);
+        }
+      }
+    } else {
+      for (const a of arms) {
+        a.setback = baseSetback;
+      }
     }
 
     for (let i = 0; i < arms.length; i++) {
@@ -1114,6 +1133,7 @@ export class GameRenderer {
     const junctions = [];
     const bendInfos = [];
     const trimDistByEnd = new Map();
+    const rbOuterTrimByEnd = new Map();
     const bendTrimByEnd = new Map();
 
     for (const node of roadGraph.nodes.values()) {
@@ -1123,9 +1143,11 @@ export class GameRenderer {
         const jInfo = this._buildJunctionInfo(roadGraph, node, connected, elevation);
         junctions.push(jInfo);
         for (const arm of jInfo.arms) {
+          const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
           if (!arm.isRoundabout) {
-            const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
             trimDistByEnd.set(key, arm.setback);
+          } else {
+            rbOuterTrimByEnd.set(key, Math.max(rbOuterTrimByEnd.get(key) || 0, arm.setback));
           }
         }
       } else if (connected.length === 2 && !node.roundaboutId) {
@@ -1260,7 +1282,9 @@ export class GameRenderer {
       if (!n0 || !n1) continue;
       const trimS = trimDistByEnd.get(`${seg.id}_s`) || 0;
       const trimE = trimDistByEnd.get(`${seg.id}_e`) || 0;
-      this._drawSegmentMarkings(ctx, roadGraph, seg, n0, n1, trimS, trimE);
+      const outerTrimS = rbOuterTrimByEnd.get(`${seg.id}_s`) || 0;
+      const outerTrimE = rbOuterTrimByEnd.get(`${seg.id}_e`) || 0;
+      this._drawSegmentMarkings(ctx, roadGraph, seg, n0, n1, trimS, trimE, outerTrimS, outerTrimE);
     }
 
     // PASS 5: Unified Bend & Junction Markings (curved edge/lane lines, Yellow Box, Zebra/Stop, Roundabout Yield)
@@ -1275,7 +1299,7 @@ export class GameRenderer {
         // Draw clean dashed Give Way / Yield line on non-roundabout approach entries
         for (const arm of jInfo.arms) {
           if (arm.isRoundabout) continue;
-          this._drawYieldLineAtRoundabout(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 0.8);
+          this._drawYieldLineAtRoundabout(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 0.6);
         }
         continue;
       }
@@ -1297,10 +1321,11 @@ export class GameRenderer {
     const spec = computeRoadGeometrySpec(seg);
     const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
     const isStart = seg.n0 === node.id;
-    const t = isStart ? Math.min(0.35, distFromCenter / segLen) : Math.max(0.65, 1 - distFromCenter / segLen);
+    const t = isStart ? Math.min(0.38, distFromCenter / segLen) : Math.max(0.62, 1 - distFromCenter / segLen);
     const p = quadPoint(n0, seg.ctrl, n1, t);
     const tan = quadTangent(n0, seg.ctrl, n1, t);
     const outAngle = isStart ? Math.atan2(tan.y, tan.x) : Math.atan2(-tan.y, -tan.x);
+    const flip = isStart ? 1 : -1;
 
     const inLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === -1 : l.dir === 1));
     const outLanes = spec.laneOffsets.filter((l) => (isStart ? l.dir === 1 : l.dir === -1));
@@ -1309,10 +1334,10 @@ export class GameRenderer {
     ctx.translate(p.x, p.y);
     ctx.rotate(outAngle); // +x points away from roundabout, -x points into roundabout
 
-    // 1. Dashed white Give Way line + iconic Jakarta white triangular yield teeth (marka segitiga pengalah)
+    // 1. Dashed white Give Way line + iconic Jakarta white triangular yield teeth (for 2-way & 1-way ENTRY / Ramp-in)
     if (inLanes.length > 0) {
-      const yMin = Math.min(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) - l.width * 0.45));
-      const yMax = Math.max(...inLanes.map((l) => l.offset * (isStart ? 1 : -1) + l.width * 0.45));
+      const yMin = Math.min(...inLanes.map((l) => l.offset * flip - l.width * 0.45));
+      const yMax = Math.max(...inLanes.map((l) => l.offset * flip + l.width * 0.45));
 
       ctx.strokeStyle = 'rgba(250, 252, 250, 0.94)';
       ctx.lineWidth = 0.6;
@@ -1326,36 +1351,77 @@ export class GameRenderer {
       // White Give Way triangles pointing toward incoming drivers (+x)
       ctx.fillStyle = 'rgba(250, 252, 250, 0.92)';
       for (const l of inLanes) {
-        const ly = l.offset * (isStart ? 1 : -1);
+        const ly = l.offset * flip;
         ctx.beginPath();
         ctx.moveTo(2.4, ly);
-        ctx.lineTo(1.1, ly - 0.72);
-        ctx.lineTo(1.1, ly + 0.72);
+        ctx.lineTo(1.1, ly - 0.68);
+        ctx.lineTo(1.1, ly + 0.68);
         ctx.closePath();
         ctx.fill();
       }
     }
 
-    // 2. Jakarta painted white chevron splitter triangle (pulau pengarah / marka serong) on 2-way roads
-    if (inLanes.length > 0 && outLanes.length > 0) {
-      ctx.strokeStyle = 'rgba(250, 252, 250, 0.85)';
-      ctx.fillStyle = 'rgba(250, 252, 250, 0.24)';
-      ctx.lineWidth = 0.35;
-      ctx.beginPath();
-      ctx.moveTo(-0.4, -1.1);
-      ctx.lineTo(-0.4, 1.1);
-      ctx.lineTo(4.2, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    // 2. Exit-only 1-way / Ramp-out directional flow arrows (no Give Way line!)
+    if (outLanes.length > 0 && inLanes.length === 0) {
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.84)';
+      for (const l of outLanes) {
+        const ly = l.offset * flip;
+        ctx.beginPath();
+        ctx.moveTo(3.2, ly);
+        ctx.lineTo(1.0, ly - 0.82);
+        ctx.lineTo(1.5, ly);
+        ctx.lineTo(1.0, ly + 0.82);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
-    // 3. Clean pedestrian zebra cross set slightly back from roundabout mouth
-    if (segLen > distFromCenter + 8) {
-      ctx.fillStyle = 'rgba(248, 250, 248, 0.82)';
+    // 3. Jakarta painted white chevron splitter island (pulau pengarah / marka serong) on 2-way roads
+    if (inLanes.length > 0 && outLanes.length > 0) {
+      const inYs = inLanes.map((l) => l.offset * flip);
+      const outYs = outLanes.map((l) => l.offset * flip);
+      const splitY =
+        spec.hasMedian && spec.medianOffset !== null
+          ? spec.medianOffset * flip
+          : ((Math.min(...inYs) + Math.max(...outYs)) * 0.5 + (Math.max(...inYs) + Math.min(...outYs)) * 0.5) * 0.5;
+      const halfBase = spec.hasMedian ? Math.max(1.25, spec.medianW * 0.65) : Math.min(1.25, 0.72 + spec.carriagewayW * 0.03);
+      const tipX = spec.hasMedian ? 5.2 : 4.2;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-0.5, splitY - halfBase);
+      ctx.lineTo(-0.5, splitY + halfBase);
+      ctx.lineTo(tipX, splitY);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.22)';
+      ctx.fill();
+
+      // Subtle diagonal chevron stripes inside splitter island
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(250, 252, 250, 0.72)';
+      ctx.lineWidth = 0.34;
+      for (let x = -0.6; x < tipX; x += 1.05) {
+        ctx.beginPath();
+        ctx.moveTo(x, splitY - halfBase - 0.5);
+        ctx.lineTo(x + 1.1, splitY + halfBase + 0.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = 'rgba(250, 252, 250, 0.88)';
+      ctx.lineWidth = 0.36;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Clean pedestrian zebra cross set back behind splitter/yield (only on roads with sidewalks; skipped on ramps/tolls)
+    const zebraX = inLanes.length > 0 && outLanes.length > 0 ? (spec.hasMedian ? 6.0 : 5.0) : 4.2;
+    if (seg.sidewalk && segLen > distFromCenter + zebraX + 4.5) {
+      ctx.fillStyle = 'rgba(248, 250, 248, 0.84)';
       const halfW = spec.carriagewayW * 0.45;
-      for (let y = -halfW; y < halfW - 0.5; y += 1.55) {
-        ctx.fillRect(4.8, y, 2.2, 0.68);
+      for (let y = -halfW; y < halfW - 0.5; y += 1.5) {
+        ctx.fillRect(zebraX, y, 2.2, 0.68);
       }
     }
 
@@ -1492,7 +1558,17 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  _drawSegmentMarkings(ctx, roadGraph, seg, n0, n1, trimStartMeters = 0, trimEndMeters = 0) {
+  _drawSegmentMarkings(
+    ctx,
+    roadGraph,
+    seg,
+    n0,
+    n1,
+    trimStartMeters = 0,
+    trimEndMeters = 0,
+    outerTrimStartMeters = 0,
+    outerTrimEndMeters = 0
+  ) {
     const spec = computeRoadGeometrySpec(seg);
     const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
     const steps = adaptiveQuadSteps(n0, seg.ctrl, n1, 22, 64);
@@ -1502,12 +1578,12 @@ export class GameRenderer {
     const tStart = seg.isRoundabout ? 0 : Math.min(0.42, trimStartMeters / approxLen);
     const tEnd = seg.isRoundabout ? 1 : Math.max(tStart + 0.04, 1 - Math.min(0.42, trimEndMeters / approxLen));
 
-    const drawOffsetCurve = (offset, style, width, dash = []) => {
-      if (tEnd <= tStart + 0.01) return;
+    const drawOffsetCurve = (offset, style, width, dash = [], customStart = tStart, customEnd = tEnd) => {
+      if (customEnd <= customStart + 0.01) return;
       ctx.save();
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
-        const t = tStart + ((tEnd - tStart) * i) / steps;
+        const t = customStart + ((customEnd - customStart) * i) / steps;
         const p = quadPoint(n0, seg.ctrl, n1, t);
         const n = quadNormal(n0, seg.ctrl, n1, t);
         const x = p.x + n.x * offset;
@@ -1522,10 +1598,17 @@ export class GameRenderer {
       ctx.restore();
     };
 
-    // Outer solid lines
+    // Outer solid lines (for clockwise roundabouts, -edgeOff is the outer rim -> trim cleanly at connected road mouths!)
     const edgeOff = spec.carriagewayW * 0.5;
-    drawOffsetCurve(-edgeOff, preset.edgeColor, 0.35);
-    drawOffsetCurve(edgeOff, preset.edgeColor, 0.35);
+    if (seg.isRoundabout && (outerTrimStartMeters > 0 || outerTrimEndMeters > 0)) {
+      const oStart = Math.min(0.45, outerTrimStartMeters / approxLen);
+      const oEnd = Math.max(oStart, 1 - Math.min(0.45, outerTrimEndMeters / approxLen));
+      drawOffsetCurve(-edgeOff, preset.edgeColor, 0.35, [], oStart, oEnd);
+      drawOffsetCurve(edgeOff, preset.edgeColor, 0.35, [], 0, 1);
+    } else {
+      drawOffsetCurve(-edgeOff, preset.edgeColor, 0.35);
+      drawOffsetCurve(edgeOff, preset.edgeColor, 0.35);
+    }
 
     // Guardrail / barrier visual on edges
     if (seg.barrier) {

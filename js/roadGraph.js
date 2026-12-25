@@ -321,6 +321,23 @@ export class RoadGraph {
     const lastSeg = this.addSegment(remStartNodeId, n1Id, config, remP1);
     if (lastSeg) addedSegs.push(lastSeg);
 
+    // If a non-roundabout ground road crossed straight through an existing roundabout,
+    // remove any sub-segment sitting inside the central island so it connects cleanly to the ring!
+    if (!config.isRoundabout && elev === 0 && this.roundabouts.length > 0) {
+      for (let i = addedSegs.length - 1; i >= 0; i--) {
+        const s = addedSegs[i];
+        const s0 = this.nodes.get(s.n0);
+        const s1 = this.nodes.get(s.n1);
+        if (!s0 || !s1) continue;
+        const mid = quadPoint(s0, s.ctrl, s1, 0.5);
+        const insideIsland = this.roundabouts.some((rb) => dist(mid.x, mid.y, rb.cx, rb.cy) < rb.radius * 0.86);
+        if (insideIsland) {
+          this.segments.delete(s.id);
+          addedSegs.splice(i, 1);
+        }
+      }
+    }
+
     this.version++;
     return addedSegs;
   }
@@ -429,7 +446,38 @@ export class RoadGraph {
 
     const ct = clamp(t, 0.08, 0.92);
     const [qA, qB] = splitQuad(n0, seg.ctrl, n1, ct);
-    const midNode = this.addNode(qA.p2.x, qA.p2.y, seg.elevation);
+    let mx = qA.p2.x;
+    let my = qA.p2.y;
+    let ctrlA = qA.p1;
+    let ctrlB = qB.p1;
+
+    // Keep roundabout ring segments mathematically circular when split at any custom angle
+    if (seg.isRoundabout && seg.roundaboutId) {
+      const rb = this.roundabouts.find((r) => r.id === seg.roundaboutId);
+      if (rb) {
+        const ang = Math.atan2(my - rb.cy, mx - rb.cx);
+        mx = rb.cx + Math.cos(ang) * rb.radius;
+        my = rb.cy + Math.sin(ang) * rb.radius;
+
+        const calcArcCtrl = (pStart, pEnd) => {
+          const a0 = Math.atan2(pStart.y - rb.cy, pStart.x - rb.cx);
+          let a1 = Math.atan2(pEnd.y - rb.cy, pEnd.x - rb.cx);
+          while (a1 < a0) a1 += Math.PI * 2;
+          const span = a1 - a0;
+          if (span > 0.02 && span < Math.PI * 0.95) {
+            const midA = a0 + span * 0.5;
+            const cR = rb.radius / Math.cos(span * 0.5);
+            return { x: rb.cx + Math.cos(midA) * cR, y: rb.cy + Math.sin(midA) * cR };
+          }
+          return { x: (pStart.x + pEnd.x) * 0.5, y: (pStart.y + pEnd.y) * 0.5 };
+        };
+        const midPt = { x: mx, y: my };
+        ctrlA = calcArcCtrl(n0, midPt);
+        ctrlB = calcArcCtrl(midPt, n1);
+      }
+    }
+
+    const midNode = this.addNode(mx, my, seg.elevation);
     if (seg.isRoundabout) {
       midNode.signalMode = 'priority';
       midNode.roundaboutId = seg.roundaboutId;
@@ -452,8 +500,8 @@ export class RoadGraph {
     };
 
     this.segments.delete(segId);
-    this.addSegment(n0.id, midNode.id, baseCfg, qA.p1);
-    this.addSegment(midNode.id, n1.id, baseCfg, qB.p1);
+    this.addSegment(n0.id, midNode.id, baseCfg, ctrlA);
+    this.addSegment(midNode.id, n1.id, baseCfg, ctrlB);
     this.version++;
     return midNode;
   }

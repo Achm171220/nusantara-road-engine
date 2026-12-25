@@ -54,7 +54,7 @@ export class LaneGraph {
         if (nodeObj && nodeObj.roundaboutId) {
           const rb = roadGraph.roundabouts.find((r) => r.id === nodeObj.roundaboutId);
           const rbHalfW = rb ? (rb.lanes * 3.5) * 0.5 + 1.8 : 6.0;
-          return rbHalfW + 3.5;
+          return rbHalfW + 3.0 + Math.min(5.5, spec.carriagewayW * 0.16);
         }
         if (deg >= 3) return Math.max(spec.carriagewayW * 0.65 + 3.4, Math.min(spec.totalW * 0.56, 13.5));
         return Math.min(spec.carriagewayW * 0.38, 6.2);
@@ -172,12 +172,21 @@ export class LaneGraph {
               const matchedRb = rbOutLanes[Math.min(inPos, rbOutLanes.length - 1)];
               if (matchedRb) targets.push(matchedRb);
             }
-            // 2. Allow exiting smoothly onto connected approach roads with parallel Outer->Inner matching
+            // 2. Allow exiting smoothly onto connected approach roads (1-way, ramp, local, collector, arterial, avenue)
             for (const exitSegId of exitSegIds) {
               const exGroup = outBySeg.get(exitSegId) || [];
               if (exGroup.length === 0) continue;
-              const targetIdx = Math.min(exGroup.length - 1, Math.round(inFrac * (exGroup.length - 1)));
-              targets.push(exGroup[targetIdx]);
+              if (exGroup.length <= inGroup.length) {
+                const targetIdx = Math.min(exGroup.length - 1, Math.round(inFrac * (exGroup.length - 1)));
+                targets.push(exGroup[targetIdx]);
+              } else {
+                // Wide exit arm (e.g. 6-8 lane avenue or 3-lane one-way) from narrower ring: fan smoothly to cover all exit lanes
+                const startIdx = Math.floor((inPos / inGroup.length) * exGroup.length);
+                const endIdx = Math.min(exGroup.length - 1, Math.floor(((inPos + 1) / inGroup.length) * exGroup.length));
+                for (let ei = startIdx; ei <= endIdx; ei++) {
+                  targets.push(exGroup[ei]);
+                }
+              }
             }
           } else {
             // Approach road entering roundabout -> allow smooth entry into ALL clockwise ring lanes

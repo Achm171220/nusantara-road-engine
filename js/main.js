@@ -923,11 +923,63 @@ function computeSmartSnap(wx, wy, elev, shiftKey = false) {
     return { type: 'free', x: wx, y: wy };
   }
 
+  // Magnetic Roundabout Ring Snap for road tools (elev === 0): makes connecting ANY road type
+  // (1-way, local, collector, arterial, avenue, ramp, busway) at any angle completely effortless!
+  if ((uiState.tool === 'straight' || uiState.tool === 'curve') && elev === 0 && roadGraph.roundabouts.length > 0) {
+    const rbMargin = Math.max(16, 22 / camera.zoom);
+    for (const rb of roadGraph.roundabouts) {
+      const dCenter = dist(wx, wy, rb.cx, rb.cy);
+      if (dCenter <= rb.radius + rbMargin) {
+        // Compute exact radial point on the roundabout ring toward cursor (or from buildStart if hovering center)
+        let ang = Math.atan2(wy - rb.cy, wx - rb.cx);
+        if (dCenter < rb.radius * 0.55 && uiState.buildStart) {
+          ang = Math.atan2(uiState.buildStart.y - rb.cy, uiState.buildStart.x - rb.cx);
+        }
+        const rx = rb.cx + Math.cos(ang) * rb.radius;
+        const ry = rb.cy + Math.sin(ang) * rb.radius;
+
+        // Prefer existing ring node if close to keep ring clean
+        let bestNode = null;
+        let bestNodeD = 9.5;
+        for (const n of roadGraph.nodes.values()) {
+          if (n.roundaboutId !== rb.id) continue;
+          const nd = dist(n.x, n.y, rx, ry);
+          if (nd < bestNodeD) {
+            bestNodeD = nd;
+            bestNode = n;
+          }
+        }
+        if (bestNode) {
+          return { type: 'node', x: bestNode.x, y: bestNode.y, node: bestNode, label: 'SAMBUNG BUNDARAN ✓' };
+        }
+
+        // Otherwise snap directly onto the nearest roundabout ring segment at exact angle
+        const segHit = roadGraph.findNearestSegment(rx, ry, 14, 0);
+        if (segHit && segHit.seg.roundaboutId === rb.id) {
+          return {
+            type: 'segment',
+            x: segHit.point.x,
+            y: segHit.point.y,
+            seg: segHit.seg,
+            t: segHit.t,
+            label: 'SAMBUNG BUNDARAN ✓',
+          };
+        }
+      }
+    }
+  }
+
   const snapRadius = Math.max(14, 18 / camera.zoom);
   const baseSnap = roadGraph.findSnapPoint(wx, wy, snapRadius, null, elev);
 
   // Priority 1 & 2: always snap cleanly to existing nodes/endpoints or mid-segments
   if (baseSnap.type !== 'free') {
+    if (baseSnap.node && baseSnap.node.roundaboutId) {
+      return { ...baseSnap, label: 'SAMBUNG BUNDARAN ✓' };
+    }
+    if (baseSnap.seg && baseSnap.seg.isRoundabout) {
+      return { ...baseSnap, label: 'SAMBUNG BUNDARAN ✓' };
+    }
     return baseSnap;
   }
 
