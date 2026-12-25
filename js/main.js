@@ -1020,6 +1020,15 @@ function setTool(tool) {
   uiState.buildStartNode = null;
   uiState.curveStage = 0;
   uiState.curveCtrl = null;
+  uiState.slipCtrl = null;
+  uiState.snappedAngleDeg = null;
+  uiState.isPanning = false;
+  uiState.panStartScreen = null;
+  uiState.draggingNodeId = null;
+  uiState.pointerDownPos = null;
+  activeTouches.clear();
+  lastPinchDist = null;
+  lastPinchCenter = null;
   if (tool !== 'select') clearSelection();
   el.modeTools.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   canvas.style.cursor = tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : 'crosshair';
@@ -1793,11 +1802,18 @@ function initInput() {
     }
 
     if (uiState.isPanning && uiState.panStartScreen) {
-      const dx = e.clientX - uiState.panStartScreen.x;
-      const dy = e.clientY - uiState.panStartScreen.y;
-      camera.panByScreen(dx, dy);
-      uiState.panStartScreen = { x: e.clientX, y: e.clientY };
-      return;
+      // Strictly isolate Pan mode: if user switched away from Pan (and isn't right/middle-dragging), cancel pan immediately!
+      if (uiState.tool !== 'pan' && !rightPanStart && (e.buttons & 6) === 0) {
+        uiState.isPanning = false;
+        uiState.panStartScreen = null;
+        canvas.style.cursor = uiState.tool === 'select' ? 'default' : 'crosshair';
+      } else {
+        const dx = e.clientX - uiState.panStartScreen.x;
+        const dy = e.clientY - uiState.panStartScreen.y;
+        camera.panByScreen(dx, dy);
+        uiState.panStartScreen = { x: e.clientX, y: e.clientY };
+        return;
+      }
     }
 
     const world = camera.screenToWorld(e.clientX, e.clientY);
@@ -1871,6 +1887,21 @@ function initInput() {
       handleWorldClick(world.x, world.y, e.shiftKey);
     }
     uiState.pointerDownPos = null;
+  });
+
+  canvas.addEventListener('pointercancel', (e) => {
+    activeTouches.delete(e.pointerId);
+    if (activeTouches.size < 2) {
+      lastPinchDist = null;
+      lastPinchCenter = null;
+    }
+    uiState.isPanning = false;
+    uiState.panStartScreen = null;
+    uiState.draggingNodeId = null;
+    uiState.pointerDownPos = null;
+    rightPanStart = null;
+    dragBuildOrigin = null;
+    canvas.style.cursor = uiState.tool === 'pan' ? 'grab' : uiState.tool === 'select' ? 'default' : 'crosshair';
   });
 
   window.addEventListener('keydown', (e) => {

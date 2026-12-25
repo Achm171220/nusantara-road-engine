@@ -383,9 +383,12 @@ export class LaneGraph {
           const isRbEntry = Boolean(node.roundaboutId) && !inLane.isRoundabout && outLane.isRoundabout;
           const isRbExit = Boolean(node.roundaboutId) && inLane.isRoundabout && !outLane.isRoundabout;
           const isRbMerge = isRbEntry || isRbExit;
+          const isSlipEntry = !inLane.isSlipRoad && outLane.isSlipRoad;
+          const isSlipExit = inLane.isSlipRoad && !outLane.isSlipRoad;
+          const isSlipMerge = isSlipEntry || isSlipExit;
 
-          // Compute exact start/end arc-length points so roundabout entries merge AHEAD clockwise
-          // and exits branch EARLY before the node -> 100% monotonic sweeping curves with ZERO hook!
+          // Compute exact start/end arc-length points so roundabout & slip-road entries/exits sweep smoothly
+          // along the outermost left lane with 100% monotonic tangent continuity and ZERO kink!
           let fromTriggerS = inLane.lut.length;
           let toStartS = 0;
 
@@ -398,6 +401,12 @@ export class LaneGraph {
             const outGroup = outBySeg.get(outLane.segId) || [outLane];
             const desiredExit = Math.max(7.5, outGroup.length * 2.2 + 5.5 + (inLane.laneIndex || 0) * 2.0);
             fromTriggerS = Math.max(inLane.lut.length * 0.28, inLane.lut.length - desiredExit);
+          } else if (isSlipEntry) {
+            // Branch off smoothly & early from the main road's outermost LEFT lane into the 1-lane Slip Road
+            fromTriggerS = Math.max(inLane.lut.length * 0.45, inLane.lut.length - 10.5);
+          } else if (isSlipExit) {
+            // Merge smoothly forward from the 1-lane Slip Road directly into the target road's outermost LEFT lane
+            toStartS = Math.min(outLane.lut.length * 0.45, 10.5);
           }
 
           const endS = sampleLUT(inLane.lut, fromTriggerS);
@@ -409,12 +418,12 @@ export class LaneGraph {
           let h0, h1;
           if (isRbLink) {
             h0 = h1 = Math.max(0.4, d * 0.36);
-          } else if (isRbMerge) {
+          } else if (isRbMerge || isSlipMerge) {
             // Project chord onto entry/exit tangents so Cubic Bezier stays strictly convex (zero S-dip!)
             const proj0 = Math.max(2.0, dx * endS.tx + dy * endS.ty);
             const proj1 = Math.max(2.0, dx * startS.tx + dy * startS.ty);
-            h0 = Math.min(Math.max(proj0 * 0.58, d * 0.32), d * 0.56, 13);
-            h1 = Math.min(Math.max(proj1 * 0.58, d * 0.32), d * 0.56, 13);
+            h0 = Math.min(Math.max(proj0 * 0.54, d * 0.30), d * 0.54, 14);
+            h1 = Math.min(Math.max(proj1 * 0.54, d * 0.30), d * 0.54, 14);
           } else {
             // Exact forward tangent intersection -> smooth circular-arc-like curve with ZERO overshoot or kink!
             const denom = endS.tx * (-startS.ty) - endS.ty * (-startS.tx);

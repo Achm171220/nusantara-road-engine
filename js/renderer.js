@@ -1743,6 +1743,8 @@ export class GameRenderer {
       arr.push(item);
     };
 
+    const slipMouthsByLayer = new Map();
+
     for (const node of roadGraph.nodes.values()) {
       const connected = roadGraph.getNodeSegments(node.id);
       if (connected.length < 2) continue;
@@ -1762,16 +1764,66 @@ export class GameRenderer {
       if (connected.length >= 3) {
         const jInfo = this._buildJunctionInfo(roadGraph, node, connected, nodeElev);
         pushTo(junctionsByLayer, targetLayer, jInfo);
-        for (const arm of jInfo.arms) {
-          const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
-          if (jInfo.isSlipJunction && !arm.seg.isSlipRoad) {
-            // Keep main road median & lane markings 100% continuous across Slip Road mouth!
-            continue;
+
+        if (jInfo.isSlipJunction) {
+          // Find the main road arm to compute exact outer curb edge intersection for every Slip Road arm!
+          let mainArm = null;
+          for (const arm of jInfo.arms) {
+            if (!arm.seg.isSlipRoad && (!mainArm || arm.halfP > mainArm.halfP)) mainArm = arm;
           }
-          if (!arm.isRoundabout) {
-            trimDistByEnd.set(key, Math.max(trimDistByEnd.get(key) || 0, arm.setback));
-          } else {
-            rbOuterTrimByEnd.set(key, Math.max(rbOuterTrimByEnd.get(key) || 0, arm.setback));
+          for (const arm of jInfo.arms) {
+            if (!arm.seg.isSlipRoad || !mainArm) continue;
+            const s = arm.seg;
+            const sn0 = roadGraph.nodes.get(s.n0);
+            const sn1 = roadGraph.nodes.get(s.n1);
+            if (!sn0 || !sn1) continue;
+            // Walk along the Slip Road Bezier from the node until perpendicular distance to main road centerline >= mainArm.halfC!
+            const targetEdgeDist = mainArm.halfC + 0.15;
+            let clipT = 0.12;
+            let mouthPt = null;
+            let mouthTan = null;
+            let sideSign = 1;
+            for (let k = 1; k <= 40; k++) {
+              const frac = (k / 40) * 0.45;
+              const tEval = arm.isStart ? frac : 1 - frac;
+              const pt = quadPoint(sn0, s.ctrl, sn1, tEval);
+              const relX = pt.x - node.x;
+              const relY = pt.y - node.y;
+              const perp = relX * mainArm.norm.x + relY * mainArm.norm.y;
+              if (Math.abs(perp) >= targetEdgeDist) {
+                clipT = frac;
+                mouthPt = pt;
+                const rawTan = quadTangent(sn0, s.ctrl, sn1, tEval);
+                mouthTan = arm.isStart ? rawTan : { x: -rawTan.x, y: -rawTan.y };
+                sideSign = perp >= 0 ? 1 : -1;
+                break;
+              }
+            }
+            const key = `${s.id}_${arm.isStart ? 's' : 'e'}`;
+            bendTrimByEnd.set(key, Math.max(bendTrimByEnd.get(key) || 0, clipT));
+            trimDistByEnd.set(key, Math.max(trimDistByEnd.get(key) || 0, clipT * arm.segLen));
+            if (mouthPt && mouthTan) {
+              const isIncomingSlip = arm.isStart ? s.direction === 'reverse' : s.direction !== 'reverse';
+              pushTo(slipMouthsByLayer, targetLayer, {
+                node,
+                slipArm: arm,
+                mainArm,
+                mouthPt,
+                mouthTan,
+                sideSign,
+                isIncomingSlip,
+                asphaltColor: jInfo.matchColor,
+              });
+            }
+          }
+        } else {
+          for (const arm of jInfo.arms) {
+            const key = `${arm.seg.id}_${arm.isStart ? 's' : 'e'}`;
+            if (!arm.isRoundabout) {
+              trimDistByEnd.set(key, Math.max(trimDistByEnd.get(key) || 0, arm.setback));
+            } else {
+              rbOuterTrimByEnd.set(key, Math.max(rbOuterTrimByEnd.get(key) || 0, arm.setback));
+            }
           }
         }
       } else if (connected.length === 2 && !node.roundaboutId) {
@@ -1791,6 +1843,7 @@ export class GameRenderer {
       version: roadGraph.version,
       junctionsByLayer,
       bendsByLayer,
+      slipMouthsByLayer,
       trimDistByEnd,
       rbOuterTrimByEnd,
       bendTrimByEnd,
@@ -1807,6 +1860,7 @@ export class GameRenderer {
     const geom = this._getRoadLayerGeom(roadGraph);
     const junctions = geom.junctionsByLayer.get(elevation) || [];
     const bendInfos = geom.bendsByLayer.get(elevation) || [];
+    const slipMouths = geom.slipMouthsByLayer ? (geom.slipMouthsByLayer.get(elevation) || []) : [];
     const { trimDistByEnd, rbOuterTrimByEnd, bendTrimByEnd } = geom;
 
     if (segs.length === 0 && junctions.length === 0 && bendInfos.length === 0) return;
@@ -1915,7 +1969,7 @@ export class GameRenderer {
     }
     if (elevation >= 0) {
       for (const jInfo of junctions) {
-        if (!jInfo.hasSidewalk) continue;
+        if (!jInfo.hasSidewalk || jInfo.isSlipJunction) continue;
         this._traceJunctionFilletPoly(ctx, jInfo, 'halfT');
         ctx.fillStyle = '#c7ccc7';
         ctx.fill();
@@ -1940,6 +1994,7 @@ export class GameRenderer {
       ctx.stroke();
     }
     for (const jInfo of junctions) {
+      if (jInfo.isSlipJunction) continue;
       this._traceJunctionFilletPoly(ctx, jInfo, 'halfP');
       ctx.fillStyle = jInfo.matchColor;
       ctx.fill();
@@ -2006,6 +2061,7 @@ export class GameRenderer {
       this._drawBendMarkings(ctx, bInfo, elevation);
     }
     for (const jInfo of junctions) {
+      if (jInfo.isSlipJunction) continue;
       // Crisp curved white outer edge lines seamlessly connecting approach edges around every corner
       this._drawJunctionEdgeCurves(ctx, jInfo);
 
@@ -2020,22 +2076,6 @@ export class GameRenderer {
         continue;
       }
 
-      // Slip Road branch/merge junctions: keep clean free-flow priority merge (NO Zebra Cross, NO Yellow Box!)
-      const isSlipJunction =
-        Boolean(jInfo.node.isSlipNode) ||
-        (!jInfo.isSignalized && jInfo.arms.some((a) => a.seg && a.seg.isSlipRoad));
-      if (isSlipJunction) {
-        for (const arm of jInfo.arms) {
-          if (!arm.seg || !arm.seg.isSlipRoad) continue;
-          // Draw crisp Give Way dashed merge line ONLY on the incoming (merge-in) end of the slip road
-          const isIncomingSlip = arm.isStart ? arm.seg.direction === 'reverse' : arm.seg.direction !== 'reverse';
-          if (isIncomingSlip) {
-            this._drawYieldLineAtRoundabout(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 0.45);
-          }
-        }
-        continue;
-      }
-
       if (jInfo.isSignalized && elevation >= 0) {
         this._drawYellowBoxJunction(ctx, jInfo.node, jInfo.arms, jInfo.maxCarriage);
       }
@@ -2044,6 +2084,93 @@ export class GameRenderer {
         this._drawZebraAtNode(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 1.8, jInfo.isSignalized);
       }
     }
+
+    // Draw flush tapered Slip Road asphalt & curb-edge mouths (100% seamless with main road outer edge!)
+    for (const sm of slipMouths) {
+      this._drawSlipRoadMouth(ctx, sm);
+    }
+    ctx.restore();
+  }
+
+  _drawSlipRoadMouth(ctx, sm) {
+    const { node, slipArm, mainArm, mouthPt, mouthTan, sideSign, isIncomingSlip, asphaltColor } = sm;
+    const slipN = { x: -mouthTan.y, y: mouthTan.x };
+    const hw = slipArm.halfC;
+    const hp = slipArm.halfP;
+
+    // Project mouthPt along main road direction to get exact outer-edge anchor points on the main road
+    const relX = mouthPt.x - node.x;
+    const relY = mouthPt.y - node.y;
+    const alongMain = relX * mainArm.dir.x + relY * mainArm.dir.y;
+    const edgeBaseX = node.x + mainArm.dir.x * alongMain + mainArm.norm.x * sideSign * mainArm.halfC;
+    const edgeBaseY = node.y + mainArm.dir.y * alongMain + mainArm.norm.y * sideSign * mainArm.halfC;
+
+    // Taper smoothly along main road outer edge in both directions (+7.5m / -7.5m)
+    const taperLen = 8.5;
+    const mFwd = { x: edgeBaseX + mainArm.dir.x * taperLen, y: edgeBaseY + mainArm.dir.y * taperLen };
+    const mBack = { x: edgeBaseX - mainArm.dir.x * taperLen, y: edgeBaseY - mainArm.dir.y * taperLen };
+
+    // Slip road outer edge points slightly further along the slip road (+1.8m) so curves sweep smoothly
+    const sAnchorX = mouthPt.x + mouthTan.x * 1.6;
+    const sAnchorY = mouthPt.y + mouthTan.y * 1.6;
+    const sPos = { x: sAnchorX + slipN.x * hw, y: sAnchorY + slipN.y * hw };
+    const sNeg = { x: sAnchorX - slipN.x * hw, y: sAnchorY - slipN.y * hw };
+
+    // Pair sPos/sNeg with mFwd/mBack without crossing!
+    const dPosFwd = dist(sPos.x, sPos.y, mFwd.x, mFwd.y) + dist(sNeg.x, sNeg.y, mBack.x, mBack.y);
+    const dPosBack = dist(sPos.x, sPos.y, mBack.x, mBack.y) + dist(sNeg.x, sNeg.y, mFwd.x, mFwd.y);
+    const [pairA, pairB] = dPosFwd <= dPosBack ? [[sPos, mFwd], [sNeg, mBack]] : [[sPos, mBack], [sNeg, mFwd]];
+
+    const ctrlA = { x: (pairA[0].x + pairA[1].x) * 0.5 - mouthTan.x * 1.6, y: (pairA[0].y + pairA[1].y) * 0.5 - mouthTan.y * 1.6 };
+    const ctrlB = { x: (pairB[0].x + pairB[1].x) * 0.5 - mouthTan.x * 1.6, y: (pairB[0].y + pairB[1].y) * 0.5 - mouthTan.y * 1.6 };
+
+    ctx.save();
+
+    // 1. Flush tapered asphalt apron bridging the slip road seamlessly into the main road outer lane (covers main road's solid white edge ONLY at the mouth!)
+    ctx.beginPath();
+    ctx.moveTo(pairA[0].x, pairA[0].y);
+    ctx.quadraticCurveTo(ctrlA.x, ctrlA.y, pairA[1].x, pairA[1].y);
+    ctx.lineTo(pairB[1].x, pairB[1].y);
+    ctx.quadraticCurveTo(ctrlB.x, ctrlB.y, pairB[0].x, pairB[0].y);
+    ctx.closePath();
+    ctx.fillStyle = asphaltColor;
+    ctx.fill();
+    if (this.asphaltPattern) {
+      ctx.fillStyle = this.asphaltPattern;
+      ctx.fill();
+    }
+
+    // Also fill a thin 1.1m strip inward along the mouth opening to cleanly erase the main road's white edge line ONLY across the merge opening!
+    const inN = { x: -mainArm.norm.x * sideSign, y: -mainArm.norm.y * sideSign };
+    ctx.beginPath();
+    ctx.moveTo(pairA[1].x, pairA[1].y);
+    ctx.lineTo(pairB[1].x, pairB[1].y);
+    ctx.lineTo(pairB[1].x + inN.x * 1.1, pairB[1].y + inN.y * 1.1);
+    ctx.lineTo(pairA[1].x + inN.x * 1.1, pairA[1].y + inN.y * 1.1);
+    ctx.closePath();
+    ctx.fillStyle = asphaltColor;
+    ctx.fill();
+
+    // 2. Crisp dashed merge guide line across the mouth opening (separates main road outer lane & slip road merge cleanly!)
+    ctx.strokeStyle = 'rgba(248, 250, 248, 0.85)';
+    ctx.lineWidth = isIncomingSlip ? 0.34 : 0.26;
+    ctx.setLineDash(isIncomingSlip ? [1.2, 1.0] : [2.2, 2.0]);
+    ctx.beginPath();
+    ctx.moveTo(pairA[1].x, pairA[1].y);
+    ctx.lineTo(pairB[1].x, pairB[1].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 3. Seamless curved outer white edge lines connecting Slip Road curbs directly into main road outer curb!
+    ctx.strokeStyle = 'rgba(238, 242, 239, 0.92)';
+    ctx.lineWidth = 0.36;
+    ctx.beginPath();
+    ctx.moveTo(pairA[0].x, pairA[0].y);
+    ctx.quadraticCurveTo(ctrlA.x, ctrlA.y, pairA[1].x, pairA[1].y);
+    ctx.moveTo(pairB[0].x, pairB[0].y);
+    ctx.quadraticCurveTo(ctrlB.x, ctrlB.y, pairB[1].x, pairB[1].y);
+    ctx.stroke();
+
     ctx.restore();
   }
 
