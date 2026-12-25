@@ -444,8 +444,12 @@
 
   <!-- Clean, Fresh & Responsive Floating Bottom Construction Dock -->
   <nav id="tool-dock" class="tool-dock hidden" aria-label="Peralatan pembangunan jalan">
-    <!-- Contextual Quick Controls Bar (Elevation, Parallel Road, Lane/Properties Drawer) -->
+    <!-- Contextual Quick Controls Bar (Finish Road, Elevation, Parallel Road, Lane/Properties Drawer) -->
     <div class="dock-sub-bar" aria-label="Pengaturan cepat pembangunan">
+      <button id="btn-finish-road" class="sub-pill-btn finish-road-btn hidden" type="button" title="Selesai / Putus Sambungan Jalan (Klik Kanan / Esc)">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg>
+        <span>Selesai</span>
+      </button>
       <div class="elev-quick-pill" title="Elevasi Jalan: PgUp / PgDn atau [ / ] (-2 s/d +2)">
         <button id="btn-elev-down" class="elev-step-btn" type="button" aria-label="Turunkan elevasi">−</button>
         <span id="dock-elev-badge" class="elev-val">0m</span>
@@ -475,6 +479,10 @@
         <button class="tool-btn" data-tool="curve" title="Jalan Lengkung Bezier (2)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3.5 15.5Q4 4.5 16.5 4.5"/><circle cx="3.5" cy="15.5" r="1.6" fill="currentColor"/><circle cx="16.5" cy="4.5" r="1.6" fill="currentColor"/></svg>
           <span class="tool-txt">Lengkung</span>
+        </button>
+        <button class="tool-btn" data-tool="slip" title="Slip Road / Jalur Bypass Sudut Simpang ala Trafficity (4)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V3M3 10h14" opacity="0.35"/><path d="M4 15.5Q5.5 10 15 10"/><path d="M12.5 7.5L15.5 10l-3 2.5"/></svg>
+          <span class="tool-txt">Slip</span>
         </button>
         <button class="tool-btn" data-tool="roundabout" title="Bundaran (3)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3" stroke-linecap="round"/></svg>

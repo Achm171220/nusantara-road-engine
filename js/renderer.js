@@ -1876,6 +1876,22 @@ export class GameRenderer {
         continue;
       }
 
+      // Slip Road branch/merge junctions: keep clean free-flow priority merge (NO Zebra Cross, NO Yellow Box!)
+      const isSlipJunction =
+        Boolean(jInfo.node.isSlipNode) ||
+        (!jInfo.isSignalized && jInfo.arms.some((a) => a.seg && a.seg.isSlipRoad));
+      if (isSlipJunction) {
+        for (const arm of jInfo.arms) {
+          if (!arm.seg || !arm.seg.isSlipRoad) continue;
+          // Draw crisp Give Way dashed merge line ONLY on the incoming (merge-in) end of the slip road
+          const isIncomingSlip = arm.isStart ? arm.seg.direction === 'reverse' : arm.seg.direction !== 'reverse';
+          if (isIncomingSlip) {
+            this._drawYieldLineAtRoundabout(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 0.45);
+          }
+        }
+        continue;
+      }
+
       if (jInfo.isSignalized && elevation >= 0) {
         this._drawYellowBoxJunction(ctx, jInfo.node, jInfo.arms, jInfo.maxCarriage);
       }
@@ -2925,18 +2941,26 @@ export class GameRenderer {
       return;
     }
 
-    // Straight / Curve live road preview
-    if ((tool === 'straight' || tool === 'curve') && buildStart && pointerWorld) {
-      const spec = computeRoadGeometrySpec(buildConfig);
+    // Straight / Curve / Slip Road live road preview
+    if ((tool === 'straight' || tool === 'curve' || tool === 'slip') && buildStart && pointerWorld) {
+      const isSlip = tool === 'slip';
+      const slipLanes = Math.min(2, Math.max(1, buildConfig.lanes <= 2 ? 1 : 2));
+      const previewCfg = isSlip
+        ? { ...buildConfig, type: 'ramp', lanes: slipLanes, direction: 'forward', median: false, sidewalk: false, shoulder: false }
+        : buildConfig;
+      const spec = computeRoadGeometrySpec(previewCfg);
       const end = snapPoint || pointerWorld;
-      const ctrl = tool === 'curve' && curveCtrl
-        ? curveCtrl
-        : { x: (buildStart.x + end.x) * 0.5, y: (buildStart.y + end.y) * 0.5 };
+      const ctrl =
+        isSlip && uiState.slipCtrl
+          ? uiState.slipCtrl
+          : tool === 'curve' && curveCtrl
+            ? curveCtrl
+            : { x: (buildStart.x + end.x) * 0.5, y: (buildStart.y + end.y) * 0.5 };
 
       ctx.save();
 
-      // Straight/45° guide rays from start point when alignment grid is active
-      if (showGrid) {
+      // Straight/45° guide rays from start point when alignment grid is active (not needed for organic Slip Roads)
+      if (showGrid && !isSlip) {
         const rayLen = 420;
         const angles = [0, Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.75, Math.PI, -Math.PI * 0.75, -Math.PI * 0.5, -Math.PI * 0.25];
         ctx.save();
@@ -3020,18 +3044,39 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.moveTo(buildStart.x, buildStart.y);
         ctx.quadraticCurveTo(ctrl.x, ctrl.y, end.x, end.y);
-        ctx.strokeStyle = 'rgba(29, 107, 76, 0.35)';
-        ctx.lineWidth = spec.totalW + 2;
+        ctx.strokeStyle = isSlip ? 'rgba(34, 197, 218, 0.36)' : 'rgba(29, 107, 76, 0.35)';
+        ctx.lineWidth = spec.totalW + 2.5;
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(65, 74, 80, 0.85)';
+        ctx.strokeStyle = 'rgba(65, 74, 80, 0.88)';
         ctx.lineWidth = spec.pavedW;
         ctx.stroke();
 
-        ctx.strokeStyle = '#f5c451';
-        ctx.lineWidth = 0.65;
+        ctx.strokeStyle = isSlip ? '#4ae3c0' : '#f5c451';
+        ctx.lineWidth = isSlip ? 0.75 : 0.65;
         ctx.setLineDash([4, 4]);
         ctx.stroke();
+        ctx.setLineDash([]);
+
+        // One-way flow chevrons along Slip Road preview so player instantly sees direction!
+        if (isSlip) {
+          ctx.fillStyle = '#e8fff9';
+          for (const ft of [0.28, 0.52, 0.76]) {
+            const fp = quadPoint(buildStart, ctrl, end, ft);
+            const fTan = quadTangent(buildStart, ctrl, end, ft);
+            ctx.save();
+            ctx.translate(fp.x, fp.y);
+            ctx.rotate(Math.atan2(fTan.y, fTan.x));
+            ctx.beginPath();
+            ctx.moveTo(2.1, 0);
+            ctx.lineTo(-1.2, -1.15);
+            ctx.lineTo(-0.5, 0);
+            ctx.lineTo(-1.2, 1.15);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+        }
       }
 
       // Live elevation-aware auto-intersection crossing preview indicators!

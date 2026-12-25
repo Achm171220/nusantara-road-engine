@@ -8,7 +8,7 @@ import { TrafficSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
 import { loadRegionTerrain, searchLocations } from './osm.js';
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
-import { dist } from './geometry.js';
+import { dist, quadTangent } from './geometry.js';
 
 // ==================== App State ====================
 const canvas = document.getElementById('game-canvas');
@@ -134,6 +134,7 @@ const el = {
   toolDock: document.getElementById('tool-dock'),
   modeTools: document.getElementById('mode-tools'),
   roadTypeStrip: document.getElementById('road-type-strip'),
+  btnFinishRoad: document.getElementById('btn-finish-road'),
   btnToggleProps: document.getElementById('btn-toggle-props'),
   btnHeatmap: document.getElementById('btn-heatmap'),
   btnParallel: document.getElementById('btn-parallel'),
@@ -211,18 +212,33 @@ function updateHistoryButtons() {
   el.btnRedo.disabled = roadGraph.redoStack.length === 0;
 }
 
+function finishRoadChain() {
+  uiState.buildStart = null;
+  uiState.curveStage = 0;
+  uiState.curveCtrl = null;
+  uiState.slipCtrl = null;
+  uiState.snappedAngleDeg = null;
+  updateBuildHint();
+}
+
 function updateBuildHint() {
+  if (el.btnFinishRoad) {
+    el.btnFinishRoad.classList.toggle('hidden', !uiState.buildStart);
+  }
   const hints = {
     select: 'Klik jalan/simpul untuk edit · Tarik simpul untuk geser',
     straight: uiState.buildStart
-      ? `Klik tujuan jalan${uiState.parallelMode ? ' kembar (2 arah)' : ''} · PgUp/PgDn atur elevasi · Esc batal`
-      : `Klik titik awal jalan lurus${uiState.parallelMode ? ' (Mode Paralel ×2)' : ''}`,
+      ? `Klik tujuan jalan${uiState.parallelMode ? ' kembar' : ''} · Klik kanan / "Selesai" untuk jalan baru`
+      : `Klik atau tarik untuk bangun jalan lurus${uiState.parallelMode ? ' (Paralel ×2)' : ''}`,
     curve:
       uiState.curveStage === 0
-        ? `Klik titik awal jalan lengkung${uiState.parallelMode ? ' (Mode Paralel ×2)' : ''}`
+        ? `Klik titik awal jalan lengkung${uiState.parallelMode ? ' (Paralel ×2)' : ''}`
         : uiState.curveStage === 1
-          ? 'Klik titik lengkungan (kontrol Bezier)'
-          : 'Klik titik akhir jalan lengkung · PgUp/PgDn atur elevasi',
+          ? 'Klik titik lengkungan · Klik kanan / "Selesai" untuk batal'
+          : 'Klik titik akhir jalan lengkung · Klik kanan / "Selesai" untuk batal',
+    slip: uiState.buildStart
+      ? 'Klik jalan tujuan (lengkung otomatis) · Klik kanan / "Selesai" batal'
+      : 'Slip Road: Klik/tarik dari jalan sebelum simpang ke jalan tujuan (bypass lampu merah!)',
     roundabout: 'Klik area peta untuk menempatkan bundaran',
     upgrade: `Klik ruas jalan untuk upgrade ke ${(ROAD_TYPES[uiState.buildConfig.type]?.name || 'Jalan')} (${uiState.buildConfig.lanes} lajur)`,
     delete: 'Klik ruas jalan atau simpul untuk menghapus',
@@ -633,6 +649,11 @@ function initGameUI() {
   el.modeTools.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
   });
+
+  // Quick Finish Road pill (ends current road chain cleanly without switching tools!)
+  if (el.btnFinishRoad) {
+    el.btnFinishRoad.addEventListener('click', () => finishRoadChain());
+  }
 
   // Properties drawer toggle button in bottom dock
   if (el.btnToggleProps) {
@@ -1368,6 +1389,124 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     showToast(`Jalan Kembar Paralel (${singleLanes}+${singleLanes} lajur) dibuat!`);
   };
 
+  // Helper: compute automatic smooth Bezier control point for Trafficity-style Slip Road
+  const computeSlipRoadControl = (startObj, endObj) => {
+    const p0 = { x: startObj.x, y: startObj.y };
+    const p2 = { x: endObj.x, y: endObj.y };
+    const dx = p2.x - p0.x;
+    const dy = p2.y - p0.y;
+    const chord = Math.hypot(dx, dy);
+    if (chord < 6) return { x: (p0.x + p2.x) * 0.5, y: (p0.y + p2.y) * 0.5 };
+
+    const getRoadDirToward = (snapObj, otherPt) => {
+      let tan = null;
+      if (snapObj && snapObj.seg) {
+        const s0 = roadGraph.nodes.get(snapObj.seg.n0);
+        const s1 = roadGraph.nodes.get(snapObj.seg.n1);
+        if (s0 && s1) tan = quadTangent(s0, snapObj.seg.ctrl, s1, snapObj.t ?? 0.5);
+      } else if (snapObj && snapObj.node) {
+        const segs = roadGraph.getNodeSegments(snapObj.node.id);
+        if (segs.length > 0) {
+          const s = segs[0];
+          const s0 = roadGraph.nodes.get(s.n0);
+          const s1 = roadGraph.nodes.get(s.n1);
+          if (s0 && s1) tan = quadTangent(s0, s.ctrl, s1, s.n0 === snapObj.node.id ? 0.05 : 0.95);
+        }
+      }
+      if (!tan) return null;
+      const toOtherX = otherPt.x - snapObj.x;
+      const toOtherY = otherPt.y - snapObj.y;
+      const dot = tan.x * toOtherX + tan.y * toOtherY;
+      return dot >= 0 ? tan : { x: -tan.x, y: -tan.y };
+    };
+
+    const d0 = getRoadDirToward(startObj.snap || startObj, p2);
+    const d1 = getRoadDirToward(endObj, p0);
+
+    // Intersect road tangents for a natural sweeping bypass curve around intersection corners!
+    if (d0 && d1) {
+      const denom = d0.x * d1.y - d0.y * d1.x;
+      if (Math.abs(denom) > 0.14) {
+        const t = (dx * d1.y - dy * d1.x) / denom;
+        const u = (dx * d0.y - dy * d0.x) / denom;
+        if (t > 2 && u > 2 && t < chord * 1.15 && u < chord * 1.15) {
+          // Pull gently inward (0.76) so the quadratic Bezier hugs the corner smoothly
+          const ix = p0.x + d0.x * t;
+          const iy = p0.y + d0.y * t;
+          const midX = (p0.x + p2.x) * 0.5;
+          const midY = (p0.y + p2.y) * 0.5;
+          return { x: midX * 0.22 + ix * 0.78, y: midY * 0.22 + iy * 0.78 };
+        }
+      }
+    }
+
+    // Gentle organic bow fallback when snapping to free terrain or parallel roads
+    const nx = -dy / chord;
+    const ny = dx / chord;
+    const bow = Math.min(24, chord * 0.22);
+    return {
+      x: (p0.x + p2.x) * 0.5 + nx * bow,
+      y: (p0.y + p2.y) * 0.5 + ny * bow,
+    };
+  };
+
+  // Helper: commit a Trafficity-style free-flow Slip Road (1-way curved bypass with priority merge!)
+  const commitSlipRoad = (startObj, endSnap) => {
+    if (dist(startObj.x, startObj.y, endSnap.x, endSnap.y) < 10) {
+      finishRoadChain();
+      return;
+    }
+    const startElev = startObj.elevation ?? elev;
+    const endElev = getSnapElevation(endSnap, elev);
+    const ctrl = computeSlipRoadControl(startObj, endSnap);
+
+    roadGraph.pushHistory();
+    const n0 = resolveSnapNode(startObj.snap, startElev);
+    const n1 = resolveSnapNode(endSnap, endElev);
+    if (n0 && n1 && n0.id !== n1.id) {
+      // Keep slip road branch/merge nodes in free-flow priority mode (NO extra traffic lights!)
+      if (roadGraph.getNodeDegree(n0.id) <= 2) {
+        n0.signalMode = 'priority';
+        n0.isSlipNode = true;
+      }
+      if (roadGraph.getNodeDegree(n1.id) <= 2) {
+        n1.signalMode = 'priority';
+        n1.isSlipNode = true;
+      }
+      const slipLanes = Math.min(2, Math.max(1, uiState.buildConfig.lanes <= 2 ? 1 : 2));
+      const slipCfg = {
+        ...uiState.buildConfig,
+        type: 'ramp',
+        lanes: slipLanes,
+        direction: 'forward',
+        laneDirs: Array(slipLanes).fill(1),
+        median: false,
+        sidewalk: false,
+        shoulder: false,
+        barrier: false,
+        speedLimit: 48,
+        isSlipRoad: true,
+      };
+      roadGraph.insertSegmentWithIntersections(n0.id, n1.id, slipCfg, ctrl);
+      rebuildLaneGraph();
+      showToast(`Slip Road ${slipLanes} lajur (bypass bebas hambatan) dibuat!`);
+    }
+    // Automatically finish so player can immediately place the next Slip Road on another corner!
+    finishRoadChain();
+  };
+
+  if (uiState.tool === 'slip') {
+    if (!uiState.buildStart) {
+      const startElev = getSnapElevation(snap, elev);
+      uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
+      uiState.slipCtrl = null;
+      updateBuildHint();
+    } else {
+      commitSlipRoad(uiState.buildStart, snap);
+    }
+    return;
+  }
+
   if (uiState.tool === 'straight') {
     if (!uiState.buildStart) {
       const startElev = getSnapElevation(snap, elev);
@@ -1375,10 +1514,10 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       updateBuildHint();
     } else {
       if (dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y) < 8) {
-        uiState.buildStart = null;
-        updateBuildHint();
+        finishRoadChain();
         return;
       }
+      const connectedToExisting = snap.type === 'node' || snap.type === 'segment' || snap.type === 'roundabout';
       const startElev = uiState.buildStart.elevation ?? elev;
       const endElev = getSnapElevation(snap, elev);
       if (uiState.parallelMode) {
@@ -1386,8 +1525,12 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         commitParallelPair(uiState.buildStart, midCtrl, snap, startElev, endElev);
         uiState.buildConfig.elevation = endElev;
         syncDockElevation();
-        uiState.buildStart = { x: snap.x, y: snap.y, snap: { type: 'free', x: snap.x, y: snap.y }, elevation: endElev };
-        updateBuildHint();
+        if (connectedToExisting) {
+          finishRoadChain();
+        } else {
+          uiState.buildStart = { x: snap.x, y: snap.y, snap: { type: 'free', x: snap.x, y: snap.y }, elevation: endElev };
+          updateBuildHint();
+        }
         return;
       }
       roadGraph.pushHistory();
@@ -1402,11 +1545,15 @@ function handleWorldClick(wx, wy, shiftKey = false) {
           showToast(`+${added.length - 1} persimpangan terbentuk otomatis`);
         }
       }
-      // Continue chaining cleanly from the new node at its elevation (like CS2 / Trafficity!)
       uiState.buildConfig.elevation = n1.elevation || 0;
       syncDockElevation();
-      uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 }, elevation: n1.elevation || 0 };
-      updateBuildHint();
+      // Auto-finish cleanly when connecting into an existing road/node/roundabout (no need to switch tools!)
+      if (connectedToExisting) {
+        finishRoadChain();
+      } else {
+        uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 }, elevation: n1.elevation || 0 };
+        updateBuildHint();
+      }
     }
     return;
   }
@@ -1422,12 +1569,17 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       uiState.curveStage = 2;
     } else {
       if (dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y) >= 8) {
+        const connectedToExisting = snap.type === 'node' || snap.type === 'segment' || snap.type === 'roundabout';
         const startElev = uiState.buildStart.elevation ?? elev;
         const endElev = getSnapElevation(snap, elev);
         if (uiState.parallelMode) {
           commitParallelPair(uiState.buildStart, uiState.curveCtrl, snap, startElev, endElev);
           uiState.buildConfig.elevation = endElev;
           syncDockElevation();
+          if (connectedToExisting) {
+            finishRoadChain();
+            return;
+          }
           uiState.buildStart = { x: snap.x, y: snap.y, snap: { type: 'free', x: snap.x, y: snap.y }, elevation: endElev };
         } else {
           roadGraph.pushHistory();
@@ -1444,16 +1596,67 @@ function handleWorldClick(wx, wy, shiftKey = false) {
           }
           uiState.buildConfig.elevation = n1.elevation || 0;
           syncDockElevation();
+          if (connectedToExisting) {
+            finishRoadChain();
+            return;
+          }
           uiState.buildStart = { x: n1.x, y: n1.y, snap: { type: 'node', x: n1.x, y: n1.y, node: n1 }, elevation: n1.elevation || 0 };
         }
       } else {
-        uiState.buildStart = null;
+        finishRoadChain();
+        return;
       }
       uiState.curveCtrl = null;
       uiState.curveStage = uiState.buildStart ? 1 : 0;
     }
     updateBuildHint();
   }
+}
+
+function computeSlipPreviewCtrl(startObj, endObj) {
+  const p0 = { x: startObj.x, y: startObj.y };
+  const p2 = { x: endObj.x, y: endObj.y };
+  const dx = p2.x - p0.x;
+  const dy = p2.y - p0.y;
+  const chord = Math.hypot(dx, dy);
+  if (chord < 6) return { x: (p0.x + p2.x) * 0.5, y: (p0.y + p2.y) * 0.5 };
+  const getDir = (snapObj, otherPt) => {
+    let tan = null;
+    if (snapObj && snapObj.seg) {
+      const s0 = roadGraph.nodes.get(snapObj.seg.n0);
+      const s1 = roadGraph.nodes.get(snapObj.seg.n1);
+      if (s0 && s1) tan = quadTangent(s0, snapObj.seg.ctrl, s1, snapObj.t ?? 0.5);
+    } else if (snapObj && snapObj.node) {
+      const segs = roadGraph.getNodeSegments(snapObj.node.id);
+      if (segs.length > 0) {
+        const s = segs[0];
+        const s0 = roadGraph.nodes.get(s.n0);
+        const s1 = roadGraph.nodes.get(s.n1);
+        if (s0 && s1) tan = quadTangent(s0, s.ctrl, s1, s.n0 === snapObj.node.id ? 0.05 : 0.95);
+      }
+    }
+    if (!tan) return null;
+    const dot = tan.x * (otherPt.x - snapObj.x) + tan.y * (otherPt.y - snapObj.y);
+    return dot >= 0 ? tan : { x: -tan.x, y: -tan.y };
+  };
+  const d0 = getDir(startObj.snap || startObj, p2);
+  const d1 = getDir(endObj, p0);
+  if (d0 && d1) {
+    const denom = d0.x * d1.y - d0.y * d1.x;
+    if (Math.abs(denom) > 0.14) {
+      const t = (dx * d1.y - dy * d1.x) / denom;
+      const u = (dx * d0.y - dy * d0.x) / denom;
+      if (t > 2 && u > 2 && t < chord * 1.15 && u < chord * 1.15) {
+        const ix = p0.x + d0.x * t;
+        const iy = p0.y + d0.y * t;
+        return { x: (p0.x + p2.x) * 0.11 + ix * 0.78, y: (p0.y + p2.y) * 0.11 + iy * 0.78 };
+      }
+    }
+  }
+  const nx = -dy / chord;
+  const ny = dx / chord;
+  const bow = Math.min(24, chord * 0.22);
+  return { x: (p0.x + p2.x) * 0.5 + nx * bow, y: (p0.y + p2.y) * 0.5 + ny * bow };
 }
 
 function initInput() {
@@ -1466,6 +1669,9 @@ function initInput() {
     camera.zoomAt(e.clientX, e.clientY, factor);
   }, { passive: false });
 
+  let rightPanStart = null;
+  let dragBuildOrigin = null;
+
   canvas.addEventListener('pointerdown', (e) => {
     if (!isInGame) return;
     canvas.setPointerCapture(e.pointerId);
@@ -1475,14 +1681,16 @@ function initInput() {
       const pts = Array.from(activeTouches.values());
       lastPinchDist = dist(pts[0].x, pts[0].y, pts[1].x, pts[1].y);
       lastPinchCenter = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
-      uiState.pointerDownPos = null; // cancel accidental tap during pinch
+      uiState.pointerDownPos = null;
+      dragBuildOrigin = null;
       return;
     }
 
-    // Middle mouse, right mouse, or Pan tool drags camera
+    // Middle mouse, right mouse, or Pan tool drags camera (quick right-click tap finishes active road!)
     if (e.button === 1 || e.button === 2 || uiState.tool === 'pan') {
       uiState.isPanning = true;
       uiState.panStartScreen = { x: e.clientX, y: e.clientY };
+      rightPanStart = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
       canvas.style.cursor = 'grabbing';
       return;
     }
@@ -1494,6 +1702,9 @@ function initInput() {
         uiState.draggingNodeId = nodeHit.id;
         roadGraph.pushHistory();
       }
+    } else if ((uiState.tool === 'straight' || uiState.tool === 'slip') && !uiState.buildStart) {
+      // Allow optional fluid drag-to-build (press, drag > 28px, release) alongside normal click-click!
+      dragBuildOrigin = { screenX: e.clientX, screenY: e.clientY, worldX: world.x, worldY: world.y, startedDrag: false };
     }
     uiState.pointerDownPos = { x: e.clientX, y: e.clientY };
   });
@@ -1539,7 +1750,19 @@ function initInput() {
     }
 
     const elev = uiState.buildConfig.elevation || 0;
+    // Engage drag-to-build seamlessly if user pulls > 22px on Straight or Slip tool
+    if (dragBuildOrigin && !dragBuildOrigin.startedDrag && dist(dragBuildOrigin.screenX, dragBuildOrigin.screenY, e.clientX, e.clientY) > 22) {
+      dragBuildOrigin.startedDrag = true;
+      const startSnap = computeSmartSnap(dragBuildOrigin.worldX, dragBuildOrigin.worldY, elev, e.shiftKey);
+      const sElev = startSnap.node ? (startSnap.node.elevation || 0) : startSnap.seg ? Math.round(roadGraph.getSegmentElevationAt(startSnap.seg, startSnap.t)) : elev;
+      uiState.buildStart = { x: startSnap.x, y: startSnap.y, snap: startSnap, elevation: sElev };
+      updateBuildHint();
+    }
+
     uiState.snapPoint = computeSmartSnap(world.x, world.y, elev, e.shiftKey);
+    if (uiState.tool === 'slip' && uiState.buildStart) {
+      uiState.slipCtrl = computeSlipPreviewCtrl(uiState.buildStart, uiState.snapPoint || world);
+    }
 
     const nHit = roadGraph.findNearestNode(world.x, world.y, Math.max(10, 14 / camera.zoom));
     uiState.hoverNodeId = nHit ? nHit.id : null;
@@ -1558,6 +1781,12 @@ function initInput() {
       uiState.isPanning = false;
       uiState.panStartScreen = null;
       canvas.style.cursor = uiState.tool === 'pan' ? 'grab' : 'crosshair';
+      // Quick right-click tap (< 7px movement) cleanly finishes active road chain!
+      if (rightPanStart && dist(rightPanStart.x, rightPanStart.y, e.clientX, e.clientY) < 7 && uiState.buildStart) {
+        finishRoadChain();
+        showToast('Selesai membangun ruas jalan · Siap mulai jalan baru', 1300);
+      }
+      rightPanStart = null;
       return;
     }
 
@@ -1567,7 +1796,18 @@ function initInput() {
       return;
     }
 
-    if (uiState.pointerDownPos && dist(uiState.pointerDownPos.x, uiState.pointerDownPos.y, e.clientX, e.clientY) < 8) {
+    // Complete fluid drag-to-build on release!
+    if (dragBuildOrigin && dragBuildOrigin.startedDrag && uiState.buildStart) {
+      const world = camera.screenToWorld(e.clientX, e.clientY);
+      dragBuildOrigin = null;
+      uiState.pointerDownPos = null;
+      handleWorldClick(world.x, world.y, e.shiftKey);
+      if (uiState.buildStart) finishRoadChain();
+      return;
+    }
+    dragBuildOrigin = null;
+
+    if (uiState.pointerDownPos && dist(uiState.pointerDownPos.x, uiState.pointerDownPos.y, e.clientX, e.clientY) < 10) {
       const world = camera.screenToWorld(e.clientX, e.clientY);
       handleWorldClick(world.x, world.y, e.shiftKey);
     }
@@ -1577,13 +1817,9 @@ function initInput() {
   window.addEventListener('keydown', (e) => {
     if (!isInGame || document.activeElement === el.regionSearch) return;
     if (e.key === 'Escape') {
-      uiState.buildStart = null;
-      uiState.curveStage = 0;
-      uiState.curveCtrl = null;
-      uiState.snappedAngleDeg = null;
+      finishRoadChain();
       el.moreMenuPop.classList.add('hidden');
       clearSelection();
-      updateBuildHint();
     } else if (e.key === 'PageUp' || e.key === ']') {
       e.preventDefault();
       const next = Math.min(2, (uiState.buildConfig.elevation || 0) + 1);
@@ -1599,6 +1835,7 @@ function initInput() {
     } else if (e.key === '1') setTool('straight');
     else if (e.key === '2') setTool('curve');
     else if (e.key === '3') setTool('roundabout');
+    else if (e.key === '4') setTool('slip');
     else if (e.key.toLowerCase() === 'u') setTool('upgrade');
     else if (e.key.toLowerCase() === 'k') {
       uiState.parallelMode = !uiState.parallelMode;

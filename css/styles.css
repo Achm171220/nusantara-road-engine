@@ -1365,6 +1365,18 @@ select:focus {
   color: var(--accent);
 }
 
+.sub-pill-btn.finish-road-btn {
+  background: linear-gradient(135deg, #e8a71a, #cf890c);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 3px 10px rgba(207, 137, 12, 0.32);
+}
+
+.sub-pill-btn.finish-road-btn:hover {
+  background: linear-gradient(135deg, #f2b426, #d99210);
+  color: #ffffff;
+}
+
 .dock-main-card {
   pointer-events: auto;
   display: flex;
