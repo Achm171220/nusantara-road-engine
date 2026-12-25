@@ -362,9 +362,11 @@ export class TrafficSimulation {
         // Cars, angkots, buses, and trucks stop cleanly behind the rear white line of the Red RHK Box!
         const rhkStopBack = hasRhk && v.type !== 'motorcycle' ? 4.6 : 0.25;
         const distToStop = triggerS - rhkStopBack - v.s - spec.length * 0.5;
-        // Belok Kiri Jalan Terus (Indonesia Left-Turn-On-Red): yield & proceed safely on red when turning left!
+        // Belok Kiri Jalan Terus (Indonesia Left-Turn-On-Red):
+        // ONLY vehicles positioned in the outermost LEFT lane (lanePos === 0) proceed smoothly on red!
         const canLeftTurnOnRed =
           sigColor === 'red' &&
+          lane.lanePos === 0 &&
           v.nextConnector.turnType === 'left' &&
           !v.nextConnector.isRoundaboutMerge &&
           junctionNode &&
@@ -487,6 +489,20 @@ export class TrafficSimulation {
         // Ignore opposing-lane vehicles moving completely in the opposite direction unless directly intersecting
         const headingDot = Math.cos(relAng);
         if (headingDot < -0.78 && !lane.isConnector && !(o.lane && o.lane.isConnector)) continue;
+        // Left-turn vehicles in leftmost lane (LTOR) glide smoothly past cars stopped on red in adjacent straight/right lanes
+        const isMyLeftTurn =
+          (lane.isConnector && lane.turnType === 'left') ||
+          (!lane.isConnector && lane.lanePos === 0 && v.nextConnector && v.nextConnector.turnType === 'left');
+        if (
+          isMyLeftTurn &&
+          o.speed < 0.4 &&
+          o.lane &&
+          !o.lane.isConnector &&
+          o.lane.segId === (lane.isConnector ? lane.inSegId : lane.segId) &&
+          o.lane.lanePos > 0
+        ) {
+          continue;
+        }
 
         const effOLong = o.spec.length * absCos + o.spec.width * absSin;
         const effOLat = o.spec.length * absSin + o.spec.width * absCos;
@@ -509,9 +525,89 @@ export class TrafficSimulation {
         }
       }
 
-      // Safe lane changing / overtaking on multi-lane roads when slowed by a leader
+      // Proactive Early Turn Pre-Positioning + Safe Overtaking on Multi-Lane Roads
       v.laneChangeCooldown -= dt;
+      let wantedTurn = null;
+      if (!lane.isConnector && !lane.isRoundabout && lane.laneCount >= 2 && lane.segTurnMap && lane.segTurnMap.size > 0) {
+        if (v.routeSegs && v.routeIdx < v.routeSegs.length - 1) {
+          if (v.routeSegs[v.routeIdx] !== lane.segId) {
+            const foundIdx = v.routeSegs.indexOf(lane.segId, v.routeIdx);
+            if (foundIdx >= 0) v.routeIdx = foundIdx;
+          }
+          const nextWantedSeg = v.routeSegs[v.routeIdx + 1];
+          if (nextWantedSeg) wantedTurn = lane.segTurnMap.get(nextWantedSeg) || null;
+        }
+      }
+
+      const executeFluidLaneChange = (targetNb, sideSign, cooldownSec = 2.0) => {
+        const oldPose = sampleLUT(lane.lut, v.s);
+        const newPose = sampleLUT(targetNb.lut, v.s);
+        v.laneChangeBlend = ((newPose.x - oldPose.x) * -newPose.ty + (newPose.y - oldPose.y) * newPose.tx) * -1;
+        v.lane = targetNb;
+        v.nextConnector = this._pickNextConnector(targetNb, v.s + 0.5, v);
+        v.signal = sideSign;
+        v.signalCooldown = 2.0;
+        v.laneChangeCooldown = cooldownSec;
+      };
+
+      const distToLaneEnd = lane.lut.length - v.s;
+      let didPrePosition = false;
       if (
+        !lane.isConnector &&
+        !lane.isRoundabout &&
+        lane.laneCount >= 2 &&
+        wantedTurn &&
+        v.s > 4 &&
+        distToLaneEnd > 10 &&
+        distToLaneEnd < 160
+      ) {
+        // 1. Turning LEFT -> move smoothly to outermost LEFT lane FAR before the intersection!
+        if (wantedTurn === 'left' && lane.lanePos > 0 && lane.leftNeighbor) {
+          const nb = lane.leftNeighbor;
+          if (!nb.busway || v.type === 'bus') {
+            v.signal = 'left';
+            if (v.laneChangeCooldown <= 0 && this._isLaneSafeForMerge(nb, v.s, spec.length + 4.8, laneMap)) {
+              executeFluidLaneChange(nb, 'left', 1.35);
+              didPrePosition = true;
+            } else if (distToLaneEnd < 44) {
+              // Gently ease speed to find a clean gap before the intersection
+              desiredSpeed = Math.min(desiredSpeed, 6.2);
+            }
+          }
+        }
+        // 2. Turning RIGHT -> move smoothly to innermost RIGHT lane well before the intersection!
+        else if (wantedTurn === 'right' && lane.lanePos < lane.laneCount - 1 && lane.rightNeighbor) {
+          const nb = lane.rightNeighbor;
+          if (!nb.busway || v.type === 'bus') {
+            v.signal = 'right';
+            if (v.laneChangeCooldown <= 0 && this._isLaneSafeForMerge(nb, v.s, spec.length + 4.8, laneMap)) {
+              executeFluidLaneChange(nb, 'right', 1.35);
+              didPrePosition = true;
+            } else if (distToLaneEnd < 44) {
+              desiredSpeed = Math.min(desiredSpeed, 6.2);
+            }
+          }
+        }
+        // 3. Going STRAIGHT while in a dedicated Left-Turn lane -> shift smoothly RIGHT to keep LTOR flowing!
+        else if (wantedTurn === 'straight' && lane.isDedicatedLeft && lane.rightNeighbor) {
+          const nb = lane.rightNeighbor;
+          if (!nb.busway || v.type === 'bus') {
+            v.signal = 'right';
+            if (v.laneChangeCooldown <= 0 && this._isLaneSafeForMerge(nb, v.s, spec.length + 4.8, laneMap)) {
+              executeFluidLaneChange(nb, 'right', 1.5);
+              didPrePosition = true;
+            }
+          }
+        }
+      }
+
+      // Normal overtaking when slowed by a leader (respecting upcoming turn lane discipline!)
+      const lockedInTurnLane =
+        (wantedTurn === 'left' && lane.lanePos === 0 && distToLaneEnd < 140) ||
+        (wantedTurn === 'right' && lane.lanePos === lane.laneCount - 1 && distToLaneEnd < 140);
+      if (
+        !didPrePosition &&
+        !lockedInTurnLane &&
         !lane.isConnector &&
         !mustStopForSignal &&
         !hardStop &&
@@ -520,20 +616,15 @@ export class TrafficSimulation {
         v.speed < desiredSpeed * 0.76 &&
         gap < 16 &&
         v.s > 8 &&
-        v.s < lane.lut.length - 14
+        v.s < lane.lut.length - 22
       ) {
         for (const nb of lane.neighborLanes) {
           if (nb.busway && v.type !== 'bus') continue;
+          // Don't overtake into a dedicated left-turn lane if going straight/right!
+          if (nb.isDedicatedLeft && wantedTurn !== 'left') continue;
           if (this._isLaneSafeForMerge(nb, v.s, spec.length + 6.5, laneMap)) {
-            const oldPose = sampleLUT(lane.lut, v.s);
-            const newPose = sampleLUT(nb.lut, v.s);
-            const sideSign = ((newPose.x - oldPose.x) * -oldPose.ty + (newPose.y - oldPose.y) * oldPose.tx) > 0 ? 'right' : 'left';
-            v.laneChangeBlend = ((newPose.x - oldPose.x) * -newPose.ty + (newPose.y - oldPose.y) * newPose.tx) * -1;
-            v.lane = nb;
-            v.nextConnector = this._pickNextConnector(nb, v.s + 0.5);
-            v.signal = sideSign;
-            v.signalCooldown = 1.6;
-            v.laneChangeCooldown = 3.2 + Math.random() * 2.5;
+            const sideSign = nb.lanePos < lane.lanePos ? 'left' : 'right';
+            executeFluidLaneChange(nb, sideSign, 3.2 + Math.random() * 2.5);
             break;
           }
         }
@@ -567,15 +658,19 @@ export class TrafficSimulation {
         if (v.signalCooldown <= 0 && !lane.isConnector) v.signal = 'none';
       } else if (lane.isConnector) {
         v.signal = lane.turnSignal;
-      } else if (v.nextConnector && v.nextConnector.turnSignal !== 'none' && lane.lut.length - v.s < 28) {
+      } else if (v.nextConnector && v.nextConnector.turnSignal !== 'none' && lane.lut.length - v.s < 32) {
         v.signal = v.nextConnector.turnSignal;
+      } else if (wantedTurn === 'left' && lane.lanePos > 0 && distToLaneEnd < 160) {
+        v.signal = 'left';
+      } else if (wantedTurn === 'right' && lane.lanePos < lane.laneCount - 1 && distToLaneEnd < 160) {
+        v.signal = 'right';
       } else {
         v.signal = 'none';
       }
 
-      // Smoothly decay visual lateral offset from lane change
+      // Smoothly decay visual lateral offset from lane change (fluid organic motion)
       if (Math.abs(v.laneChangeBlend) > 0.02) {
-        v.laneChangeBlend *= Math.exp(-5.5 * dt);
+        v.laneChangeBlend *= Math.exp(-4.2 * dt);
       } else {
         v.laneChangeBlend = 0;
       }

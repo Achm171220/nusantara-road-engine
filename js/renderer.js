@@ -1854,7 +1854,10 @@ export class GameRenderer {
       this._drawSegmentMarkings(ctx, roadGraph, seg, n0, n1, trimS, trimE, outerTrimS, outerTrimE);
     }
 
-    // PASS 5: Unified Bend & Junction Markings (curved edge/lane lines, Yellow Box, Zebra/Stop, Roundabout Yield)
+    // PASS 5: Unified Bend & Junction Markings (curved edge/lane lines, Yellow Box, Zebra/Stop, Jakarta Roundabouts)
+    if (elevation === 0) {
+      this._drawJakartaRoundaboutMarkings(ctx, roadGraph);
+    }
     for (const bInfo of bendInfos) {
       this._drawBendMarkings(ctx, bInfo, elevation);
     }
@@ -1863,10 +1866,12 @@ export class GameRenderer {
       this._drawJunctionEdgeCurves(ctx, jInfo);
 
       if (jInfo.isRoundaboutNode) {
-        // Draw clean dashed Give Way / Yield line on non-roundabout approach entries
+        // Jakarta-style dotted lane-guiding arcs smoothly stitching approach lanes into 1/2/3-lane ring
+        this._drawRoundaboutMouthGuidingArcs(ctx, roadGraph, jInfo);
+        // Double dashed Give Way line, yield triangles & curved teardrop chevron splitter island
         for (const arm of jInfo.arms) {
           if (arm.isRoundabout) continue;
-          this._drawYieldLineAtRoundabout(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 0.6);
+          this._drawYieldLineAtRoundabout(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 0.55);
         }
         continue;
       }
@@ -1879,6 +1884,159 @@ export class GameRenderer {
         this._drawZebraAtNode(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 1.8, jInfo.isSignalized);
       }
     }
+    ctx.restore();
+  }
+
+  /**
+   * Authentic Jakarta-style Roundabout Ring Markings (Bundaran HI / Bundaran Senayan):
+   * - Seamless 360° solid yellow inner boundary line next to black-and-white kanstin
+   * - Seamless 360° concentric dashed white lane dividers for 1, 2, 3, and 4 lanes (ZERO seam breaks!)
+   * - Curved circulating directional arrows (outer lane shows circulating + left-exit arrow)
+   */
+  _drawJakartaRoundaboutMarkings(ctx, roadGraph) {
+    if (!roadGraph.roundabouts || roadGraph.roundabouts.length === 0) return;
+    ctx.save();
+    for (const rb of roadGraph.roundabouts) {
+      const lanes = Math.max(1, Math.min(4, rb.lanes || 2));
+      const halfC = (lanes * LANE_WIDTH) * 0.5;
+      const rInner = rb.radius - halfC;
+
+      // 1. Continuous 360° solid yellow inner boundary line (Garis Tepi Dalam Kuning khas Bundaran Jakarta)
+      ctx.beginPath();
+      ctx.arc(rb.cx, rb.cy, rInner + 0.14, 0, Math.PI * 2);
+      ctx.strokeStyle = '#f2c14e';
+      ctx.lineWidth = 0.38;
+      ctx.setLineDash([]);
+      ctx.stroke();
+
+      // 2. Continuous 360° concentric dashed white lane dividers (2-lane = 1 divider, 3-lane = 2 dividers)
+      if (lanes >= 2) {
+        ctx.strokeStyle = 'rgba(248, 250, 248, 0.90)';
+        ctx.lineWidth = 0.26;
+        ctx.setLineDash([3.6, 3.2]);
+        for (let k = 1; k < lanes; k++) {
+          const rDiv = rInner + k * LANE_WIDTH;
+          ctx.beginPath();
+          ctx.arc(rb.cx, rb.cy, rDiv, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
+      // 3. Subtle Jakarta curved clockwise circulating arrows in every lane (1, 2, 3+ lanes)
+      const arrowCount = Math.max(4, Math.min(8, Math.round((Math.PI * 2 * rb.radius) / 36)));
+      ctx.fillStyle = 'rgba(246, 249, 246, 0.70)';
+      for (let k = 0; k < lanes; k++) {
+        const rLane = rInner + (k + 0.5) * LANE_WIDTH;
+        const isOuterLane = k === lanes - 1;
+        for (let aIdx = 0; aIdx < arrowCount; aIdx++) {
+          const ang = (aIdx / arrowCount) * Math.PI * 2 + 0.35;
+          const ax = rb.cx + Math.cos(ang) * rLane;
+          const ay = rb.cy + Math.sin(ang) * rLane;
+          // Clockwise tangent in Canvas y-down coords is (-sin(ang), cos(ang)) -> angle = ang + PI/2
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(ang + Math.PI * 0.5);
+          // Main forward circulating arrow shaft
+          ctx.beginPath();
+          ctx.moveTo(1.85, 0);
+          ctx.lineTo(0.45, -0.62);
+          ctx.lineTo(0.45, -0.24);
+          ctx.lineTo(-1.35, -0.24);
+          ctx.lineTo(-1.35, 0.24);
+          ctx.lineTo(0.45, 0.24);
+          ctx.lineTo(0.45, 0.62);
+          ctx.closePath();
+          ctx.fill();
+          // Outermost lane also shows subtle left-exit branch (toward -y = outward from center!)
+          if (isOuterLane && lanes >= 2) {
+            ctx.beginPath();
+            ctx.moveTo(0.1, -0.18);
+            ctx.lineTo(0.85, -1.02);
+            ctx.lineTo(0.35, -1.02);
+            ctx.lineTo(-0.25, -0.22);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Jakarta-style dotted lane-guiding arcs (Marka Pengarah Bundaran) that seamlessly stitch
+   * 1, 2, or 3+ lane approach roads into the roundabout's 1, 2, or 3 concentric ring lanes.
+   */
+  _drawRoundaboutMouthGuidingArcs(ctx, roadGraph, jInfo) {
+    const { node, arms } = jInfo;
+    const rb = roadGraph.roundabouts.find((r) => r.id === node.roundaboutId);
+    if (!rb) return;
+
+    const rbLanes = Math.max(1, Math.min(4, rb.lanes || 2));
+    const rbHalfC = (rbLanes * LANE_WIDTH) * 0.5;
+    const rInner = rb.radius - rbHalfC;
+    const rOuter = rb.radius + rbHalfC;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(248, 250, 248, 0.72)';
+    ctx.lineWidth = 0.26;
+    ctx.setLineDash([1.35, 1.35]);
+
+    for (const arm of arms) {
+      if (arm.isRoundabout) continue;
+      const seg = arm.seg;
+      const spec = computeRoadGeometrySpec(seg);
+      const flip = arm.isStart ? 1 : -1;
+      const baseAng = Math.atan2(node.y - rb.cy, node.x - rb.cx);
+
+      // 1. Subtle continuation arc along the outer rim across the approach mouth (guides circulating outer-lane drivers!)
+      const mouthHalfAng = Math.min(0.42, (arm.halfC + 2.5) / Math.max(12, rOuter));
+      ctx.beginPath();
+      ctx.arc(rb.cx, rb.cy, rOuter, baseAng - mouthHalfAng, baseAng + mouthHalfAng);
+      ctx.stroke();
+
+      // 2. Dotted guiding curves connecting internal approach lane dividers smoothly into concentric ring dividers
+      if (rbLanes >= 2 && spec.laneOffsets.length >= 2) {
+        const inLanes = spec.laneOffsets.filter((l) => (arm.isStart ? l.dir === -1 : l.dir === 1));
+        const outLanes = spec.laneOffsets.filter((l) => (arm.isStart ? l.dir === 1 : l.dir === -1));
+
+        const drawGuideSweep = (laneGroup, isEntry) => {
+          if (laneGroup.length < 2) return;
+          const sorted = [...laneGroup].sort((a, b) => a.offset * flip - b.offset * flip);
+          for (let i = 0; i < sorted.length - 1; i++) {
+            const divOff = ((sorted[i].offset + sorted[i + 1].offset) * 0.5) * flip;
+            const pStart = {
+              x: node.x + arm.dir.x * (arm.setback + 0.2) + arm.norm.x * divOff,
+              y: node.y + arm.dir.y * (arm.setback + 0.2) + arm.norm.y * divOff,
+            };
+            const frac = (i + 1) / sorted.length;
+            const targetRingIdx = Math.max(1, Math.min(rbLanes - 1, Math.round(frac * rbLanes)));
+            const rTarget = rInner + targetRingIdx * LANE_WIDTH;
+            // Entry sweeps clockwise (+ang); Exit sweeps counter-clockwise (-ang)
+            const sweepAng = baseAng + (isEntry ? 1 : -1) * Math.min(0.48, (arm.setback * 0.85) / Math.max(12, rTarget));
+            const pEnd = {
+              x: rb.cx + Math.cos(sweepAng) * rTarget,
+              y: rb.cy + Math.sin(sweepAng) * rTarget,
+            };
+            const ctrl = {
+              x: (pStart.x + pEnd.x) * 0.5 - arm.dir.x * 2.2,
+              y: (pStart.y + pEnd.y) * 0.5 - arm.dir.y * 2.2,
+            };
+            ctx.beginPath();
+            ctx.moveTo(pStart.x, pStart.y);
+            ctx.quadraticCurveTo(ctrl.x, ctrl.y, pEnd.x, pEnd.y);
+            ctx.stroke();
+          }
+        };
+
+        drawGuideSweep(inLanes, true);
+        drawGuideSweep(outLanes, false);
+      }
+    }
+
+    ctx.setLineDash([]);
     ctx.restore();
   }
 
@@ -1902,28 +2060,30 @@ export class GameRenderer {
     ctx.translate(p.x, p.y);
     ctx.rotate(outAngle); // +x points away from roundabout, -x points into roundabout
 
-    // 1. Dashed white Give Way line + iconic Jakarta white triangular yield teeth (for 2-way & 1-way ENTRY / Ramp-in)
+    // 1. Jakarta Double-Dashed White Give Way Line (Garis Beri Jalan Ganda) + crisp yield triangles
     if (inLanes.length > 0) {
       const yMin = Math.min(...inLanes.map((l) => l.offset * flip - l.width * 0.45));
       const yMax = Math.max(...inLanes.map((l) => l.offset * flip + l.width * 0.45));
 
-      ctx.strokeStyle = 'rgba(250, 252, 250, 0.94)';
-      ctx.lineWidth = 0.6;
-      ctx.setLineDash([1.05, 0.85]);
+      ctx.strokeStyle = 'rgba(250, 252, 250, 0.95)';
+      ctx.lineWidth = 0.46;
+      ctx.setLineDash([0.95, 0.75]);
       ctx.beginPath();
-      ctx.moveTo(0.2, yMin);
-      ctx.lineTo(0.2, yMax);
+      ctx.moveTo(0.15, yMin);
+      ctx.lineTo(0.15, yMax);
+      ctx.moveTo(0.95, yMin);
+      ctx.lineTo(0.95, yMax);
       ctx.stroke();
       ctx.setLineDash([]);
 
       // White Give Way triangles pointing toward incoming drivers (+x)
-      ctx.fillStyle = 'rgba(250, 252, 250, 0.92)';
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.94)';
       for (const l of inLanes) {
         const ly = l.offset * flip;
         ctx.beginPath();
-        ctx.moveTo(2.4, ly);
-        ctx.lineTo(1.1, ly - 0.68);
-        ctx.lineTo(1.1, ly + 0.68);
+        ctx.moveTo(3.15, ly);
+        ctx.lineTo(1.75, ly - 0.72);
+        ctx.lineTo(1.75, ly + 0.72);
         ctx.closePath();
         ctx.fill();
       }
@@ -1931,20 +2091,20 @@ export class GameRenderer {
 
     // 2. Exit-only 1-way / Ramp-out directional flow arrows (no Give Way line!)
     if (outLanes.length > 0 && inLanes.length === 0) {
-      ctx.fillStyle = 'rgba(250, 252, 250, 0.84)';
+      ctx.fillStyle = 'rgba(250, 252, 250, 0.86)';
       for (const l of outLanes) {
         const ly = l.offset * flip;
         ctx.beginPath();
-        ctx.moveTo(3.2, ly);
-        ctx.lineTo(1.0, ly - 0.82);
-        ctx.lineTo(1.5, ly);
-        ctx.lineTo(1.0, ly + 0.82);
+        ctx.moveTo(3.3, ly);
+        ctx.lineTo(1.1, ly - 0.82);
+        ctx.lineTo(1.55, ly);
+        ctx.lineTo(1.1, ly + 0.82);
         ctx.closePath();
         ctx.fill();
       }
     }
 
-    // 3. Jakarta painted white chevron splitter island (pulau pengarah / marka serong) on 2-way roads
+    // 3. Iconic Jakarta Curved Teardrop Chevron Splitter Island (Pulau Pengarah / Marka Serong)
     if (inLanes.length > 0 && outLanes.length > 0) {
       const inYs = inLanes.map((l) => l.offset * flip);
       const outYs = outLanes.map((l) => l.offset * flip);
@@ -1952,16 +2112,17 @@ export class GameRenderer {
         spec.hasMedian && spec.medianOffset !== null
           ? spec.medianOffset * flip
           : ((Math.min(...inYs) + Math.max(...outYs)) * 0.5 + (Math.max(...inYs) + Math.min(...outYs)) * 0.5) * 0.5;
-      const halfBase = spec.hasMedian ? Math.max(1.25, spec.medianW * 0.65) : Math.min(1.25, 0.72 + spec.carriagewayW * 0.03);
-      const tipX = spec.hasMedian ? 5.2 : 4.2;
+      const halfBase = spec.hasMedian ? Math.max(1.45, spec.medianW * 0.72) : Math.min(1.45, 0.85 + spec.carriagewayW * 0.035);
+      const tipX = spec.hasMedian ? 6.2 : 5.0;
 
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(-0.5, splitY - halfBase);
-      ctx.lineTo(-0.5, splitY + halfBase);
-      ctx.lineTo(tipX, splitY);
+      ctx.moveTo(-0.7, splitY - halfBase);
+      ctx.quadraticCurveTo(-1.35, splitY, -0.7, splitY + halfBase);
+      ctx.quadraticCurveTo(tipX * 0.45, splitY + halfBase * 0.55, tipX, splitY);
+      ctx.quadraticCurveTo(tipX * 0.45, splitY - halfBase * 0.55, -0.7, splitY - halfBase);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(250, 252, 250, 0.22)';
+      ctx.fillStyle = 'rgba(24, 28, 32, 0.34)';
       ctx.fill();
 
       // Subtle diagonal chevron stripes inside splitter island
@@ -2197,16 +2358,16 @@ export class GameRenderer {
     };
 
     // Outer solid lines (for clockwise roundabouts, -edgeOff is the outer rim -> trim cleanly at connected road mouths!)
+    // Inner yellow edge, concentric dashed dividers & curved arrows are drawn seamlessly in _drawJakartaRoundaboutMarkings!
     const edgeOff = spec.carriagewayW * 0.5;
-    if (seg.isRoundabout && (outerTrimStartMeters > 0 || outerTrimEndMeters > 0)) {
-      const oStart = Math.min(0.45, outerTrimStartMeters / approxLen);
-      const oEnd = Math.max(oStart, 1 - Math.min(0.45, outerTrimEndMeters / approxLen));
-      drawOffsetCurve(-edgeOff, preset.edgeColor, 0.35, [], oStart, oEnd);
-      drawOffsetCurve(edgeOff, preset.edgeColor, 0.35, [], 0, 1);
-    } else {
-      drawOffsetCurve(-edgeOff, preset.edgeColor, 0.35);
-      drawOffsetCurve(edgeOff, preset.edgeColor, 0.35);
+    if (seg.isRoundabout) {
+      const oStart = outerTrimStartMeters > 0 ? Math.min(0.45, outerTrimStartMeters / approxLen) : 0;
+      const oEnd = outerTrimEndMeters > 0 ? Math.max(oStart, 1 - Math.min(0.45, outerTrimEndMeters / approxLen)) : 1;
+      drawOffsetCurve(-edgeOff, preset.edgeColor, 0.36, [], oStart, oEnd);
+      return;
     }
+    drawOffsetCurve(-edgeOff, preset.edgeColor, 0.35);
+    drawOffsetCurve(edgeOff, preset.edgeColor, 0.35);
 
     // Guardrail / barrier visual on edges
     if (seg.barrier) {
@@ -2357,17 +2518,22 @@ export class GameRenderer {
         }
       }
 
-      // Crisp Indonesian approach lane turn arrows right behind the RHK (or stop line)
+      // Crisp Indonesian approach lane turn arrows right behind the RHK (matching strict lane-turn discipline!)
       const arrowX = canDrawRhk ? 9.4 : 5.2;
       if (segLen > distFromCenter + arrowX + 3.2) {
         const at = node.allowedTurns || { left: true, straight: true, right: true };
-        ctx.fillStyle = 'rgba(246, 249, 246, 0.78)';
-        for (let i = 0; i < inLanes.length; i++) {
-          const ly = inLanes[i].offset * flip;
+        // Sort incoming lanes outer-to-inner (+y outermost left -> -y innermost right)
+        const sortedIn = [...inLanes].sort((a, b) => b.offset * flip - a.offset * flip);
+        ctx.fillStyle = 'rgba(246, 249, 246, 0.80)';
+        for (let i = 0; i < sortedIn.length; i++) {
+          const ly = sortedIn[i].offset * flip;
+          const isLeftmost = i === 0;
+          const isRightmost = i === sortedIn.length - 1;
+          const isDedicatedLeftArrow = sortedIn.length >= 3 && isLeftmost && at.left !== false;
           ctx.save();
           ctx.translate(arrowX, ly);
-          // Straight shaft pointing into intersection (-x)
-          if (at.straight !== false || (!at.left && !at.right)) {
+          // Straight shaft pointing into intersection (-x) unless dedicated left-turn lane on 3+ lanes
+          if (!isDedicatedLeftArrow && (at.straight !== false || (!at.left && !at.right))) {
             ctx.beginPath();
             ctx.moveTo(-1.4, 0);
             ctx.lineTo(-0.2, -0.58);
@@ -2379,18 +2545,34 @@ export class GameRenderer {
             ctx.closePath();
             ctx.fill();
           }
-          // Subtle left-turn branch on outermost left lane (+y in local coords)
-          if (at.left !== false && (i === 0 || inLanes.length === 1)) {
-            ctx.beginPath();
-            ctx.moveTo(-0.1, 0.15);
-            ctx.lineTo(-0.7, 0.95);
-            ctx.lineTo(-0.25, 0.95);
-            ctx.lineTo(0.25, 0.25);
-            ctx.closePath();
-            ctx.fill();
+          // Left-turn arrow on outermost left lane (+y in local coords)
+          if (at.left !== false && (isLeftmost || sortedIn.length === 1)) {
+            if (isDedicatedLeftArrow) {
+              // Dedicated crisp bent left-turn arrow (Lajur Khusus Belok Kiri Langsung)
+              ctx.beginPath();
+              ctx.moveTo(1.15, -0.18);
+              ctx.lineTo(0.05, -0.18);
+              ctx.lineTo(-0.45, 0.55);
+              ctx.lineTo(-0.95, 0.45);
+              ctx.lineTo(-0.45, 1.15);
+              ctx.lineTo(0.18, 0.62);
+              ctx.lineTo(-0.15, 0.58);
+              ctx.lineTo(0.28, 0.18);
+              ctx.lineTo(1.15, 0.18);
+              ctx.closePath();
+              ctx.fill();
+            } else {
+              ctx.beginPath();
+              ctx.moveTo(-0.1, 0.15);
+              ctx.lineTo(-0.7, 0.95);
+              ctx.lineTo(-0.25, 0.95);
+              ctx.lineTo(0.25, 0.25);
+              ctx.closePath();
+              ctx.fill();
+            }
           }
-          // Subtle right-turn branch on innermost right lane (-y in local coords)
-          if (at.right !== false && (i === inLanes.length - 1 || inLanes.length === 1)) {
+          // Right-turn branch on innermost right lane (-y in local coords)
+          if (at.right !== false && (isRightmost || sortedIn.length === 1)) {
             ctx.beginPath();
             ctx.moveTo(-0.1, -0.15);
             ctx.lineTo(-0.7, -0.95);

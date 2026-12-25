@@ -156,6 +156,12 @@ export class LaneGraph {
           lut,
           outgoingConnectors: [],
           neighborLanes: [], // parallel same-direction lanes for safe lane changing
+          lanePos: 0, // 0 = outermost LEFT kerbside lane, laneCount-1 = innermost RIGHT lane
+          laneCount: 1,
+          leftNeighbor: null,
+          rightNeighbor: null,
+          segTurnMap: new Map(), // outSegId -> 'left' | 'straight' | 'right' at toNode
+          isDedicatedLeft: false,
           isRoundabout: Boolean(seg.isRoundabout),
           roundaboutId: seg.roundaboutId || null,
         };
@@ -180,12 +186,17 @@ export class LaneGraph {
         }
       }
 
-      // Wire parallel lane neighbors for safe overtaking/lane changes
+      // Sort each direction outer-to-inner (0 = leftmost kerbside -> N-1 = rightmost median)
+      // and wire exact directional neighbors for proactive turn pre-positioning & overtaking
       for (const group of [segGroup.fwd, segGroup.rev]) {
+        group.sort((a, b) => (a.dir >= 0 ? a.laneIndex - b.laneIndex : b.laneIndex - a.laneIndex));
         for (let i = 0; i < group.length; i++) {
-          for (let j = 0; j < group.length; j++) {
-            if (Math.abs(i - j) === 1) group[i].neighborLanes.push(group[j]);
-          }
+          group[i].lanePos = i;
+          group[i].laneCount = group.length;
+          group[i].leftNeighbor = i > 0 ? group[i - 1] : null;
+          group[i].rightNeighbor = i < group.length - 1 ? group[i + 1] : null;
+          if (group[i].leftNeighbor) group[i].neighborLanes.push(group[i].leftNeighbor);
+          if (group[i].rightNeighbor) group[i].neighborLanes.push(group[i].rightNeighbor);
         }
       }
 
@@ -194,6 +205,7 @@ export class LaneGraph {
 
     // 2. Build smooth Cubic Bezier connectors inside every node with degree >= 2
     for (const node of roadGraph.nodes.values()) {
+      if (roadGraph.getNodeDegree(node.id) < 2) continue;
       const incoming = this.nodeIncoming.get(node.id) || [];
       const outgoing = this.nodeOutgoing.get(node.id) || [];
       if (incoming.length === 0 || outgoing.length === 0) continue;
@@ -258,9 +270,45 @@ export class LaneGraph {
             }
           }
         } else {
-          // Standard intersection / bend: match parallel lanes cleanly per target arm
+          // Standard intersection / bend: classify every outgoing arm's turn direction first
+          const turnByOutSeg = new Map();
+          let hasLeftArm = false;
+          let hasStraightArm = false;
+          const refEnd = sampleLUT(inLane.lut, inLane.lut.length);
           for (const [outSegId, outGroup] of outBySeg.entries()) {
-            if (outSegId === inLane.segId) continue;
+            if (outSegId === inLane.segId || outGroup.length === 0) continue;
+            const refStart = sampleLUT(outGroup[0].lut, 0);
+            const tAng = angleDiff(refEnd.angle, refStart.angle);
+            const tt = tAng < -0.38 ? 'left' : tAng > 0.38 ? 'right' : 'straight';
+            turnByOutSeg.set(outSegId, tt);
+            inLane.segTurnMap.set(outSegId, tt);
+            if (tt === 'left') hasLeftArm = true;
+            if (tt === 'straight') hasStraightArm = true;
+          }
+
+          const isMultiArmJunction = turnByOutSeg.size >= 2;
+          const isDedicatedLeft = isMultiArmJunction && inGroup.length >= 3 && inPos === 0 && hasLeftArm && hasStraightArm;
+          inLane.isDedicatedLeft = isDedicatedLeft;
+
+          for (const [outSegId, outGroup] of outBySeg.entries()) {
+            if (outSegId === inLane.segId || outGroup.length === 0) continue;
+            const tt = turnByOutSeg.get(outSegId) || 'straight';
+
+            if (isMultiArmJunction && inGroup.length >= 2) {
+              if (tt === 'left') {
+                // Belok Kiri Langsung: ONLY from outermost LEFT lane (inPos === 0) -> outermost LEFT target lane!
+                if (inPos === 0) targets.push(outGroup[0]);
+                continue;
+              }
+              if (tt === 'right') {
+                // Belok Kanan: ONLY from innermost RIGHT lane -> innermost RIGHT target lane!
+                if (inPos === inGroup.length - 1) targets.push(outGroup[outGroup.length - 1]);
+                continue;
+              }
+              // Straight: reserve leftmost lane exclusively for smooth Left Turn when 3+ lanes & left arm exists
+              if (isDedicatedLeft) continue;
+            }
+
             if (outGroup.length === 1) {
               targets.push(outGroup[0]);
             } else {
@@ -268,8 +316,17 @@ export class LaneGraph {
               targets.push(outGroup[targetIdx]);
             }
           }
+
+          // Safety fallback so no lane is ever stranded without an exit
           if (targets.length === 0) {
-            targets = outgoing.filter((o) => o.id !== inLane.id);
+            for (const [outSegId, outGroup] of outBySeg.entries()) {
+              if (outSegId === inLane.segId || outGroup.length === 0) continue;
+              const targetIdx = Math.min(outGroup.length - 1, Math.round(inFrac * (outGroup.length - 1)));
+              targets.push(outGroup[targetIdx]);
+            }
+            if (targets.length === 0) {
+              targets = outgoing.filter((o) => o.id !== inLane.id);
+            }
           }
         }
 
