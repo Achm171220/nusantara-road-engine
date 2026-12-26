@@ -217,6 +217,92 @@ export function computeJunctionArmSetbacks(roadGraph, node, connected) {
 }
 
 /**
+ * Shared Bottleneck / Width-Transition Geometry Helper for degree-2 nodes where two
+ * road segments of different lane counts, widths, or median types meet (e.g. 6 -> 4, 6 -> 2, 2 -> 6).
+ * Used identically by LaneGraph (smooth S-curve merge/fan-out connectors) and GameRenderer
+ * (tapered asphalt funnel, curb lines, chevron gore hatching, and merge arrows).
+ */
+export function computeBottleneckTransition(roadGraph, node, connected) {
+  if (!connected || connected.length !== 2 || node.roundaboutId) return null;
+  const sA = connected[0];
+  const sB = connected[1];
+  if (sA.isSlipRoad || sB.isSlipRoad) return null;
+  const n0a = roadGraph.nodes.get(sA.n0);
+  const n1a = roadGraph.nodes.get(sA.n1);
+  const n0b = roadGraph.nodes.get(sB.n0);
+  const n1b = roadGraph.nodes.get(sB.n1);
+  if (!n0a || !n1a || !n0b || !n1b) return null;
+
+  const isStartA = sA.n0 === node.id;
+  const isStartB = sB.n0 === node.id;
+  const tanA0 = quadTangent(n0a, sA.ctrl, n1a, isStartA ? 0.02 : 0.98);
+  const tanB0 = quadTangent(n0b, sB.ctrl, n1b, isStartB ? 0.02 : 0.98);
+  const dirA0 = isStartA ? tanA0 : { x: -tanA0.x, y: -tanA0.y };
+  const dirB0 = isStartB ? tanB0 : { x: -tanB0.x, y: -tanB0.y };
+  const dot = Math.max(-1, Math.min(1, dirA0.x * dirB0.x + dirA0.y * dirB0.y));
+  const theta = Math.acos(dot);
+
+  const spA = computeRoadGeometrySpec(sA);
+  const spB = computeRoadGeometrySpec(sB);
+  const lenA = Math.max(1, dist(n0a.x, n0a.y, n1a.x, n1a.y));
+  const lenB = Math.max(1, dist(n0b.x, n0b.y, n1b.x, n1b.y));
+
+  const widthDiff = Math.abs(spA.pavedW - spB.pavedW);
+  const laneDiff = Math.abs(spA.lanes - spB.lanes);
+  const medianDiff = spA.hasMedian !== spB.hasMedian;
+  const isBottleneck = widthDiff >= 0.85 || laneDiff >= 1 || medianDiff;
+  const isStraight = theta > Math.PI - 0.14;
+
+  if (!isBottleneck && theta > Math.PI - 0.08) return null;
+
+  const maxHalfP = Math.max(spA.pavedW, spB.pavedW) * 0.5;
+  const maxHalfT = Math.max(spA.totalW, spB.totalW) * 0.5;
+
+  let bendDesired = 0;
+  if (theta <= Math.PI - 0.08) {
+    const halfTheta = Math.max(0.28, theta * 0.5);
+    const minInner = maxHalfT / Math.tan(halfTheta);
+    bendDesired = Math.max(maxHalfP * 1.45 + 3.2, minInner + maxHalfP * 0.45 + 1.8);
+  }
+
+  let taperDesired = 0;
+  if (isBottleneck) {
+    // Realistic highway bottleneck funnel length proportional to lane & width difference
+    taperDesired = Math.min(28, Math.max(10.5, widthDiff * 1.55 + laneDiff * 2.4 + (medianDiff ? 3.5 : 0)));
+  }
+
+  const desiredBase = Math.max(bendDesired, taperDesired);
+  // Allocate slightly more taper length on the wider arm so narrowing feels natural & gradual
+  const aIsWider = spA.pavedW > spB.pavedW + 0.2 || (Math.abs(spA.pavedW - spB.pavedW) <= 0.2 && spA.lanes > spB.lanes);
+  const bIsWider = spB.pavedW > spA.pavedW + 0.2 || (Math.abs(spA.pavedW - spB.pavedW) <= 0.2 && spB.lanes > spA.lanes);
+  const desiredA = isBottleneck && isStraight ? desiredBase * (aIsWider ? 1.18 : bIsWider ? 0.82 : 1.0) : desiredBase;
+  const desiredB = isBottleneck && isStraight ? desiredBase * (bIsWider ? 1.18 : aIsWider ? 0.82 : 1.0) : desiredBase;
+
+  const setbackA = Math.min(desiredA, lenA * 0.42);
+  const setbackB = Math.min(desiredB, lenB * 0.42);
+  if (setbackA < 1.5 || setbackB < 1.5) return null;
+
+  return {
+    isBottleneck,
+    isStraight,
+    theta,
+    sA,
+    sB,
+    spA,
+    spB,
+    lenA,
+    lenB,
+    setbackA,
+    setbackB,
+    setback: Math.max(setbackA, setbackB),
+    wideSegId: aIsWider ? sA.id : bIsWider ? sB.id : null,
+    narrowSegId: aIsWider ? sB.id : bIsWider ? sA.id : null,
+    widthDiff,
+    laneDiff,
+  };
+}
+
+/**
  * SINGLE SOURCE OF TRUTH for Engineered 1-Lane Slip Road Geometry (Highway Ramp Design):
  * Produces C1-continuous Cubic Bezier centerline, outer/inner curbs, 14m gradual diverge & merge
  * tapers, painted gore noses, and exact leftmost-lane-to-leftmost-lane vehicle trajectory.

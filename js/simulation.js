@@ -174,9 +174,31 @@ export class TrafficSimulation {
       }
     }
 
-    // Distribute evenly across all roundabout entry lanes; prefer straight/ring continuation slightly elsewhere
+    // Distribute evenly across all roundabout entry lanes or bottleneck expansion lanes!
     const allRbEntry = pool.every((c) => c.isRoundaboutEntry);
-    if (allRbEntry) {
+    const allBottleneckExpand = pool.length > 1 && pool.every((c) => c.isBottleneckExpand);
+    if (allRbEntry || allBottleneckExpand) {
+      if (allBottleneckExpand) {
+        // Prefer the least-crowded target lane near the expansion mouth so all widened lanes fill evenly!
+        let best = pool[0];
+        let bestScore = Infinity;
+        for (let i = 0; i < pool.length; i++) {
+          const c = pool[i];
+          let crowd = 0;
+          for (let j = 0; j < this.vehicles.length; j++) {
+            const o = this.vehicles[j];
+            if (o.lane && (o.lane.id === c.toLaneId || o.lane.id === c.id) && o.s < 32) {
+              crowd++;
+            }
+          }
+          const score = crowd + Math.random() * 0.65;
+          if (score < bestScore) {
+            bestScore = score;
+            best = c;
+          }
+        }
+        return best;
+      }
       return pool[Math.floor(Math.random() * pool.length)];
     }
     let totalW = 0;
@@ -409,9 +431,10 @@ export class TrafficSimulation {
         let exitBlocked = false;
 
         if (!signalBlocks && distToStop >= -0.8 && distToStop < 20) {
+          const isBottleneckConn = Boolean(v.nextConnector.isBottleneckMerge || v.nextConnector.isBottleneckExpand);
           // 1. Intersection cross-arm clearance check: only yield to vehicles from NON-GREEN (cross-phase) arms
           // so opposing green arms (e.g. North & South in same phase) launch and flow simultaneously!
-          if (!isSlipConn && !v.nextConnector.isRoundaboutMerge) {
+          if (!isSlipConn && !v.nextConnector.isRoundaboutMerge && !isBottleneckConn) {
             const nodeDemand = demandByNode.get(lane.toNode);
             if (nodeDemand && nodeDemand.boxInSegs.size > 0) {
               for (const activeSegId of nodeDemand.boxInSegs) {
@@ -457,7 +480,35 @@ export class TrafficSimulation {
             }
           }
 
-          // 3. Exact target merge-zone check around toStartS (prevents overlap on roundabout & slip road merges!)
+          // 2b. Bottleneck Zipper-Merge Yield: dropping outer lane(s) yield smoothly to continuing inner lane(s)
+          if (!boxConflict && v.nextConnector.isYieldingMerge) {
+            const nearbyFunnel = this.spatialGrid.queryRadius(v.x, v.y, 20);
+            for (let k = 0; k < nearbyFunnel.length; k++) {
+              const o = nearbyFunnel[k];
+              if (o === v || o.dead || !o.lane) continue;
+              if (o.lane.isConnector && o.lane.nodeId === lane.toNode && o.lane.toLaneId === v.nextConnector.toLaneId) {
+                if (o.s < o.lane.lut.length * 0.85) {
+                  boxConflict = true;
+                  break;
+                }
+              } else if (
+                !o.lane.isConnector &&
+                o.lane.segId === lane.segId &&
+                o.lane.dir === lane.dir &&
+                o.lane.lanePos > lane.lanePos &&
+                o.nextConnector &&
+                o.nextConnector.toLaneId === v.nextConnector.toLaneId
+              ) {
+                const oRem = o.lane.lut.length - o.s;
+                if (oRem < 11.5 && oRem <= distToStop + 2.5) {
+                  boxConflict = true;
+                  break;
+                }
+              }
+            }
+          }
+
+          // 3. Exact target merge-zone check around toStartS (prevents overlap on roundabout, slip & bottleneck merges!)
           if (!boxConflict) {
             const outLane = this.laneGraph.lanes.get(v.nextConnector.toLaneId);
             if (outLane) {
@@ -473,6 +524,9 @@ export class TrafficSimulation {
                       exitBlocked = true;
                       break;
                     }
+                  } else if (v.nextConnector.isYieldingMerge && o.s < spec.length + 7.0) {
+                    exitBlocked = true;
+                    break;
                   } else if (o.s < spec.length + 5.5 && o.speed < 2.8) {
                     exitBlocked = true;
                     break;

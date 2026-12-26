@@ -11,7 +11,7 @@ import {
   quadTangent,
   dist,
 } from './geometry.js';
-import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry } from './roadGraph.js';
+import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry, computeBottleneckTransition } from './roadGraph.js';
 import { computeIndependentSlipGeometry } from './slipRoads.js';
 
 export class LaneGraph {
@@ -95,33 +95,14 @@ export class LaneGraph {
           return Math.min(base, segLen * 0.42);
         }
 
-        // Degree-2 bend: compute exact angle between the two connected segments
+        // Degree-2 bend or bottleneck width/lane transition: use shared transition setback!
         const connected = roadGraph.getNodeSegments(nodeObj.id);
         if (connected.length === 2) {
-          const sA = connected[0];
-          const sB = connected[1];
-          const a0 = roadGraph.nodes.get(sA.n0);
-          const a1 = roadGraph.nodes.get(sA.n1);
-          const b0 = roadGraph.nodes.get(sB.n0);
-          const b1 = roadGraph.nodes.get(sB.n1);
-          if (a0 && a1 && b0 && b1) {
-            const stA = sA.n0 === nodeObj.id;
-            const stB = sB.n0 === nodeObj.id;
-            const tA = quadTangent(a0, sA.ctrl, a1, stA ? 0.02 : 0.98);
-            const tB = quadTangent(b0, sB.ctrl, b1, stB ? 0.02 : 0.98);
-            const dA = stA ? tA : { x: -tA.x, y: -tA.y };
-            const dB = stB ? tB : { x: -tB.x, y: -tB.y };
-            const dot = Math.max(-1, Math.min(1, dA.x * dB.x + dA.y * dB.y));
-            const theta = Math.acos(dot);
-            if (theta > Math.PI - 0.08) return 1.0; // Nearly straight continuation
-            const lenA = Math.max(1, dist(a0.x, a0.y, a1.x, a1.y));
-            const lenB = Math.max(1, dist(b0.x, b0.y, b1.x, b1.y));
-            const minLen = Math.min(lenA, lenB);
-            const halfTheta = Math.max(0.28, theta * 0.5);
-            const minInner = (spec.totalW * 0.5) / Math.tan(halfTheta);
-            const desired = Math.max(spec.pavedW * 0.72 + 2.8, minInner + spec.pavedW * 0.25 + 1.8);
-            return Math.min(desired, minLen * 0.36);
+          const trans = computeBottleneckTransition(roadGraph, nodeObj, connected);
+          if (trans) {
+            return seg.id === trans.sA.id ? trans.setbackA : trans.setbackB;
           }
+          return 1.0; // Nearly straight continuation of identical road specs
         }
         return Math.min(spec.carriagewayW * 0.38, 6.2);
       };
@@ -364,7 +345,29 @@ export class LaneGraph {
                 if (isDedicatedLeft) continue;
               }
 
-              if (outGroup.length === 1) {
+              if (!isMultiArmJunction && roadGraph.getNodeDegree(node.id) === 2 && inGroup.length !== outGroup.length) {
+                if (inGroup.length > outGroup.length) {
+                  // BOTTLENECK NARROWING (e.g. 6->4, 6->2, 4->2):
+                  // Align continuing lanes to the innermost (centerline/median) side;
+                  // outer LEFT kerbside dropping lane(s) zipper-merge smoothly inward into outGroup[0]!
+                  const dropped = inGroup.length - outGroup.length;
+                  const targetIdx = Math.max(0, inPos - dropped);
+                  targets.push(outGroup[targetIdx]);
+                } else {
+                  // BOTTLENECK WIDENING / EXPANSION (e.g. 2->4, 2->6, 4->6):
+                  // Innermost lanes stay aligned near centerline; outermost lane (inPos === 0)
+                  // fans out smoothly into ALL newly opened outer-left lanes so every lane is utilized!
+                  const extra = outGroup.length - inGroup.length;
+                  const primaryIdx = Math.min(outGroup.length - 1, inPos + extra);
+                  if (inPos === 0) {
+                    for (let ei = 0; ei <= primaryIdx; ei++) {
+                      targets.push(outGroup[ei]);
+                    }
+                  } else {
+                    targets.push(outGroup[primaryIdx]);
+                  }
+                }
+              } else if (outGroup.length === 1) {
                 targets.push(outGroup[0]);
               } else {
                 const targetIdx = Math.min(outGroup.length - 1, Math.round(inFrac * (outGroup.length - 1)));
@@ -386,6 +389,7 @@ export class LaneGraph {
           }
         }
 
+        const nodeDegForConn = roadGraph.getNodeDegree(node.id);
         for (const outLane of targets) {
           const isRbLink = inLane.isRoundabout && outLane.isRoundabout;
           const isRbEntry = Boolean(node.roundaboutId) && !inLane.isRoundabout && outLane.isRoundabout;
@@ -394,6 +398,19 @@ export class LaneGraph {
           const isSlipEntry = !inLane.isSlipRoad && outLane.isSlipRoad;
           const isSlipExit = inLane.isSlipRoad && !outLane.isSlipRoad;
           const isSlipMerge = isSlipEntry || isSlipExit;
+
+          const outGroupForTarget = outBySeg.get(outLane.segId) || [outLane];
+          const outPos = Math.max(0, outGroupForTarget.indexOf(outLane));
+          const isBottleneckNode =
+            !node.roundaboutId &&
+            !isSlipMerge &&
+            !node.isSlipNode &&
+            nodeDegForConn === 2 &&
+            inGroup.length !== outGroupForTarget.length;
+          const isBottleneckMerge = isBottleneckNode && inGroup.length > outGroupForTarget.length;
+          const isYieldingMerge = isBottleneckMerge && inPos < inGroup.length - outGroupForTarget.length;
+          const isBottleneckExpand = isBottleneckNode && inGroup.length < outGroupForTarget.length;
+          const isExpandFanOut = isBottleneckExpand && outPos < inPos + (outGroupForTarget.length - inGroup.length);
 
           // Compute exact start/end arc-length points so roundabout & slip-road entries/exits sweep smoothly
           // along the outermost left lane with 100% monotonic tangent continuity and ZERO kink!
@@ -432,6 +449,9 @@ export class LaneGraph {
             // Smooth highway S-taper cubic handles (pure tangential alignment along main road!)
             h0 = Math.min(d * 0.46, 8.5);
             h1 = Math.min(d * 0.46, 8.5);
+          } else if ((isBottleneckMerge || isBottleneckExpand) && Math.abs(angleDiff(endS.angle, startS.angle)) < 0.32) {
+            // Silky C1-continuous S-curve highway taper across the bottleneck funnel!
+            h0 = h1 = Math.min(Math.max(d * 0.45, 2.0), 22);
           } else if (isRbMerge) {
             // Project chord onto entry/exit tangents so Cubic Bezier stays strictly convex (zero S-dip!)
             const proj0 = Math.max(2.0, dx * endS.tx + dy * endS.ty);
@@ -476,6 +496,12 @@ export class LaneGraph {
           if (isRbExit) {
             turnSignal = 'left'; // Left indicator when exiting a clockwise Indonesian roundabout
             turnType = 'left';
+          } else if (isYieldingMerge) {
+            turnSignal = 'right'; // Blink right indicator while merging inward from dropping outer-left lane
+            turnType = 'straight';
+          } else if (isExpandFanOut) {
+            turnSignal = 'left'; // Blink left indicator while fanning out into newly opened outer-left lane
+            turnType = 'straight';
           } else if (!isRbLink && !isRbEntry) {
             if (turnAngle < -0.38) {
               turnSignal = 'left';
@@ -508,6 +534,9 @@ export class LaneGraph {
             isRoundaboutMerge: isRbMerge,
             isRoundaboutEntry: isRbEntry,
             isRoundaboutExit: isRbExit,
+            isBottleneckMerge,
+            isYieldingMerge,
+            isBottleneckExpand,
             fromTriggerS,
             toStartS,
             nodeId: node.id,
@@ -522,7 +551,17 @@ export class LaneGraph {
             speedLimitMS: Math.min(
               inLane.speedLimitMS,
               outLane.speedLimitMS,
-              isRbLink ? 10.5 : isRbMerge ? 9.8 : turnSignal === 'none' ? 16 : 9.2
+              isRbLink
+                ? 10.5
+                : isRbMerge
+                  ? 9.8
+                  : isYieldingMerge
+                    ? 10.5
+                    : isBottleneckMerge || isBottleneckExpand
+                      ? 13.5
+                      : turnSignal === 'none'
+                        ? 16
+                        : 9.2
             ),
             turnSignal,
             turnType,

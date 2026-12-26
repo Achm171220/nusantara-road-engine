@@ -9,7 +9,7 @@
 
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
 import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon } from './geometry.js';
-import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry } from './roadGraph.js';
+import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry, computeBottleneckTransition } from './roadGraph.js';
 import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING } from './slipRoads.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
 import { ZONE_TYPES, DENSITY_LEVELS, makeRectPolygon } from './zoning.js';
@@ -2020,8 +2020,11 @@ export class GameRenderer {
 
   _buildBendInfo(roadGraph, node, connected, elevation) {
     if (connected.length !== 2) return null;
-    const s0 = connected[0];
-    const s1 = connected[1];
+    const trans = computeBottleneckTransition(roadGraph, node, connected);
+    if (!trans) return null;
+
+    const s0 = trans.sA;
+    const s1 = trans.sB;
     const n0a = roadGraph.nodes.get(s0.n0);
     const n1a = roadGraph.nodes.get(s0.n1);
     const n0b = roadGraph.nodes.get(s1.n0);
@@ -2030,30 +2033,9 @@ export class GameRenderer {
 
     const isStartA = s0.n0 === node.id;
     const isStartB = s1.n0 === node.id;
-    const tanA0 = quadTangent(n0a, s0.ctrl, n1a, isStartA ? 0.02 : 0.98);
-    const tanB0 = quadTangent(n0b, s1.ctrl, n1b, isStartB ? 0.02 : 0.98);
-    const dirA0 = isStartA ? tanA0 : { x: -tanA0.x, y: -tanA0.y };
-    const dirB0 = isStartB ? tanB0 : { x: -tanB0.x, y: -tanB0.y };
-    const dot = Math.max(-1, Math.min(1, dirA0.x * dirB0.x + dirA0.y * dirB0.y));
-    const theta = Math.acos(dot);
-    if (theta > Math.PI - 0.08) return null; // Nearly straight continuation
 
-    const spA = computeRoadGeometrySpec(s0);
-    const spB = computeRoadGeometrySpec(s1);
-    const lenA = Math.max(1, dist(n0a.x, n0a.y, n1a.x, n1a.y));
-    const lenB = Math.max(1, dist(n0b.x, n0b.y, n1b.x, n1b.y));
-    const minLen = Math.min(lenA, lenB);
-
-    const maxHalfP = Math.max(spA.pavedW, spB.pavedW) * 0.5;
-    const maxHalfT = Math.max(spA.totalW, spB.totalW) * 0.5;
-    const halfTheta = Math.max(0.28, theta * 0.5);
-    const minInnerSetback = maxHalfT / Math.tan(halfTheta);
-    const desiredSetback = Math.max(maxHalfP * 1.45 + 3.2, minInnerSetback + maxHalfP * 0.45 + 1.8);
-    const setback = Math.min(desiredSetback, minLen * 0.38);
-    if (setback < 1.5) return null;
-
-    const makeArm = (seg, n0, n1, isStart, spec, approxLen) => {
-      const tTrim = Math.min(0.38, setback / approxLen);
+    const makeArm = (seg, n0, n1, isStart, spec, approxLen, armSetback) => {
+      const tTrim = Math.min(0.42, armSetback / approxLen);
       const tEval = isStart ? tTrim : 1 - tTrim;
       const pTrim = quadPoint(n0, seg.ctrl, n1, tEval);
       const tan = quadTangent(n0, seg.ctrl, n1, tEval);
@@ -2078,12 +2060,12 @@ export class GameRenderer {
       };
     };
 
-    const armA = makeArm(s0, n0a, n1a, isStartA, spA, lenA);
-    const armB = makeArm(s1, n0b, n1b, isStartB, spB, lenB);
+    const armA = makeArm(s0, n0a, n1a, isStartA, trans.spA, trans.lenA, trans.setbackA);
+    const armB = makeArm(s1, n0b, n1b, isStartB, trans.spB, trans.lenB, trans.setbackB);
     const matchColor =
       elevation < 0
         ? '#2b3237'
-        : spA.pavedW >= spB.pavedW
+        : trans.spA.pavedW >= trans.spB.pavedW
           ? armA.preset.asphalt
           : armB.preset.asphalt;
     const sidewalkColor =
@@ -2097,15 +2079,21 @@ export class GameRenderer {
       node,
       armA,
       armB,
-      setback,
-      theta,
+      setback: trans.setback,
+      theta: trans.theta,
+      isBottleneck: trans.isBottleneck,
+      isStraight: trans.isStraight,
+      wideSegId: trans.wideSegId,
+      narrowSegId: trans.narrowSegId,
+      widthDiff: trans.widthDiff,
+      laneDiff: trans.laneDiff,
       matchColor,
       sidewalkColor,
       hasSidewalk: Boolean(s0.sidewalk || s1.sidewalk),
     };
   }
 
-  _computeBendOffsetCtrl(armA, armB, offA, offB, node, maxReach) {
+  _computeBendOffsetCtrl(armA, armB, offA, offB, node, maxReach, isStraight = false) {
     const pA = {
       x: armA.pTrim.x + armA.norm.x * offA,
       y: armA.pTrim.y + armA.norm.y * offA,
@@ -2114,6 +2102,21 @@ export class GameRenderer {
       x: armB.pTrim.x - armB.norm.x * offB,
       y: armB.pTrim.y - armB.norm.y * offB,
     };
+    const chordLen = Math.hypot(pB.x - pA.x, pB.y - pA.y);
+
+    // For straight / nearly-straight bottleneck funnels, use true C1-continuous Cubic Bezier S-curve!
+    if (isStraight) {
+      const h = Math.min(Math.max(chordLen * 0.44, 2.0), 22);
+      return {
+        isCubic: true,
+        pA,
+        pB,
+        c1: { x: pA.x - armA.dir.x * h, y: pA.y - armA.dir.y * h },
+        c2: { x: pB.x - armB.dir.x * h, y: pB.y - armB.dir.y * h },
+        ctrl: { x: (pA.x + pB.x) * 0.5, y: (pA.y + pB.y) * 0.5 },
+      };
+    }
+
     const dAx = -armA.dir.x;
     const dAy = -armA.dir.y;
     const dBx = -armB.dir.x;
@@ -2124,12 +2127,13 @@ export class GameRenderer {
       const dy = pB.y - pA.y;
       const t = (dx * dBy - dy * dBx) / denom;
       if (t > 0 && t < maxReach * 2.6) {
-        return { pA, pB, ctrl: { x: pA.x + dAx * t, y: pA.y + dAy * t } };
+        return { isCubic: false, pA, pB, ctrl: { x: pA.x + dAx * t, y: pA.y + dAy * t } };
       }
     }
     const midX = (pA.x + pB.x) * 0.5;
     const midY = (pA.y + pB.y) * 0.5;
     return {
+      isCubic: false,
       pA,
       pB,
       ctrl: {
@@ -2140,13 +2144,13 @@ export class GameRenderer {
   }
 
   _traceBendFilletPoly(ctx, bendInfo, widthKey) {
-    const { node, armA, armB, setback } = bendInfo;
+    const { node, armA, armB, setback, isStraight } = bendInfo;
     const hwA = armA[widthKey];
     const hwB = armB[widthKey];
     const lap = 0.35; // Tiny overlap onto butt-capped segment end eliminates antialiasing seams
 
-    const side1 = this._computeBendOffsetCtrl(armA, armB, hwA, hwB, node, setback + Math.max(hwA, hwB));
-    const side2 = this._computeBendOffsetCtrl(armA, armB, -hwA, -hwB, node, setback + Math.max(hwA, hwB));
+    const side1 = this._computeBendOffsetCtrl(armA, armB, hwA, hwB, node, setback + Math.max(hwA, hwB), isStraight);
+    const side2 = this._computeBendOffsetCtrl(armA, armB, -hwA, -hwB, node, setback + Math.max(hwA, hwB), isStraight);
 
     const pA1Ext = { x: side1.pA.x + armA.dir.x * lap, y: side1.pA.y + armA.dir.y * lap };
     const pB1Ext = { x: side1.pB.x + armB.dir.x * lap, y: side1.pB.y + armB.dir.y * lap };
@@ -2156,45 +2160,110 @@ export class GameRenderer {
     ctx.beginPath();
     ctx.moveTo(pA1Ext.x, pA1Ext.y);
     ctx.lineTo(side1.pA.x, side1.pA.y);
-    ctx.quadraticCurveTo(side1.ctrl.x, side1.ctrl.y, side1.pB.x, side1.pB.y);
+    if (side1.isCubic) {
+      ctx.bezierCurveTo(side1.c1.x, side1.c1.y, side1.c2.x, side1.c2.y, side1.pB.x, side1.pB.y);
+    } else {
+      ctx.quadraticCurveTo(side1.ctrl.x, side1.ctrl.y, side1.pB.x, side1.pB.y);
+    }
     ctx.lineTo(pB1Ext.x, pB1Ext.y);
     ctx.lineTo(pB2Ext.x, pB2Ext.y);
     ctx.lineTo(side2.pB.x, side2.pB.y);
-    ctx.quadraticCurveTo(side2.ctrl.x, side2.ctrl.y, side2.pA.x, side2.pA.y);
+    if (side2.isCubic) {
+      ctx.bezierCurveTo(side2.c2.x, side2.c2.y, side2.c1.x, side2.c1.y, side2.pA.x, side2.pA.y);
+    } else {
+      ctx.quadraticCurveTo(side2.ctrl.x, side2.ctrl.y, side2.pA.x, side2.pA.y);
+    }
     ctx.lineTo(pA2Ext.x, pA2Ext.y);
     ctx.closePath();
   }
 
   _drawBendMarkings(ctx, bendInfo, elevation) {
-    const { node, armA, armB, setback } = bendInfo;
+    const { node, armA, armB, setback, isBottleneck, isStraight } = bendInfo;
     const maxReach = setback + Math.max(armA.halfT, armB.halfT);
 
+    const evalCurvePt = (c, t) => {
+      const mt = 1 - t;
+      if (c.isCubic) {
+        return {
+          x: mt * mt * mt * c.pA.x + 3 * mt * mt * t * c.c1.x + 3 * mt * t * t * c.c2.x + t * t * t * c.pB.x,
+          y: mt * mt * mt * c.pA.y + 3 * mt * mt * t * c.c1.y + 3 * mt * t * t * c.c2.y + t * t * t * c.pB.y,
+        };
+      }
+      return {
+        x: mt * mt * c.pA.x + 2 * mt * t * c.ctrl.x + t * t * c.pB.x,
+        y: mt * mt * c.pA.y + 2 * mt * t * c.ctrl.y + t * t * c.pB.y,
+      };
+    };
+
     const strokeCurve = (offA, offB, style, width, dash = []) => {
-      const { pA, pB, ctrl } = this._computeBendOffsetCtrl(armA, armB, offA, offB, node, maxReach);
+      const c = this._computeBendOffsetCtrl(armA, armB, offA, offB, node, maxReach, isStraight);
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(pA.x, pA.y);
-      ctx.quadraticCurveTo(ctrl.x, ctrl.y, pB.x, pB.y);
+      ctx.moveTo(c.pA.x, c.pA.y);
+      if (c.isCubic) {
+        ctx.bezierCurveTo(c.c1.x, c.c1.y, c.c2.x, c.c2.y, c.pB.x, c.pB.y);
+      } else {
+        ctx.quadraticCurveTo(c.ctrl.x, c.ctrl.y, c.pB.x, c.pB.y);
+      }
       ctx.strokeStyle = style;
       ctx.lineWidth = width;
       ctx.lineCap = 'butt';
       ctx.setLineDash(dash);
       ctx.stroke();
       ctx.restore();
+      return c;
     };
 
-    // 1. Continuous curved outer solid edge lines
-    const edgeColor = armA.preset.edgeColor || 'rgba(236, 240, 237, 0.88)';
-    strokeCurve(armA.halfC, armB.halfC, edgeColor, 0.35);
-    strokeCurve(-armA.halfC, -armB.halfC, edgeColor, 0.35);
+    // 1. Bottleneck Gore Chevron Hatching (Marka Serong Penyatuan Lajur) on narrowing shoulder wedges
+    if (isBottleneck && Math.abs(armA.halfC - armB.halfC) >= 1.5) {
+      const aWider = armA.halfC > armB.halfC;
+      for (const sideSign of [-1, 1]) {
+        const outerC = this._computeBendOffsetCtrl(
+          armA,
+          armB,
+          sideSign * armA.halfC,
+          sideSign * armB.halfC,
+          node,
+          maxReach,
+          isStraight
+        );
+        // Inner taper guide sits ~1.6m inside the outer edge on the wider side, converging flush to narrow edge
+        const innerOffA = sideSign * (aWider ? Math.max(armB.halfC, armA.halfC - 2.1) : armA.halfC);
+        const innerOffB = sideSign * (aWider ? armB.halfC : Math.max(armA.halfC, armB.halfC - 2.1));
+        const innerC = this._computeBendOffsetCtrl(armA, armB, innerOffA, innerOffB, node, maxReach, isStraight);
 
-    // 2. Continuous curved guardrails / barriers
+        ctx.save();
+        ctx.strokeStyle = 'rgba(248, 224, 128, 0.52)';
+        ctx.lineWidth = 0.42;
+        const chevCount = 6;
+        for (let k = 1; k < chevCount; k++) {
+          const t0 = aWider ? k / (chevCount + 1) * 0.72 : 1 - (k / (chevCount + 1)) * 0.72;
+          const t1 = Math.max(0.03, Math.min(0.97, t0 + (aWider ? 0.08 : -0.08)));
+          const pOut = evalCurvePt(outerC, t0);
+          const pIn = evalCurvePt(innerC, t1);
+          if (Math.hypot(pOut.x - pIn.x, pOut.y - pIn.y) > 0.55) {
+            ctx.beginPath();
+            ctx.moveTo(pOut.x, pOut.y);
+            ctx.lineTo(pIn.x, pIn.y);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // 2. Continuous curved outer solid edge lines (smooth S-curve on bottlenecks!)
+    const edgeColor = armA.preset.edgeColor || 'rgba(236, 240, 237, 0.88)';
+    strokeCurve(armA.halfC, armB.halfC, edgeColor, 0.38);
+    strokeCurve(-armA.halfC, -armB.halfC, edgeColor, 0.38);
+
+    // 3. Continuous curved guardrails / barriers
     if (armA.seg.barrier && armB.seg.barrier) {
       strokeCurve(armA.halfP, armB.halfP, '#d2d7d4', 0.65);
       strokeCurve(-armA.halfP, -armB.halfP, '#d2d7d4', 0.65);
     }
 
-    // 3. Continuous curved internal lane dividers (double yellow center + dashed white dividers)
+    // 4. Centerline & internal lane dividers (aligned from centerline outward so continuing lanes stay clean!)
     const getDividers = (arm, flip) => {
       const list = [];
       const lanes = arm.spec.laneOffsets;
@@ -2217,22 +2286,75 @@ export class GameRenderer {
 
     const centerA = divA.find((d) => d.isCenter && !d.skipMedian);
     const centerB = divB.find((d) => d.isCenter && !d.skipMedian);
+    const medOffA = armA.spec.hasMedian && armA.spec.medianOffset !== null ? armA.spec.medianOffset * (armA.isStart ? 1 : -1) : null;
+    const medOffB = armB.spec.hasMedian && armB.spec.medianOffset !== null ? armB.spec.medianOffset * (armB.isStart ? -1 : 1) : null;
+
     if (centerA && centerB) {
       strokeCurve(centerA.off - 0.32, centerB.off - 0.32, '#f2c14e', 0.28);
       strokeCurve(centerA.off + 0.32, centerB.off + 0.32, '#f2c14e', 0.28);
+    } else if ((centerA && medOffB !== null) || (centerB && medOffA !== null)) {
+      // Transition between non-median double-yellow centerline and raised avenue median!
+      const cOffA = centerA ? centerA.off : medOffA;
+      const cOffB = centerB ? centerB.off : medOffB;
+      strokeCurve(cOffA - 0.28, cOffB - 0.28, '#f2c14e', 0.26);
+      strokeCurve(cOffA + 0.28, cOffB + 0.28, '#f2c14e', 0.26);
     }
 
+    // Separate dashed lane dividers by side of centerline (neg < 0 vs pos > 0) and align from centerline OUTWARD
     const dashA = divA.filter((d) => !d.isCenter);
     const dashB = divB.filter((d) => !d.isCenter);
-    const pairCount = Math.min(dashA.length, dashB.length);
-    for (let i = 0; i < pairCount; i++) {
-      strokeCurve(dashA[i].off, dashB[i].off, 'rgba(244, 246, 244, 0.85)', 0.24, [3.2, 3.6]);
+    const splitSides = (arr) => ({
+      neg: arr.filter((d) => d.off < -0.05).sort((a, b) => b.off - a.off), // closest to center first
+      pos: arr.filter((d) => d.off > 0.05).sort((a, b) => a.off - b.off),  // closest to center first
+    });
+    const sidesA = splitSides(dashA);
+    const sidesB = splitSides(dashB);
+
+    for (const sideKey of ['neg', 'pos']) {
+      const arrA = sidesA[sideKey];
+      const arrB = sidesB[sideKey];
+      const pairCount = Math.min(arrA.length, arrB.length);
+      for (let i = 0; i < pairCount; i++) {
+        strokeCurve(arrA[i].off, arrB[i].off, 'rgba(244, 246, 244, 0.85)', 0.24, [3.2, 3.6]);
+      }
+      // Extra dropping lane divider(s) on wider side: taper smoothly for ~55% of bottleneck as short merge dashes!
+      if (isBottleneck && arrA.length !== arrB.length) {
+        const widerA = arrA.length > arrB.length;
+        const extraArr = widerA ? arrA.slice(pairCount) : arrB.slice(pairCount);
+        const targetEdge = widerA
+          ? (sideKey === 'neg' ? -armB.halfC + 0.9 : armB.halfC - 0.9)
+          : (sideKey === 'neg' ? -armA.halfC + 0.9 : armA.halfC - 0.9);
+        for (const extraDiv of extraArr) {
+          const c = this._computeBendOffsetCtrl(
+            armA,
+            armB,
+            widerA ? extraDiv.off : targetEdge,
+            widerA ? targetEdge : extraDiv.off,
+            node,
+            maxReach,
+            isStraight
+          );
+          ctx.save();
+          ctx.beginPath();
+          const tStart = widerA ? 0.0 : 0.42;
+          const tEnd = widerA ? 0.58 : 1.0;
+          const steps = 10;
+          for (let s = 0; s <= steps; s++) {
+            const pt = evalCurvePt(c, tStart + (tEnd - tStart) * (s / steps));
+            if (s === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          }
+          ctx.strokeStyle = 'rgba(248, 250, 248, 0.78)';
+          ctx.lineWidth = 0.24;
+          ctx.setLineDash([1.6, 1.8]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
     }
 
-    // 4. Continuous curved raised median matching chosen avenue style (trees / lamps / concrete)
-    if (armA.spec.hasMedian && armB.spec.hasMedian && armA.spec.medianOffset !== null && armB.spec.medianOffset !== null) {
-      const medOffA = armA.spec.medianOffset * (armA.isStart ? 1 : -1);
-      const medOffB = armB.spec.medianOffset * (armB.isStart ? -1 : 1);
+    // 5. Continuous curved raised median OR smooth tapered bullnose median transition
+    if (medOffA !== null && medOffB !== null) {
       const medW = (armA.spec.medianW + armB.spec.medianW) * 0.5;
       const mStyle = armA.seg.medianStyle || (armA.seg.type === 'toll' ? 'concrete' : 'trees');
       if (mStyle === 'concrete') {
@@ -2246,9 +2368,115 @@ export class GameRenderer {
         strokeCurve(medOffA, medOffB, '#c9cfc9', medW);
         strokeCurve(medOffA, medOffB, '#639e56', Math.max(0.5, medW - 0.6));
       }
+    } else if (medOffA !== null || medOffB !== null) {
+      // One side has a raised median, the other doesn't -> draw clean tapered bullnose island!
+      const medArm = medOffA !== null ? armA : armB;
+      const mOff = medOffA !== null ? medOffA : -medOffB;
+      const medW = medArm.spec.medianW || 2.0;
+      const basePt = {
+        x: medArm.pTrim.x + medArm.norm.x * mOff,
+        y: medArm.pTrim.y + medArm.norm.y * mOff,
+      };
+      const tipLen = Math.min(8.5, medArm.trimMeters * 0.55);
+      const ang = Math.atan2(-medArm.dir.y, -medArm.dir.x);
+      ctx.save();
+      ctx.translate(basePt.x, basePt.y);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(-0.3, -medW * 0.5);
+      ctx.quadraticCurveTo(tipLen * 0.65, -medW * 0.36, tipLen, 0);
+      ctx.quadraticCurveTo(tipLen * 0.65, medW * 0.36, -0.3, medW * 0.5);
+      ctx.closePath();
+      ctx.fillStyle = '#c8ceca';
+      ctx.fill();
+      ctx.strokeStyle = '#f2c14e';
+      ctx.lineWidth = 0.38;
+      ctx.stroke();
+      ctx.restore();
     }
 
-    // 5. Underpass subtle dashed roof edge
+    // 6. Indonesian Curved White Lane-Drop Merge Arrows (Panah Penyatuan Lajur) on narrowing outer lane(s)
+    if (isBottleneck && bendInfo.laneDiff >= 1) {
+      const drawMergeArrowsForArm = (inArm, outArm) => {
+        const inToward = inArm.spec.laneOffsets.filter((l) => (inArm.isStart ? l.dir === -1 : l.dir === 1));
+        const outAway = outArm.spec.laneOffsets.filter((l) => (outArm.isStart ? l.dir === 1 : l.dir === -1));
+        if (inToward.length <= outAway.length || outAway.length === 0) return;
+
+        // Sort outer-to-inner (0 = leftmost kerbside dropping lane)
+        inToward.sort((a, b) => (a.dir >= 0 ? a.index - b.index : b.index - a.index));
+        const droppedCount = inToward.length - outAway.length;
+        const travelAng = Math.atan2(-inArm.dir.y, -inArm.dir.x);
+
+        for (let i = 0; i < droppedCount; i++) {
+          const laneSpec = inToward[i];
+          const off = laneSpec.offset * (inArm.isStart ? 1 : -1);
+          // Place crisp curved merge arrow right inside the bottleneck entry!
+          const ax = inArm.pTrim.x + inArm.norm.x * off - inArm.dir.x * 3.8;
+          const ay = inArm.pTrim.y + inArm.norm.y * off - inArm.dir.y * 3.8;
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(travelAng);
+          ctx.strokeStyle = 'rgba(250, 252, 250, 0.92)';
+          ctx.fillStyle = 'rgba(250, 252, 250, 0.92)';
+          ctx.lineWidth = 0.52;
+          ctx.lineCap = 'round';
+          // Curved shaft veering smoothly RIGHT (inward toward surviving inner lane in LHT!)
+          ctx.beginPath();
+          ctx.moveTo(-2.4, -0.3);
+          ctx.quadraticCurveTo(0.2, -0.2, 1.5, 1.05);
+          ctx.stroke();
+          // Crisp triangular arrowhead
+          ctx.beginPath();
+          ctx.moveTo(2.4, 1.75);
+          ctx.lineTo(0.85, 1.45);
+          ctx.lineTo(1.75, 0.25);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      };
+
+      drawMergeArrowsForArm(armA, armB);
+      drawMergeArrowsForArm(armB, armA);
+    }
+
+    // 7. Clean Modern Bottleneck Style UI Capsule (e.g. "6L ⇄ 2L") beside genuine lane-count transitions
+    if (isBottleneck && bendInfo.laneDiff >= 1 && elevation >= 0) {
+      const wideArm = armA.spec.lanes >= armB.spec.lanes ? armA : armB;
+      const narrowArm = wideArm === armA ? armB : armA;
+      const midX = (armA.pTrim.x + armB.pTrim.x) * 0.5;
+      const midY = (armA.pTrim.y + armB.pTrim.y) * 0.5;
+      const badgeDist = wideArm.halfOuter + 6.2;
+      const bx = midX - wideArm.norm.x * badgeDist;
+      const by = midY - wideArm.norm.y * badgeDist;
+      const label = `${wideArm.spec.lanes}L ⇄ ${narrowArm.spec.lanes}L`;
+
+      ctx.save();
+      ctx.font = '700 4.0px "Plus Jakarta Sans", sans-serif';
+      const tw = ctx.measureText(label).width;
+      const pw = tw + 6.8;
+      const ph = 6.6;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+      this._roundRect(ctx, bx - pw * 0.5, by - ph * 0.5, pw, ph, 3.3);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.88)';
+      ctx.lineWidth = 0.55;
+      ctx.stroke();
+
+      // Tiny bottleneck funnel icon dot
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(bx - pw * 0.5 + 2.5, by, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + 1.1, by + 0.2);
+      ctx.restore();
+    }
+
+    // 8. Underpass subtle dashed roof edge
     if (elevation < 0) {
       strokeCurve(armA.halfT, armB.halfT, 'rgba(255,255,255,0.45)', 0.5, [4, 4]);
       strokeCurve(-armA.halfT, -armB.halfT, 'rgba(255,255,255,0.45)', 0.5, [4, 4]);
