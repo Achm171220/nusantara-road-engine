@@ -315,7 +315,8 @@ function updateBuildHint() {
       : 'Slip Anchor: Klik lajur jalan untuk pasang Start Node (mendukung banyak slip road di 1 ruas!)',
     roundabout: 'Klik area peta untuk menempatkan bundaran',
     zone: (() => {
-      if (uiState.zoneBrush === 'erase') return 'Klik bangunan atau taman yang ingin dihapus';
+      if (uiState.zoneBrush === 'erase') return 'Klik bangunan, taman, atau halte yang ingin dihapus';
+      if (uiState.zoneBrush === 'busstop') return 'Halte Bus Sudirman (TransJabodetabek): Klik tepi jalan untuk pasang Halte & marka merah BUS STOP';
       if (uiState.zoneBrush === 'park') {
         return uiState.zoneShape === 'polygon'
           ? uiState.zonePolyPoints.length >= 3
@@ -1693,11 +1694,27 @@ function handleWorldClick(wx, wy, shiftKey = false) {
 
   if (uiState.tool === 'zone') {
     if (uiState.zoneBrush === 'erase') {
+      const hitBs = zoneManager.findBusStopAt(wx, wy, Math.max(14, 18 / camera.zoom));
+      if (hitBs) {
+        zoneManager.deleteBusStop(hitBs.id);
+        showToast('Halte Bus dihapus', 1300);
+        return;
+      }
       const hitZ = zoneManager.findZoneAt(wx, wy);
       if (hitZ) {
         const lbl = hitZ.type === 'park' ? 'Taman' : hitZ.buildingName || 'Bangunan';
         zoneManager.deleteZone(hitZ.id);
         showToast(`${lbl} dihapus`, 1300);
+      }
+      return;
+    }
+
+    if (uiState.zoneBrush === 'busstop') {
+      const res = zoneManager.addBusStop(wx, wy, roadGraph, currentTerrain);
+      if (res.ok) {
+        showToast('Halte Bus Sudirman (TransJabodetabek) + Marka Merah BUS STOP terpasang!', 2000);
+      } else if (res.reason) {
+        showToast(`⚠ ${res.reason}`, 1800);
       }
       return;
     }

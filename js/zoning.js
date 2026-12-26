@@ -9,7 +9,7 @@
 
 import { isPointInBoundary, isPointInWater } from './osm.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
-import { dist, quadTangent, clamp, pointInPolygon } from './geometry.js';
+import { dist, quadPoint, quadTangent, quadNormal, clamp, pointInPolygon } from './geometry.js';
 
 export const ZONE_CELL_SIZE = 16; // Backward-compat grid constant for legacy saves
 
@@ -240,6 +240,8 @@ function minDistToPolyEdges(px, py, poly) {
 export class ZoneManager {
   constructor() {
     this.zones = new Map(); // zoneId -> Zone
+    this.busStops = new Map(); // stopId -> Sudirman Roadside Bus Stop
+    this.citizens = []; // Active animated 2D pedestrians spawned from Residential buildings
     this._nextId = 1;
     this.version = 1;
     this._growthTimer = 0;
@@ -247,11 +249,14 @@ export class ZoneManager {
       population: 0,
       jobs: 0,
       parks: 0,
+      busStops: 0,
       totalZones: 0,
       rZones: 0,
       cZones: 0,
       iZones: 0,
       iCells: 0, // alias for TrafficSimulation truck mix compatibility
+      happiness: 100,
+      avgPollution: 0,
       demand: { R: 0.65, C: 0.45, I: 0.50 },
     };
     this.segActivity = new Map();
@@ -269,10 +274,278 @@ export class ZoneManager {
 
   clear() {
     this.zones.clear();
+    this.busStops.clear();
+    this.citizens = [];
     this.segActivity.clear();
     this.recentPops = [];
     this.version++;
     this._recomputeStats();
+  }
+
+  // ==================== Sudirman / TransJabodetabek Roadside Bus Stops ====================
+
+  /**
+   * Snap a Sudirman-style roadside Bus Stop to the outermost left kerbside lane of any ground road.
+   * Produces exact red "BUS STOP" asphalt bay geometry + sidewalk glass shelter position!
+   */
+  computeBusStopPlacement(wx, wy, roadGraph, terrain) {
+    if (!roadGraph || roadGraph.segments.size === 0) {
+      return { ok: false, reason: 'Bangun jalan terlebih dahulu' };
+    }
+    const hit = roadGraph.findNearestSegment(wx, wy, 44, 0);
+    if (!hit || hit.seg.isSlipRoad || hit.seg.isRoundabout) {
+      return { ok: false, reason: 'Arahkan ke tepi jalan permukaan (Elevasi 0)' };
+    }
+    const elev = roadGraph.getSegmentElevationAt
+      ? roadGraph.getSegmentElevationAt(hit.seg, hit.t)
+      : (hit.seg.elevation || 0);
+    if (Math.abs(elev) >= 0.45) {
+      return { ok: false, reason: 'Halte hanya dapat dipasang di jalan permukaan (Elevasi 0)' };
+    }
+
+    const n0 = roadGraph.nodes.get(hit.seg.n0);
+    const n1 = roadGraph.nodes.get(hit.seg.n1);
+    if (!n0 || !n1) return { ok: false, reason: 'Ruas jalan tidak valid' };
+    const segLen = dist(n0.x, n0.y, n1.x, n1.y);
+    if (segLen < 24) return { ok: false, reason: 'Ruas jalan terlalu pendek untuk Halte Bus' };
+
+    const t = clamp(hit.t, 0.14, 0.86);
+    const roadPt = quadPoint(n0, hit.seg.ctrl, n1, t);
+    const tan = quadTangent(n0, hit.seg.ctrl, n1, t);
+    const norm = quadNormal(n0, hit.seg.ctrl, n1, t);
+    const spec = computeRoadGeometrySpec(hit.seg);
+
+    // Choose the side of the road the player is hovering over
+    const sideDot = (wx - roadPt.x) * norm.x + (wy - roadPt.y) * norm.y;
+    const sideSign = sideDot >= 0 ? 1 : -1;
+
+    // Pick the kerbside lane on that side of the road
+    const kerbLane = sideSign < 0 ? spec.laneOffsets[0] : spec.laneOffsets[spec.laneOffsets.length - 1];
+    const dir = kerbLane.dir;
+    const laneOffset = kerbLane.offset;
+
+    const bayCenter = {
+      x: roadPt.x + norm.x * laneOffset,
+      y: roadPt.y + norm.y * laneOffset,
+    };
+    const shelterDist = spec.pavedW * 0.5 + 3.0;
+    const shelterPos = {
+      x: roadPt.x + norm.x * (sideSign * shelterDist),
+      y: roadPt.y + norm.y * (sideSign * shelterDist),
+    };
+    const bayAngle = Math.atan2(tan.y * dir, tan.x * dir);
+
+    if (terrain) {
+      if (!isPointInBoundary(shelterPos.x, shelterPos.y, terrain)) {
+        return { ok: false, reason: 'Halte keluar batas wilayah peta' };
+      }
+      if (isPointInWater(shelterPos.x, shelterPos.y, terrain)) {
+        return { ok: false, reason: 'Tidak bisa memasang Halte di atas air' };
+      }
+    }
+
+    // Prevent crowding two bus stops on top of each other on the same side
+    for (const existing of this.busStops.values()) {
+      if (dist(existing.shelterPos.x, existing.shelterPos.y, shelterPos.x, shelterPos.y) < 22) {
+        return { ok: false, reason: 'Terlalu dekat dengan Halte lain' };
+      }
+    }
+
+    return {
+      ok: true,
+      reason: null,
+      segId: hit.seg.id,
+      t,
+      dir,
+      sideSign,
+      laneIndex: kerbLane.index,
+      laneOffset,
+      roadPt,
+      bayCenter,
+      shelterPos,
+      bayAngle,
+      roadHalfP: spec.pavedW * 0.5,
+      roadHalfT: spec.totalW * 0.5,
+    };
+  }
+
+  addBusStop(wx, wy, roadGraph, terrain) {
+    const snap = this.computeBusStopPlacement(wx, wy, roadGraph, terrain);
+    if (!snap.ok) return { ok: false, reason: snap.reason };
+
+    const stop = {
+      id: this._id('halte'),
+      segId: snap.segId,
+      t: snap.t,
+      dir: snap.dir,
+      sideSign: snap.sideSign,
+      laneIndex: snap.laneIndex,
+      laneOffset: snap.laneOffset,
+      roadPt: snap.roadPt,
+      bayCenter: snap.bayCenter,
+      shelterPos: snap.shelterPos,
+      bayAngle: snap.bayAngle,
+      roadHalfP: snap.roadHalfP,
+      roadHalfT: snap.roadHalfT,
+      waitingCount: 3 + Math.floor(Math.random() * 3),
+      seed: hash2D(snap.shelterPos.x, snap.shelterPos.y, this._nextId),
+    };
+    this.busStops.set(stop.id, stop);
+    this.recentPops.push({
+      x: stop.shelterPos.x,
+      y: stop.shelterPos.y,
+      color: '#dc2626',
+      age: 0,
+      duration: 0.72,
+    });
+    this._recomputeStats();
+    this.version++;
+    return { ok: true, stop };
+  }
+
+  findBusStopAt(wx, wy, maxDist = 14) {
+    let best = null;
+    let bestD = maxDist;
+    for (const bs of this.busStops.values()) {
+      const d = Math.min(dist(wx, wy, bs.shelterPos.x, bs.shelterPos.y), dist(wx, wy, bs.bayCenter.x, bs.bayCenter.y));
+      if (d < bestD) {
+        bestD = d;
+        best = bs;
+      }
+    }
+    return best;
+  }
+
+  deleteBusStop(stopId) {
+    if (!this.busStops.has(stopId)) return false;
+    this.busStops.delete(stopId);
+    this._recomputeStats();
+    this.version++;
+    return true;
+  }
+
+  // ==================== Animated 2D Citizens / Pedestrians (Driven by Residential Zones) ====================
+
+  _syncCitizens(roadGraph) {
+    const SHIRTS = ['#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed', '#0d9488', '#ec4899', '#f1f5f9', '#0284c7'];
+    const validHomeIds = new Set();
+    const homes = [];
+    for (const z of this.zones.values()) {
+      if (z.type === 'residential' && z.hasRoadAccess !== false) {
+        validHomeIds.add(z.id);
+        homes.push(z);
+      }
+    }
+    // Remove citizens whose home was deleted
+    this.citizens = this.citizens.filter((c) => validHomeIds.has(c.homeId));
+
+    const maxTotal = 140;
+    const countByHome = new Map();
+    for (const c of this.citizens) {
+      countByHome.set(c.homeId, (countByHome.get(c.homeId) || 0) + 1);
+    }
+
+    for (const home of homes) {
+      if (this.citizens.length >= maxTotal) break;
+      const lvl = home.level || (home.density === 'high' ? 3 : home.density === 'low' ? 1 : 2);
+      const desired = lvl === 3 ? 11 : lvl === 2 ? 6 : 3;
+      const cur = countByHome.get(home.id) || 0;
+      const seg = roadGraph && home.roadSegId ? roadGraph.segments.get(home.roadSegId) : null;
+      const n0 = seg ? roadGraph.nodes.get(seg.n0) : null;
+      const n1 = seg ? roadGraph.nodes.get(seg.n1) : null;
+      const rSpec = seg ? computeRoadGeometrySpec(seg) : null;
+
+      for (let i = cur; i < desired && this.citizens.length < maxTotal; i++) {
+        const useSidewalk = Boolean(seg && n0 && n1 && rSpec && i % 3 !== 0);
+        const cx = home.center ? home.center.x : home.bounds.cx;
+        const cy = home.center ? home.center.y : home.bounds.cy;
+
+        if (useSidewalk) {
+          const baseT = clamp((home.roadT || 0.5) + (Math.random() - 0.5) * 0.35, 0.08, 0.92);
+          const rp = quadPoint(n0, seg.ctrl, n1, baseT);
+          const nm = quadNormal(n0, seg.ctrl, n1, baseT);
+          const sideSign = (cx - rp.x) * nm.x + (cy - rp.y) * nm.y >= 0 ? 1 : -1;
+          const swOffset = sideSign * (rSpec.pavedW * 0.5 + 1.45 + (Math.random() - 0.5) * 0.6);
+          const segLen = Math.max(12, dist(n0.x, n0.y, n1.x, n1.y));
+          this.citizens.push({
+            homeId: home.id,
+            mode: 'sidewalk',
+            segId: seg.id,
+            t: baseT,
+            dir: Math.random() < 0.5 ? 1 : -1,
+            swOffset,
+            speed: 1.25 + Math.random() * 0.65, // ~4.5–6.8 km/h walking speed
+            tRate: (1.25 + Math.random() * 0.65) / segLen,
+            x: rp.x + nm.x * swOffset,
+            y: rp.y + nm.y * swOffset,
+            angle: 0,
+            phase: Math.random() * Math.PI * 2,
+            shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
+          });
+        } else {
+          // Strolling around home courtyard / nearby front yard
+          const ang = Math.random() * Math.PI * 2;
+          const r = 3 + Math.random() * Math.min(10, (home.width || 16) * 0.32);
+          this.citizens.push({
+            homeId: home.id,
+            mode: 'yard',
+            anchorX: cx,
+            anchorY: cy,
+            x: cx + Math.cos(ang) * r,
+            y: cy + Math.sin(ang) * r,
+            vx: Math.cos(ang) * 0.8,
+            vy: Math.sin(ang) * 0.8,
+            angle: ang,
+            turnTimer: 1.5 + Math.random() * 2.5,
+            maxR: Math.max(5, Math.min(12, (home.width || 16) * 0.36)),
+            phase: Math.random() * Math.PI * 2,
+            shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
+          });
+        }
+      }
+    }
+  }
+
+  _updateCitizens(dt, roadGraph) {
+    if (this.citizens.length === 0) return;
+    for (let i = 0; i < this.citizens.length; i++) {
+      const c = this.citizens[i];
+      c.phase += dt * 7.5;
+      if (c.mode === 'sidewalk' && roadGraph) {
+        const seg = roadGraph.segments.get(c.segId);
+        const n0 = seg ? roadGraph.nodes.get(seg.n0) : null;
+        const n1 = seg ? roadGraph.nodes.get(seg.n1) : null;
+        if (!seg || !n0 || !n1) continue;
+        c.t += c.dir * c.tRate * dt;
+        if (c.t > 0.93) {
+          c.t = 0.93;
+          c.dir = -1;
+        } else if (c.t < 0.07) {
+          c.t = 0.07;
+          c.dir = 1;
+        }
+        const rp = quadPoint(n0, seg.ctrl, n1, c.t);
+        const tan = quadTangent(n0, seg.ctrl, n1, c.t);
+        const nm = quadNormal(n0, seg.ctrl, n1, c.t);
+        c.x = rp.x + nm.x * c.swOffset;
+        c.y = rp.y + nm.y * c.swOffset;
+        c.angle = Math.atan2(tan.y * c.dir, tan.x * c.dir);
+      } else {
+        c.turnTimer -= dt;
+        if (c.turnTimer <= 0) {
+          const toAnchor = Math.atan2(c.anchorY - c.y, c.anchorX - c.x);
+          const dAnchor = dist(c.x, c.y, c.anchorX, c.anchorY);
+          const nextAng = dAnchor > c.maxR * 0.75 ? toAnchor + (Math.random() - 0.5) * 0.9 : Math.random() * Math.PI * 2;
+          const spd = 0.85 + Math.random() * 0.45;
+          c.vx = Math.cos(nextAng) * spd;
+          c.vy = Math.sin(nextAng) * spd;
+          c.angle = nextAng;
+          c.turnTimer = 1.6 + Math.random() * 2.6;
+        }
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+      }
+    }
   }
 
   /**
@@ -1149,6 +1422,15 @@ export class ZoneManager {
         act.total += weight;
       }
     }
+    // Remove any roadside Bus Stop whose road segment was deleted
+    if (roadGraph) {
+      for (const [bsId, bs] of this.busStops.entries()) {
+        if (!roadGraph.segments.has(bs.segId)) {
+          this.busStops.delete(bsId);
+        }
+      }
+    }
+    this._syncCitizens(roadGraph);
     this._recomputeParkBonuses();
     this._recomputeStats();
   }
@@ -1291,6 +1573,7 @@ export class ZoneManager {
         this.recentPops.splice(i, 1);
       }
     }
+    this._updateCitizens(dt, roadGraph);
     if (this.zones.size === 0) return;
 
     this._growthTimer += dt;
@@ -1418,6 +1701,7 @@ export class ZoneManager {
     this.stats.iCells = iBuildingCount;
     this.stats.happiness = happyCount > 0 ? Math.round(happySum / happyCount) : 100;
     this.stats.avgPollution = polCount > 0 ? Math.round(polSum / polCount) : 0;
+    this.stats.busStops = this.busStops.size;
     this.stats.demand = {
       R: Number(baseR.toFixed(2)),
       C: Number(baseC.toFixed(2)),
@@ -1429,6 +1713,7 @@ export class ZoneManager {
     return {
       format: 'poly_zones_v2',
       nextId: this._nextId,
+      busStops: Array.from(this.busStops.values()).map((bs) => ({ ...bs })),
       zones: Array.from(this.zones.values()).map((z) => ({
         id: z.id,
         kind: z.kind || (z.type === 'park' ? 'park' : 'zone'),
@@ -1475,15 +1760,24 @@ export class ZoneManager {
 
   fromJSON(data, roadGraph = null, terrain = null) {
     this.zones.clear();
+    this.busStops.clear();
+    this.citizens = [];
     this.recentPops = [];
     if (!data) {
       this._recomputeStats();
       return;
     }
 
-    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, and legacy zones)
+    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, and legacy zones)
     if (data.format === 'poly_zones_v2' && Array.isArray(data.zones)) {
       this._nextId = Math.max(this._nextId, data.nextId || 1);
+      if (Array.isArray(data.busStops)) {
+        for (const bs of data.busStops) {
+          if (bs && bs.id && bs.segId && bs.shelterPos && bs.bayCenter) {
+            this.busStops.set(bs.id, { ...bs });
+          }
+        }
+      }
       for (const item of data.zones) {
         if (!item || !ZONE_TYPES[item.type] || !Array.isArray(item.polygon) || item.polygon.length < 3) continue;
         const poly = item.polygon.map((p) => ({ x: p.x, y: p.y }));

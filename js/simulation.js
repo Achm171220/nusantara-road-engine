@@ -554,6 +554,50 @@ export class TrafficSimulation {
         }
       }
 
+      // Sudirman / TransJabodetabek Roadside Bus Stop Boarding Behavior:
+      // Buses on a segment with a matching-direction Halte smoothly brake into the red "BUS STOP" bay,
+      // dwell briefly (~2.6s) to board/alight passengers, then smoothly accelerate back into traffic!
+      if (
+        v.type === 'bus' &&
+        !lane.isConnector &&
+        this.zoneManager &&
+        this.zoneManager.busStops &&
+        this.zoneManager.busStops.size > 0
+      ) {
+        for (const bs of this.zoneManager.busStops.values()) {
+          if (bs.segId !== lane.segId || bs.dir !== lane.dir) continue;
+          if (v.servedBusStopId === bs.id) continue;
+          const stopS = (lane.dir === 1 ? bs.t : 1 - bs.t) * lane.lut.length;
+          const distToBay = stopS - v.s;
+          if (distToBay >= -2.5 && distToBay < 38) {
+            v.signal = 'left';
+            if (distToBay <= 3.2 && v.speed < 1.15) {
+              v.busDwellTimer = (v.busDwellTimer || 0) + dt;
+              if (v.busDwellTimer >= 2.6) {
+                v.servedBusStopId = bs.id;
+                v.busDwellTimer = 0;
+                bs.waitingCount = 2 + Math.floor(Math.random() * 4);
+              } else {
+                gap = 0;
+                leaderSpeed = 0;
+                hardStop = true;
+                mustStopForSignal = true;
+              }
+            } else if (distToBay > 0) {
+              // Offset by minGap so IDM brings the bus to a crisp stop right inside the red BUS STOP bay!
+              const bayGap = Math.max(0.05, distToBay + spec.minGap * 0.65);
+              if (bayGap < gap) {
+                gap = bayGap;
+                leaderSpeed = 0;
+                mustStopForSignal = true;
+                if (distToBay <= 0.6) hardStop = true;
+              }
+            }
+            break;
+          }
+        }
+      }
+
       // Universal 2D Oriented-Bounding-Box Forward-Cone Collision Avoidance
       // Runs EVERYWHERE: straight lanes, curves, left/right turns, roundabout ring, entry & exit!
       const cosA = Math.cos(v.angle);

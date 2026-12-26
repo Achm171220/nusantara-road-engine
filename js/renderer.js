@@ -315,23 +315,7 @@ export class GameRenderer {
       c.stroke();
     }
 
-    // 14. Subtle cartographic sub-district / kecamatan labels from OpenStreetMap
-    if (terrain.placeLabels && terrain.placeLabels.length > 0) {
-      c.save();
-      c.textAlign = 'center';
-      c.textBaseline = 'middle';
-      c.lineJoin = 'round';
-      for (const lbl of terrain.placeLabels) {
-        const fontSize = lbl.priority >= 3 ? 28 : lbl.priority === 2 ? 23 : 19;
-        c.font = `700 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-        c.strokeStyle = TERRAIN_COLORS.labelHalo;
-        c.lineWidth = 5;
-        c.strokeText(lbl.name, lbl.x, lbl.y);
-        c.fillStyle = TERRAIN_COLORS.labelText;
-        c.fillText(lbl.name, lbl.x, lbl.y);
-      }
-      c.restore();
-    }
+    // 14. Sub-district / kecamatan labels are drawn dynamically in _drawRegionLabels() ONLY when zoomed out!
 
     if (hasBoundary) {
       c.restore(); // End administrative boundary clip
@@ -467,6 +451,48 @@ export class GameRenderer {
     ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
   }
 
+  /**
+   * Dynamic Cartographic Region / Kecamatan Labels:
+   * Shown ONLY when zoomed out (overview) and NOT actively building roads/buildings,
+   * so players have a clean, distraction-free canvas when zooming in or constructing!
+   */
+  _drawRegionLabels(ctx, terrain, camera, uiState) {
+    if (!terrain || !terrain.placeLabels || terrain.placeLabels.length === 0) return;
+    const tool = uiState ? uiState.tool : 'select';
+    const isBuildingMode =
+      tool === 'straight' ||
+      tool === 'curve' ||
+      tool === 'slip' ||
+      tool === 'roundabout' ||
+      tool === 'zone' ||
+      tool === 'upgrade';
+    if (isBuildingMode) return;
+    if (camera.zoom >= 0.56) return;
+
+    const alpha = Math.min(1, Math.max(0, (0.56 - camera.zoom) / 0.22));
+    if (alpha <= 0.02) return;
+
+    const bounds = camera.getVisibleBounds();
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const lbl of terrain.placeLabels) {
+      if (lbl.x < bounds.minX - 180 || lbl.x > bounds.maxX + 180 || lbl.y < bounds.minY - 80 || lbl.y > bounds.maxY + 80) {
+        continue;
+      }
+      const fontSize = lbl.priority >= 3 ? 28 : lbl.priority === 2 ? 23 : 19;
+      ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.strokeStyle = TERRAIN_COLORS.labelHalo;
+      ctx.lineWidth = 5;
+      ctx.strokeText(lbl.name, lbl.x, lbl.y);
+      ctx.fillStyle = TERRAIN_COLORS.labelText;
+      ctx.fillText(lbl.name, lbl.x, lbl.y);
+    }
+    ctx.restore();
+  }
+
   render(state) {
     const {
       camera,
@@ -530,6 +556,11 @@ export class GameRenderer {
     // 3. Road layer: Ground (0)
     this._drawRoadLayer(ctx, roadGraph, 0, uiState);
 
+    // 3a. Red "BUS STOP" asphalt markings on ground roads (sit flush under buses!)
+    if (zoneManager) {
+      this._drawBusStopMarkings(ctx, zoneManager, camera);
+    }
+
     // 3b. Bridge concrete abutments, side decks & metallic railings where roads cross rivers/situ
     if (terrain) {
       this._drawBridgeStructures(ctx, 0);
@@ -538,9 +569,13 @@ export class GameRenderer {
     // 4. Roundabout central tropical islands (sit flush inside the circular ring)
     this._drawRoundaboutIslands(ctx, roadGraph);
 
-    // 5. Vehicles on underpass & ground
+    // 5. Vehicles on underpass & ground + Animated 2D Citizens & Sudirman Bus Shelters
     this._drawVehicles(ctx, sim.vehicles, -1, sim.time);
     this._drawVehicles(ctx, sim.vehicles, 0, sim.time);
+    if (zoneManager) {
+      this._drawCitizens(ctx, zoneManager, camera);
+      this._drawBusStopShelters(ctx, zoneManager, camera, sim ? sim.time : 0);
+    }
 
     // 6. Traffic lights at ground junctions
     this._drawTrafficLights(ctx, roadGraph, 0);
@@ -565,6 +600,7 @@ export class GameRenderer {
     // 7c2. Living 2D sky ambiance: gentle drifting cloud shadows & calm soaring tropical birds
     if (terrain) {
       this._drawLivingSkyAmbiance(ctx, terrain, camera, sim ? sim.time : 0);
+      this._drawRegionLabels(ctx, terrain, camera, uiState);
     }
 
     // 7d. Pure 2D Time-of-Day atmosphere (Siang / Sore / Malam — 0% parallax, 60 FPS)
@@ -2048,6 +2084,198 @@ export class GameRenderer {
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  /**
+   * Draw Red Asphalt "BUS STOP" Markings on the kerbside lane (under buses!) for Sudirman Bus Stops.
+   */
+  _drawBusStopMarkings(ctx, zoneManager, camera) {
+    if (!zoneManager || !zoneManager.busStops || zoneManager.busStops.size === 0) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 20;
+
+    ctx.save();
+    for (const bs of zoneManager.busStops.values()) {
+      const bx = bs.bayCenter.x;
+      const by = bs.bayCenter.y;
+      if (bx < bounds.minX - pad || bx > bounds.maxX + pad || by < bounds.minY - pad || by > bounds.maxY + pad) {
+        continue;
+      }
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(bs.bayAngle || 0);
+
+      // Red asphalt bus stop bay box (14.5m × 3.0m)
+      ctx.fillStyle = 'rgba(200, 30, 30, 0.88)';
+      ctx.fillRect(-7.2, -1.5, 14.4, 3.0);
+
+      // Crisp white perimeter markings & yellow entry/exit bay tapers
+      ctx.strokeStyle = 'rgba(250, 252, 250, 0.92)';
+      ctx.lineWidth = 0.28;
+      ctx.strokeRect(-7.2, -1.5, 14.4, 3.0);
+
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 0.24;
+      ctx.setLineDash([1.0, 0.8]);
+      ctx.beginPath();
+      ctx.moveTo(-9.6, -1.4);
+      ctx.lineTo(-7.2, -1.4);
+      ctx.moveTo(7.2, -1.4);
+      ctx.lineTo(9.6, -1.4);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Crisp white painted "BUS STOP" asphalt text
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      ctx.font = '800 1.85px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BUS STOP', 0, 0.08);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draw Iconic Sudirman / TransJabodetabek Roadside Bus Shelters (blue-silver glass canopy,
+   * TJ totem sign, yellow tactile strip, waiting commuters, and night LED glow).
+   */
+  _drawBusStopShelters(ctx, zoneManager, camera, simTime = 0) {
+    if (!zoneManager || !zoneManager.busStops || zoneManager.busStops.size === 0) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 20;
+    const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
+    const COMMUTER_SHIRTS = ['#2563eb', '#f59e0b', '#10b981', '#ec4899', '#f8fafc', '#8b5cf6'];
+
+    ctx.save();
+    for (const bs of zoneManager.busStops.values()) {
+      const sx = bs.shelterPos.x;
+      const sy = bs.shelterPos.y;
+      if (sx < bounds.minX - pad || sx > bounds.maxX + pad || sy < bounds.minY - pad || sy > bounds.maxY + pad) {
+        continue;
+      }
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(bs.bayAngle || 0);
+
+      // Night/Dusk warm LED shelter light pool
+      if (isLit) {
+        const glowR = this._timeOfDay === 'night' ? 11.5 : 7.5;
+        const grad = ctx.createRadialGradient(0, 0, 1.0, 0, 0, glowR);
+        grad.addColorStop(0, this._timeOfDay === 'night' ? 'rgba(186, 230, 255, 0.45)' : 'rgba(224, 242, 255, 0.22)');
+        grad.addColorStop(1, 'rgba(186, 230, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 1. Concrete Sudirman sidewalk platform + bright yellow tactile guiding strip
+      ctx.fillStyle = '#dce2de';
+      this._roundRect(ctx, -6.4, -1.7, 12.8, 3.4, 0.7);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-5.8, 1.15, 11.6, 0.35);
+
+      // 2. Waiting bench + animated waiting commuters standing patiently under shelter
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(-3.8, -0.5, 7.6, 0.7);
+      const waitCount = Math.min(5, Math.max(1, bs.waitingCount || 3));
+      for (let i = 0; i < waitCount; i++) {
+        const px = -3.4 + (i / Math.max(1, waitCount - 1)) * 6.8;
+        const py = 0.45 + Math.sin(simTime * 2.2 + i * 1.7 + (bs.seed || 0) * 6) * 0.14;
+        ctx.fillStyle = COMMUTER_SHIRTS[(i + Math.floor((bs.seed || 0) * 10)) % COMMUTER_SHIRTS.length];
+        ctx.beginPath();
+        ctx.arc(px, py, 0.56, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(px, py, 0.28, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 3. Sleek Sudirman / TransJabodetabek Blue-Silver Cantilevered Glass Canopy + Shadow
+      ctx.fillStyle = 'rgba(12, 24, 38, 0.28)';
+      this._roundRect(ctx, -5.6 + 0.7, -1.5 + 0.8, 11.2, 2.7, 0.6);
+      ctx.fill();
+
+      // Translucent architectural glass roof
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.74)';
+      this._roundRect(ctx, -5.6, -1.5, 11.2, 2.7, 0.6);
+      ctx.fill();
+      // Signature TransJakarta deep blue fascia strip + cyan highlight
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(-5.6, -1.5, 11.2, 0.75);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(-5.6, -0.75, 11.2, 0.24);
+      // Modern steel roof ribs
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.lineWidth = 0.22;
+      for (let rx = -3.6; rx <= 3.6; rx += 2.4) {
+        ctx.beginPath();
+        ctx.moveTo(rx, -1.4);
+        ctx.lineTo(rx, 1.15);
+        ctx.stroke();
+      }
+
+      // 4. Iconic TransJakarta Vertical Totem Sign ("TJ") at shelter front
+      ctx.fillStyle = '#1e3a8a';
+      this._roundRect(ctx, 5.4, -1.2, 1.35, 2.4, 0.35);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(5.55, -0.95, 1.05, 0.4);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 0.85px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('TJ', 6.08, 0.25);
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Render Animated 2D Indonesian Citizens / Pedestrians spawned from built Residential zones.
+   * Lightweight, viewport-culled, and visible when zoomed in (>= 0.42) for 60 FPS performance!
+   */
+  _drawCitizens(ctx, zoneManager, camera) {
+    if (!zoneManager || !zoneManager.citizens || zoneManager.citizens.length === 0) return;
+    if (camera.zoom < 0.42) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 10;
+
+    ctx.save();
+    for (let i = 0; i < zoneManager.citizens.length; i++) {
+      const c = zoneManager.citizens[i];
+      if (c.x < bounds.minX - pad || c.x > bounds.maxX + pad || c.y < bounds.minY - pad || c.y > bounds.maxY + pad) {
+        continue;
+      }
+      const sway = Math.sin(c.phase || 0) * 0.18;
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.angle || 0);
+
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(0.22, 0.28, 0.55, 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Colorful shirt/batik shoulders with subtle walking sway
+      ctx.fillStyle = c.shirt || '#2563eb';
+      ctx.beginPath();
+      ctx.ellipse(sway * 0.4, 0, 0.48, 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dark hair / head dot
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(0.08, 0, 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -4922,6 +5150,52 @@ export class GameRenderer {
           ctx.lineWidth = 1.6 * invScale;
           ctx.stroke();
           drawPinLabel(pointerWorld.x, pointerWorld.y - 10 * invScale, 'KLIK BANGUNAN / TAMAN', '#c93338');
+        }
+        ctx.restore();
+        return;
+      }
+
+      // Live Sudirman / TransJabodetabek Roadside Bus Stop Preview
+      if (uiState.zoneBrush === 'busstop' && zoneManager) {
+        const snap = zoneManager.computeBusStopPlacement(pointerWorld.x, pointerWorld.y, roadGraph, terrain);
+        if (snap.ok) {
+          ctx.save();
+          ctx.globalAlpha = 0.78;
+          // Preview red BUS STOP bay on asphalt
+          ctx.save();
+          ctx.translate(snap.bayCenter.x, snap.bayCenter.y);
+          ctx.rotate(snap.bayAngle || 0);
+          ctx.fillStyle = 'rgba(200, 30, 30, 0.85)';
+          ctx.fillRect(-7.2, -1.5, 14.4, 3.0);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 0.3;
+          ctx.strokeRect(-7.2, -1.5, 14.4, 3.0);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '800 1.8px "Plus Jakarta Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('BUS STOP', 0, 0.08);
+          ctx.restore();
+          // Preview Sudirman glass shelter on sidewalk
+          ctx.save();
+          ctx.translate(snap.shelterPos.x, snap.shelterPos.y);
+          ctx.rotate(snap.bayAngle || 0);
+          ctx.fillStyle = 'rgba(29, 78, 216, 0.78)';
+          this._roundRect(ctx, -5.6, -1.5, 11.2, 2.7, 0.6);
+          ctx.fill();
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 0.45;
+          ctx.stroke();
+          ctx.restore();
+          ctx.restore();
+          drawPinLabel(snap.shelterPos.x, snap.shelterPos.y - 4 * invScale, 'HALTE SUDIRMAN · BUS STOP', '#1d4ed8');
+        } else {
+          ctx.beginPath();
+          ctx.arc(pointerWorld.x, pointerWorld.y, 9 * invScale, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+          ctx.lineWidth = 1.6 * invScale;
+          ctx.stroke();
+          drawPinLabel(pointerWorld.x, pointerWorld.y - 9 * invScale, `⚠ ${snap.reason || 'ARAHKAN KE TEPI JALAN'}`, '#c93338');
         }
         ctx.restore();
         return;
