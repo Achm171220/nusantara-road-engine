@@ -555,8 +555,13 @@ export class TrafficSimulation {
       }
 
       // Sudirman / TransJabodetabek Roadside Bus Stop Boarding Behavior:
-      // Buses on a segment with a matching-direction Halte smoothly brake into the red "BUS STOP" bay,
-      // dwell briefly (~2.6s) to board/alight passengers, then smoothly accelerate back into traffic!
+      // 1. Project bs.bayCenter directly onto the (trimmed) lane LUT so stopS is sub-meter exact
+      //    even on curved roads or segments trimmed by intersections.
+      // 2. If the bus is on a multi-lane road in an inner lane, steer smoothly into the kerbside lane.
+      // 3. Brake smoothly to a crisp stop dead-center over the red "BUS STOP" bay next to the shelter,
+      //    dwell ~2.6s for passengers, then accelerate cleanly back into traffic!
+      let busStopTargetNb = null;
+      let busStopSideSignal = null;
       if (
         v.type === 'bus' &&
         !lane.isConnector &&
@@ -567,11 +572,39 @@ export class TrafficSimulation {
         for (const bs of this.zoneManager.busStops.values()) {
           if (bs.segId !== lane.segId || bs.dir !== lane.dir) continue;
           if (v.servedBusStopId === bs.id) continue;
-          const stopS = (lane.dir === 1 ? bs.t : 1 - bs.t) * lane.lut.length;
+
+          const stopS = this._projectPointOntoLUT(lane.lut, bs.bayCenter.x, bs.bayCenter.y);
           const distToBay = stopS - v.s;
-          if (distToBay >= -2.5 && distToBay < 38) {
-            v.signal = 'left';
-            if (distToBay <= 3.2 && v.speed < 1.15) {
+          if (distToBay < -2.2 || distToBay > 68) continue;
+
+          // Multi-lane road: if not yet in the kerbside bay lane, smoothly pull over toward it
+          const onBayLane = lane.laneCount <= 1 || lane.laneIndex === bs.laneIndex;
+          if (!onBayLane) {
+            if (distToBay > 6) {
+              // Pick neighbor lane closer to bs.laneIndex
+              const leftNb = lane.leftNeighbor;
+              const rightNb = lane.rightNeighbor;
+              const curDiff = Math.abs(lane.laneIndex - bs.laneIndex);
+              if (leftNb && Math.abs(leftNb.laneIndex - bs.laneIndex) < curDiff) {
+                busStopTargetNb = leftNb;
+                busStopSideSignal = 'left';
+                v.signal = 'left';
+              } else if (rightNb && Math.abs(rightNb.laneIndex - bs.laneIndex) < curDiff) {
+                busStopTargetNb = rightNb;
+                busStopSideSignal = 'right';
+                v.signal = 'right';
+              }
+              if (distToBay < 34) {
+                desiredSpeed = Math.min(desiredSpeed, 5.5);
+              }
+            }
+            break;
+          }
+
+          // On the kerbside BUS STOP lane: brake smoothly to stop dead-center over the red bay!
+          if (distToBay < 46) {
+            v.signal = bs.sideSign === (lane.dir === 1 ? -1 : 1) ? 'left' : 'right';
+            if (distToBay >= -1.6 && distToBay <= 1.25 && v.speed < 0.95) {
               v.busDwellTimer = (v.busDwellTimer || 0) + dt;
               if (v.busDwellTimer >= 2.6) {
                 v.servedBusStopId = bs.id;
@@ -583,14 +616,14 @@ export class TrafficSimulation {
                 hardStop = true;
                 mustStopForSignal = true;
               }
-            } else if (distToBay > 0) {
-              // Offset by minGap so IDM brings the bus to a crisp stop right inside the red BUS STOP bay!
-              const bayGap = Math.max(0.05, distToBay + spec.minGap * 0.65);
+            } else if (distToBay > -1.0) {
+              // Compensate for IDM minGap so the bus naturally decelerates to rest right at distToBay ≈ 0
+              const bayGap = Math.max(0.05, distToBay + spec.minGap * 0.96);
               if (bayGap < gap) {
                 gap = bayGap;
                 leaderSpeed = 0;
                 mustStopForSignal = true;
-                if (distToBay <= 0.6) hardStop = true;
+                if (distToBay <= 0.35) hardStop = true;
               }
             }
             break;
@@ -712,7 +745,14 @@ export class TrafficSimulation {
 
       const distToLaneEnd = lane.lut.length - v.s;
       let didPrePosition = false;
+      if (busStopTargetNb && v.laneChangeCooldown <= 0 && v.s > 2 && distToLaneEnd > 6) {
+        if (this._isLaneSafeForMerge(busStopTargetNb, v.s, spec.length + 4.2, laneMap)) {
+          executeFluidLaneChange(busStopTargetNb, busStopSideSignal || 'left', 1.25);
+          didPrePosition = true;
+        }
+      }
       if (
+        !didPrePosition &&
         !lane.isConnector &&
         !lane.isRoundabout &&
         lane.laneCount >= 2 &&
@@ -951,6 +991,30 @@ export class TrafficSimulation {
     this.stats.count = count;
     this.stats.avgSpeedKmh = count > 0 ? Math.round((sumSpeed / count) * 3.6) : 0;
     this.stats.congestionPct = count > 0 ? Math.round((congestedCount / count) * 100) : 0;
+  }
+
+  _projectPointOntoLUT(lut, px, py) {
+    const pts = lut && lut.points;
+    const cumLen = lut && lut.cumLen;
+    if (!pts || pts.length < 2) return 0;
+    let bestD2 = Infinity;
+    let bestS = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const len2 = abx * abx + aby * aby;
+      const u = len2 > 1e-6 ? clamp(((px - a.x) * abx + (py - a.y) * aby) / len2, 0, 1) : 0;
+      const cx = a.x + abx * u;
+      const cy = a.y + aby * u;
+      const d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestS = cumLen[i] + (cumLen[i + 1] - cumLen[i]) * u;
+      }
+    }
+    return bestS;
   }
 
   _isLaneSafeForMerge(targetLane, s, minClear, laneMap) {

@@ -2088,12 +2088,17 @@ export class GameRenderer {
   }
 
   /**
-   * Draw Red Asphalt "BUS STOP" Markings on the kerbside lane (under buses!) for Sudirman Bus Stops.
+   * Draw Authentic Indonesian TransJakarta (TJ) Sudirman Bus Stop Road Markings
+   * on the kerbside lane (under buses!):
+   * - Yellow Zig-Zag No-Parking Markings (Marka Zig-Zag Kuning Permenhub RI) before & after bay
+   * - Jakarta Protocol Black-White Kerbstone (Kanstin Hitam-Putih) along shelter edge
+   * - Red Asphalt "BUS STOP" Bay with crisp white border, front stop bar, and entry/exit arrows
+   * - Auto-upright "BUS STOP" asphalt text so it is never upside down
    */
   _drawBusStopMarkings(ctx, zoneManager, camera) {
     if (!zoneManager || !zoneManager.busStops || zoneManager.busStops.size === 0) return;
     const bounds = camera.getVisibleBounds();
-    const pad = 20;
+    const pad = 22;
 
     ctx.save();
     for (const bs of zoneManager.busStops.values()) {
@@ -2102,36 +2107,95 @@ export class GameRenderer {
       if (bx < bounds.minX - pad || bx > bounds.maxX + pad || by < bounds.minY - pad || by > bounds.maxY + pad) {
         continue;
       }
+      const angle = bs.bayAngle || 0;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      // Determine which local Y side (-1 or +1) is the shelter/kerbside edge
+      const toShelterY = bs.shelterPos
+        ? (bs.shelterPos.x - bx) * -sinA + (bs.shelterPos.y - by) * cosA
+        : -1;
+      const kerbY = toShelterY >= 0 ? 1 : -1;
+      const roadY = -kerbY;
+
       ctx.save();
       ctx.translate(bx, by);
-      ctx.rotate(bs.bayAngle || 0);
+      ctx.rotate(angle);
 
-      // Red asphalt bus stop bay box (14.5m × 3.0m)
-      ctx.fillStyle = 'rgba(200, 30, 30, 0.88)';
+      // 1. Marka Zig-Zag Kuning Khas Indonesia (Larangan Parkir/Berhenti di sisi kerb sebelum & sesudah halte)
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.92)';
+      ctx.lineWidth = 0.28;
+      ctx.lineJoin = 'miter';
+      const drawZigZag = (xStart, xEnd) => {
+        const yOuter = kerbY * 1.48;
+        const yInner = kerbY * 0.55;
+        const steps = 4;
+        const dx = (xEnd - xStart) / steps;
+        ctx.beginPath();
+        ctx.moveTo(xStart, yOuter);
+        for (let i = 0; i < steps; i++) {
+          ctx.lineTo(xStart + (i + 0.5) * dx, yInner);
+          ctx.lineTo(xStart + (i + 1) * dx, yOuter);
+        }
+        ctx.stroke();
+      };
+      drawZigZag(-12.4, -7.4);
+      drawZigZag(7.4, 12.4);
+
+      // 2. Kanstin Hitam-Putih Khas Jalan Sudirman Jakarta di tepi trotoar halte
+      const kanstinY = kerbY * 1.62;
+      const blockLen = 1.4;
+      for (let kx = -11.2, idx = 0; kx < 11.2; kx += blockLen, idx++) {
+        ctx.fillStyle = idx % 2 === 0 ? '#f8fafc' : '#1e293b';
+        ctx.fillRect(kx, kanstinY - 0.16, blockLen, 0.32);
+      }
+
+      // 3. Zona Aspal Merah Halte TJ (14.4m × 3.0m)
+      ctx.fillStyle = 'rgba(195, 28, 32, 0.90)';
       ctx.fillRect(-7.2, -1.5, 14.4, 3.0);
 
-      // Crisp white perimeter markings & yellow entry/exit bay tapers
-      ctx.strokeStyle = 'rgba(250, 252, 250, 0.92)';
+      // Garis tepi putih tebal + garis pengarah masuk/keluar
+      ctx.strokeStyle = 'rgba(250, 252, 250, 0.95)';
       ctx.lineWidth = 0.28;
       ctx.strokeRect(-7.2, -1.5, 14.4, 3.0);
 
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      // Garis batas berhenti putih tebal (Stop Bar) di ujung depan bay agar posisi bus presisi
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.fillRect(6.55, -1.42, 0.48, 2.84);
+
+      // Garis pembatas kuning putus-putus di sisi jalan (road-side edge)
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
       ctx.lineWidth = 0.24;
-      ctx.setLineDash([1.0, 0.8]);
+      ctx.setLineDash([1.1, 0.7]);
       ctx.beginPath();
-      ctx.moveTo(-9.6, -1.4);
-      ctx.lineTo(-7.2, -1.4);
-      ctx.moveTo(7.2, -1.4);
-      ctx.lineTo(9.6, -1.4);
+      ctx.moveTo(-10.2, roadY * 1.5);
+      ctx.lineTo(-7.2, roadY * 1.5);
+      ctx.moveTo(7.2, roadY * 1.5);
+      ctx.lineTo(10.2, roadY * 1.5);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Crisp white painted "BUS STOP" asphalt text
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-      ctx.font = '800 1.85px "Plus Jakarta Sans", sans-serif';
+      // Panah arah masuk & keluar khas jalur bus TJ (menunjuk arah +x)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      for (const ax of [-5.85, 5.55]) {
+        ctx.beginPath();
+        ctx.moveTo(ax + 0.65, 0);
+        ctx.lineTo(ax - 0.35, -0.58);
+        ctx.lineTo(ax - 0.12, 0);
+        ctx.lineTo(ax - 0.35, 0.58);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 4. Tulisan "BUS STOP" putih — otomatis terbalik 180° bila arah jalan ke kiri agar selalu mudah dibaca!
+      ctx.save();
+      if (cosA < 0) ctx.rotate(Math.PI);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.font = '800 1.72px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('BUS STOP', 0, 0.08);
+      ctx.fillText('BUS STOP', 0, 0.06);
+      ctx.restore();
+
       ctx.restore();
     }
     ctx.restore();
@@ -2139,12 +2203,13 @@ export class GameRenderer {
 
   /**
    * Draw Iconic Sudirman / TransJabodetabek Roadside Bus Shelters (blue-silver glass canopy,
-   * TJ totem sign, yellow tactile strip, waiting commuters, and night LED glow).
+   * always-upright auto-rotated TJ totem sign, yellow tactile strip facing the road,
+   * waiting commuters, and night LED glow).
    */
   _drawBusStopShelters(ctx, zoneManager, camera, simTime = 0) {
     if (!zoneManager || !zoneManager.busStops || zoneManager.busStops.size === 0) return;
     const bounds = camera.getVisibleBounds();
-    const pad = 20;
+    const pad = 22;
     const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
     const COMMUTER_SHIRTS = ['#2563eb', '#f59e0b', '#10b981', '#ec4899', '#f8fafc', '#8b5cf6'];
 
@@ -2155,9 +2220,18 @@ export class GameRenderer {
       if (sx < bounds.minX - pad || sx > bounds.maxX + pad || sy < bounds.minY - pad || sy > bounds.maxY + pad) {
         continue;
       }
+      const angle = bs.bayAngle || 0;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      // Ensure tactile yellow strip & commuters ALWAYS face the road bay (even on 1-way roads!)
+      const toRoadY = bs.bayCenter
+        ? (bs.bayCenter.x - sx) * -sinA + (bs.bayCenter.y - sy) * cosA
+        : 1;
+      const faceSign = toRoadY >= 0 ? 1 : -1;
+
       ctx.save();
       ctx.translate(sx, sy);
-      ctx.rotate(bs.bayAngle || 0);
+      ctx.rotate(angle);
 
       // Night/Dusk warm LED shelter light pool
       if (isLit) {
@@ -2171,7 +2245,11 @@ export class GameRenderer {
         ctx.fill();
       }
 
-      // 1. Concrete Sudirman sidewalk platform + bright yellow tactile guiding strip
+      // Shelter body oriented toward the road (local +y = road edge)
+      ctx.save();
+      ctx.scale(1, faceSign);
+
+      // 1. Concrete Sudirman sidewalk platform + bright yellow tactile guiding strip (facing road)
       ctx.fillStyle = '#dce2de';
       this._roundRect(ctx, -6.4, -1.7, 12.8, 3.4, 0.7);
       ctx.fill();
@@ -2218,18 +2296,25 @@ export class GameRenderer {
         ctx.lineTo(rx, 1.15);
         ctx.stroke();
       }
+      ctx.restore(); // end faceSign flip
 
-      // 4. Iconic TransJakarta Vertical Totem Sign ("TJ") at shelter front
+      // 4. Iconic TransJakarta Totem Sign ("TJ") — Auto-rotated upright (0° screen orientation)
+      //    so "TJ" is ALWAYS crisp and effortless to read in every road direction!
+      ctx.save();
+      ctx.translate(6.15, 0);
+      ctx.rotate(-angle); // Counter-rotate to stay 100% upright in every direction!
       ctx.fillStyle = '#1e3a8a';
-      this._roundRect(ctx, 5.4, -1.2, 1.35, 2.4, 0.35);
+      this._roundRect(ctx, -1.25, -1.15, 2.5, 2.3, 0.55);
       ctx.fill();
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(5.55, -0.95, 1.05, 0.4);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 0.22;
+      ctx.stroke();
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 0.85px "Plus Jakarta Sans", sans-serif';
+      ctx.font = '900 1.15px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('TJ', 6.08, 0.25);
+      ctx.fillText('TJ', 0, 0.06);
+      ctx.restore();
 
       ctx.restore();
     }
@@ -5162,30 +5247,47 @@ export class GameRenderer {
           ctx.save();
           ctx.globalAlpha = 0.78;
           // Preview red BUS STOP bay on asphalt
+          const pAngle = snap.bayAngle || 0;
           ctx.save();
           ctx.translate(snap.bayCenter.x, snap.bayCenter.y);
-          ctx.rotate(snap.bayAngle || 0);
-          ctx.fillStyle = 'rgba(200, 30, 30, 0.85)';
+          ctx.rotate(pAngle);
+          ctx.fillStyle = 'rgba(195, 28, 32, 0.85)';
           ctx.fillRect(-7.2, -1.5, 14.4, 3.0);
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 0.3;
           ctx.strokeRect(-7.2, -1.5, 14.4, 3.0);
+          ctx.save();
+          if (Math.cos(pAngle) < 0) ctx.rotate(Math.PI);
           ctx.fillStyle = '#ffffff';
-          ctx.font = '800 1.8px "Plus Jakarta Sans", sans-serif';
+          ctx.font = '800 1.72px "Plus Jakarta Sans", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('BUS STOP', 0, 0.08);
+          ctx.fillText('BUS STOP', 0, 0.06);
           ctx.restore();
-          // Preview Sudirman glass shelter on sidewalk
+          ctx.restore();
+          // Preview Sudirman glass shelter + upright TJ totem on sidewalk
           ctx.save();
           ctx.translate(snap.shelterPos.x, snap.shelterPos.y);
-          ctx.rotate(snap.bayAngle || 0);
+          ctx.rotate(pAngle);
           ctx.fillStyle = 'rgba(29, 78, 216, 0.78)';
           this._roundRect(ctx, -5.6, -1.5, 11.2, 2.7, 0.6);
           ctx.fill();
           ctx.strokeStyle = '#38bdf8';
           ctx.lineWidth = 0.45;
           ctx.stroke();
+          ctx.translate(6.15, 0);
+          ctx.rotate(-pAngle);
+          ctx.fillStyle = '#1e3a8a';
+          this._roundRect(ctx, -1.25, -1.15, 2.5, 2.3, 0.55);
+          ctx.fill();
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 0.22;
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '900 1.15px "Plus Jakarta Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('TJ', 0, 0.06);
           ctx.restore();
           ctx.restore();
           drawPinLabel(snap.shelterPos.x, snap.shelterPos.y - 4 * invScale, 'HALTE SUDIRMAN · BUS STOP', '#1d4ed8');

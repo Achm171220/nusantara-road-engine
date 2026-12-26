@@ -1422,10 +1422,11 @@ export class ZoneManager {
         act.total += weight;
       }
     }
-    // Remove any roadside Bus Stop whose road segment was deleted
+    // Re-anchor roadside Bus Stops if their road segment was split by a new intersection or upgraded;
+    // only delete a Bus Stop if its road was actually removed!
     if (roadGraph) {
       for (const [bsId, bs] of this.busStops.entries()) {
-        if (!roadGraph.segments.has(bs.segId)) {
+        if (!this._reanchorBusStop(bs, roadGraph)) {
           this.busStops.delete(bsId);
         }
       }
@@ -1433,6 +1434,127 @@ export class ZoneManager {
     this._syncCitizens(roadGraph);
     this._recomputeParkBonuses();
     this._recomputeStats();
+  }
+
+  /**
+   * Keep a Bus Stop anchored cleanly when its host road is split by a new intersection or upgraded.
+   * Prefers segments aligned with the Bus Stop's original heading so it never jumps onto a crossing arm.
+   * Returns false only if no ground road remains near the Bus Stop (road deleted).
+   */
+  _reanchorBusStop(bs, roadGraph) {
+    if (!roadGraph || roadGraph.segments.size === 0) return false;
+
+    const existingSeg = roadGraph.segments.get(bs.segId);
+    const refX = bs.roadPt ? bs.roadPt.x : bs.bayCenter.x;
+    const refY = bs.roadPt ? bs.roadPt.y : bs.bayCenter.y;
+    const origDirX = Math.cos(bs.bayAngle || 0);
+    const origDirY = Math.sin(bs.bayAngle || 0);
+
+    let chosenSeg = null;
+    let chosenT = bs.t || 0.5;
+
+    if (existingSeg && !existingSeg.isSlipRoad && !existingSeg.isRoundabout) {
+      const elev = roadGraph.getSegmentElevationAt
+        ? roadGraph.getSegmentElevationAt(existingSeg, chosenT)
+        : (existingSeg.elevation || 0);
+      if (Math.abs(elev) < 0.45) {
+        chosenSeg = existingSeg;
+      }
+    }
+
+    if (!chosenSeg) {
+      // Search all ground segments near the bus stop's road point; prefer same-axis split segments!
+      let bestScore = Infinity;
+      const samples = 18;
+      for (const seg of roadGraph.segments.values()) {
+        if (seg.isSlipRoad || seg.isRoundabout) continue;
+        const n0 = roadGraph.nodes.get(seg.n0);
+        const n1 = roadGraph.nodes.get(seg.n1);
+        if (!n0 || !n1) continue;
+        // Quick bounding reject
+        const minX = Math.min(n0.x, n1.x, seg.ctrl.x) - 22;
+        const maxX = Math.max(n0.x, n1.x, seg.ctrl.x) + 22;
+        const minY = Math.min(n0.y, n1.y, seg.ctrl.y) - 22;
+        const maxY = Math.max(n0.y, n1.y, seg.ctrl.y) + 22;
+        if (refX < minX || refX > maxX || refY < minY || refY > maxY) continue;
+
+        let localBestD = Infinity;
+        let localBestT = 0.5;
+        for (let i = 0; i <= samples; i++) {
+          const t = i / samples;
+          const pt = quadPoint(n0, seg.ctrl, n1, t);
+          const d = dist(refX, refY, pt.x, pt.y);
+          if (d < localBestD) {
+            localBestD = d;
+            localBestT = t;
+          }
+        }
+        if (localBestD > 18) continue;
+
+        const elev = roadGraph.getSegmentElevationAt
+          ? roadGraph.getSegmentElevationAt(seg, localBestT)
+          : (seg.elevation || 0);
+        if (Math.abs(elev) >= 0.45) continue;
+
+        const tan = quadTangent(n0, seg.ctrl, n1, localBestT);
+        const align = Math.abs(tan.x * origDirX + tan.y * origDirY);
+        // Strongly prefer the split continuation of the same road over a perpendicular crossing arm
+        if (align < 0.55 && localBestD > 6) continue;
+        const score = localBestD + (1 - align) * 14;
+        if (score < bestScore) {
+          bestScore = score;
+          chosenSeg = seg;
+          chosenT = localBestT;
+        }
+      }
+    }
+
+    if (!chosenSeg) return false;
+
+    const n0 = roadGraph.nodes.get(chosenSeg.n0);
+    const n1 = roadGraph.nodes.get(chosenSeg.n1);
+    if (!n0 || !n1) return false;
+
+    const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+    const deg0 = roadGraph.getNodeSegments ? roadGraph.getNodeSegments(n0.id).length : 1;
+    const deg1 = roadGraph.getNodeSegments ? roadGraph.getNodeSegments(n1.id).length : 1;
+    // Keep the bus stop comfortably outside any newly formed intersection box
+    const minT = deg0 >= 3 ? Math.min(0.45, 11.5 / segLen) : 0.08;
+    const maxT = deg1 >= 3 ? Math.max(0.55, 1 - 11.5 / segLen) : 0.92;
+    const t = clamp(chosenT, Math.min(minT, 0.48), Math.max(maxT, 0.52));
+
+    const roadPt = quadPoint(n0, chosenSeg.ctrl, n1, t);
+    const tan = quadTangent(n0, chosenSeg.ctrl, n1, t);
+    const norm = quadNormal(n0, chosenSeg.ctrl, n1, t);
+    const spec = computeRoadGeometrySpec(chosenSeg);
+
+    // Preserve the side of the road where the shelter was originally placed
+    const sideDot = (bs.shelterPos.x - roadPt.x) * norm.x + (bs.shelterPos.y - roadPt.y) * norm.y;
+    const sideSign = sideDot >= 0 ? 1 : -1;
+    const kerbLane = sideSign < 0 ? spec.laneOffsets[0] : spec.laneOffsets[spec.laneOffsets.length - 1];
+    const dir = kerbLane.dir;
+    const laneOffset = kerbLane.offset;
+
+    bs.segId = chosenSeg.id;
+    bs.t = t;
+    bs.dir = dir;
+    bs.sideSign = sideSign;
+    bs.laneIndex = kerbLane.index;
+    bs.laneOffset = laneOffset;
+    bs.roadPt = roadPt;
+    bs.bayCenter = {
+      x: roadPt.x + norm.x * laneOffset,
+      y: roadPt.y + norm.y * laneOffset,
+    };
+    const shelterDist = spec.pavedW * 0.5 + 3.0;
+    bs.shelterPos = {
+      x: roadPt.x + norm.x * (sideSign * shelterDist),
+      y: roadPt.y + norm.y * (sideSign * shelterDist),
+    };
+    bs.bayAngle = Math.atan2(tan.y * dir, tan.x * dir);
+    bs.roadHalfP = spec.pavedW * 0.5;
+    bs.roadHalfT = spec.totalW * 0.5;
+    return true;
   }
 
   /**
