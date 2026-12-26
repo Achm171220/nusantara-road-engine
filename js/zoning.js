@@ -114,6 +114,32 @@ export function getBuildingSpec(type, levelKey = 'medium') {
   return cat[levelKey] || cat.medium;
 }
 
+// TheoTown / SimCity-style Environmental Rules:
+// - Industrial emits pollution proportional to size (must be kept away from Residential!)
+// - Parks radiate green air-cleansing & land-value boost (reduces pollution & boosts happiness!)
+export const POLLUTION_BY_LEVEL = {
+  low: { radius: 62, intensity: 42 },
+  medium: { radius: 96, intensity: 72 },
+  high: { radius: 138, intensity: 100 },
+};
+
+export function getZoneAuraSpec(zone) {
+  if (!zone) return null;
+  if (zone.type === 'industrial') {
+    const p = POLLUTION_BY_LEVEL[zone.density] || POLLUTION_BY_LEVEL.medium;
+    return { kind: 'pollution', radius: p.radius, intensity: p.intensity };
+  }
+  if (zone.type === 'park') {
+    const propCount = zone.props ? zone.props.length : 0;
+    const areaFactor = Math.sqrt(Math.max(100, zone.areaSqM || 400)) * 0.72;
+    const radius = clamp(66 + areaFactor + propCount * 3.8, 66, 150);
+    const cleansing = clamp(34 + propCount * 4.2, 34, 76);
+    const appeal = clamp(18 + propCount * 2.4, 18, 42);
+    return { kind: 'park', radius, cleansing, appeal };
+  }
+  return null;
+}
+
 export const PARK_PROP_TYPES = {
   tree: { id: 'tree', name: 'Pohon', radius: 3.4, minClear: 4.8 },
   bush: { id: 'bush', name: 'Semak', radius: 2.0, minClear: 2.6 },
@@ -464,7 +490,26 @@ export class ZoneManager {
       }
     }
 
-    return result;
+    // TheoTown / SimCity Environmental Advisory Check
+    const env = this.evaluateEnvironmentAt(cx, cy, ignoreZoneId);
+    let envWarning = null;
+    if (type === 'residential' && env.pollution >= 18) {
+      envWarning = `Polusi Industri ${Math.round(env.pollution)}% — jauhkan dari pabrik atau tambah Taman!`;
+    } else if (type === 'industrial') {
+      const myPol = POLLUTION_BY_LEVEL[bSpec.levelKey] || POLLUTION_BY_LEVEL.medium;
+      let hitRes = 0;
+      for (const other of this.zones.values()) {
+        if (other.id === ignoreZoneId || other.type !== 'residential') continue;
+        const ox = other.center ? other.center.x : other.bounds.cx;
+        const oy = other.center ? other.center.y : other.bounds.cy;
+        if (dist(cx, cy, ox, oy) < myPol.radius) hitRes++;
+      }
+      if (hitRes > 0) {
+        envWarning = `Polusi akan mengenai ${hitRes} area Penduduk di sekitar!`;
+      }
+    }
+
+    return { ...result, env, envWarning };
   }
 
   /**
@@ -511,7 +556,7 @@ export class ZoneManager {
     });
     this.syncWithRoads(roadGraph, terrain);
     this.version++;
-    return { ok: true, zone };
+    return { ok: true, zone, envWarning: snap.envWarning || null };
   }
 
   /**
@@ -1108,29 +1153,136 @@ export class ZoneManager {
     this._recomputeStats();
   }
 
-  _recomputeParkBonuses() {
-    const parks = [];
+  /**
+   * Evaluate TheoTown / SimCity-style environmental factors at world point (wx, wy):
+   * - Industrial pollution (scales with Lv 1/2/3 radius & intensity)
+   * - Park greenbelt cleansing (reduces pollution & boosts land value / happiness)
+   * - Nearby Residential & Commercial synergy
+   */
+  evaluateEnvironmentAt(wx, wy, ignoreZoneId = null) {
+    let rawPollution = 0;
+    let parkCleansing = 0;
+    let parkAppeal = 0;
+    let nearbyRes = 0;
+    let nearbyComm = 0;
+
     for (const z of this.zones.values()) {
-      if (z.type === 'park') parks.push(z);
+      if (z.id === ignoreZoneId) continue;
+      const zx = z.center ? z.center.x : z.bounds.cx;
+      const zy = z.center ? z.center.y : z.bounds.cy;
+      const d = dist(wx, wy, zx, zy);
+
+      if (z.type === 'industrial' && z.hasRoadAccess !== false) {
+        const aura = getZoneAuraSpec(z);
+        if (aura && d < aura.radius) {
+          const falloff = 1 - d / aura.radius;
+          rawPollution += aura.intensity * falloff * (0.45 + 0.55 * falloff);
+        }
+      } else if (z.type === 'park') {
+        const aura = getZoneAuraSpec(z);
+        if (aura && d < aura.radius) {
+          const falloff = 1 - d / aura.radius;
+          parkCleansing += aura.cleansing * falloff;
+          parkAppeal += aura.appeal * falloff;
+        }
+      } else if (z.type === 'residential' && d < 120) {
+        nearbyRes += (1 - d / 120) * (z.level || 1);
+      } else if (z.type === 'commercial' && d < 120) {
+        nearbyComm += (1 - d / 120) * (z.level || 1);
+      }
     }
+
+    const pollution = clamp(rawPollution - parkCleansing * 0.85, 0, 100);
+    return {
+      rawPollution: Math.min(100, rawPollution),
+      parkCleansing: Math.min(85, parkCleansing),
+      pollution,
+      parkAppeal: Math.min(45, parkAppeal),
+      nearbyRes,
+      nearbyComm,
+    };
+  }
+
+  _recomputeParkBonuses(congMap = null) {
     for (const z of this.zones.values()) {
       if (z.type === 'park') {
         z.parkBonus = 0;
+        z.pollution = 0;
+        z.trafficNoise = 0;
+        z.happiness = 100;
+        z.statusIssues = ['Menyerap Polusi & +Nilai Lahan'];
         continue;
       }
-      let bonus = 0;
-      for (const pk of parks) {
-        const d = dist(z.bounds.cx, z.bounds.cy, pk.bounds.cx, pk.bounds.cy);
-        if (d < 130) {
-          bonus += (1 - d / 130) * (0.5 + Math.min(1.0, pk.props.length * 0.08));
+      const zx = z.center ? z.center.x : z.bounds.cx;
+      const zy = z.center ? z.center.y : z.bounds.cy;
+      const env = this.evaluateEnvironmentAt(zx, zy, z.id);
+      const cong = congMap && z.roadSegId ? congMap.get(z.roadSegId) || 0 : 0;
+      const trafficNoise = cong > 0.62 ? Math.round((cong - 0.62) * 75) : 0;
+
+      z.pollution = Math.round(env.pollution);
+      z.parkBonus = Number(clamp(env.parkAppeal / 25, 0, 1.8).toFixed(2));
+      z.trafficNoise = trafficNoise;
+
+      let happy = 78;
+      const issues = [];
+
+      if (!z.hasRoadAccess) {
+        happy = 18;
+        issues.push('Putus dari Jalan');
+      } else if (z.type === 'residential') {
+        // Residential HATES Industrial pollution & heavy traffic noise, LOVES Parks & nearby Commercial!
+        if (env.pollution >= 12) {
+          const pen = Math.min(62, env.pollution * 0.78);
+          happy -= pen;
+          issues.push(`Polusi Industri (${Math.round(env.pollution)}%)`);
         }
+        if (trafficNoise >= 10) {
+          happy -= Math.min(18, trafficNoise * 0.55);
+          issues.push('Bising / Macet');
+        }
+        if (env.parkAppeal >= 6) {
+          happy += Math.min(20, env.parkAppeal * 0.6);
+          issues.push('Bonus Taman ✓');
+        }
+        if (env.nearbyComm >= 0.4) {
+          happy += Math.min(10, env.nearbyComm * 5);
+          issues.push('Dekat Komersil ✓');
+        }
+      } else if (z.type === 'commercial') {
+        // Commercial LOVES nearby Residential customers & Parks, only mildly bothered by severe pollution
+        if (env.nearbyRes >= 0.35) {
+          happy += Math.min(18, env.nearbyRes * 7);
+          issues.push('Ramai Pembeli ✓');
+        } else {
+          happy -= 10;
+          issues.push('Butuh Penduduk di sekitar');
+        }
+        if (env.parkAppeal >= 6) {
+          happy += Math.min(14, env.parkAppeal * 0.45);
+          issues.push('Bonus Taman ✓');
+        }
+        if (env.pollution >= 45) {
+          happy -= Math.min(22, (env.pollution - 40) * 0.45);
+          issues.push(`Polusi Tinggi (${Math.round(env.pollution)}%)`);
+        }
+      } else if (z.type === 'industrial') {
+        // Industrial thrives with clear roads & nearby commercial logistics; immune to pollution
+        happy = 84;
+        if (trafficNoise >= 18) {
+          happy -= 14;
+          issues.push('Akses Logistik Macet');
+        }
+        const aura = getZoneAuraSpec(z);
+        if (aura) issues.push(`Radius Polusi ${aura.radius}m`);
       }
-      z.parkBonus = Math.min(1.8, bonus);
+
+      z.happiness = Math.round(clamp(happy, 15, 100));
+      z.statusIssues = issues;
     }
   }
 
   /**
-   * Step pop-ring animations & legacy zone evolution (concrete road-snapped buildings stay at player-chosen level!).
+   * Step pop-ring animations, real-time traffic noise/pollution environment, & legacy zone evolution.
    */
   update(dt, roadGraph, sim) {
     for (let i = this.recentPops.length - 1; i >= 0; i--) {
@@ -1142,12 +1294,13 @@ export class ZoneManager {
     if (this.zones.size === 0) return;
 
     this._growthTimer += dt;
-    if (this._growthTimer < 0.85) return;
+    if (this._growthTimer < 1.1) return;
     const stepDt = this._growthTimer;
     this._growthTimer = 0;
 
     const demand = this.stats.demand;
     const congMap = sim && sim.congestionBySeg ? sim.congestionBySeg : null;
+    this._recomputeParkBonuses(congMap);
     let grewAny = false;
 
     for (const z of this.zones.values()) {
@@ -1180,10 +1333,8 @@ export class ZoneManager {
       }
     }
 
-    if (grewAny) {
-      this._recomputeStats();
-      this.version++;
-    }
+    this._recomputeStats();
+    if (grewAny) this.version++;
   }
 
   _recomputeStats() {
@@ -1196,6 +1347,10 @@ export class ZoneManager {
     let cZones = 0;
     let iZones = 0;
     let iBuildingCount = 0;
+    let happySum = 0;
+    let happyCount = 0;
+    let polSum = 0;
+    let polCount = 0;
 
     for (const z of this.zones.values()) {
       const spec = ZONE_TYPES[z.type];
@@ -1209,15 +1364,27 @@ export class ZoneManager {
       else if (z.type === 'commercial') cZones++;
       else if (z.type === 'industrial') iZones++;
 
+      const h = z.happiness ?? 80;
+      happySum += h;
+      happyCount++;
+      if (z.type === 'residential') {
+        polSum += z.pollution || 0;
+        polCount++;
+      }
+
       if (z.kind === 'building') {
         if (!z.hasRoadAccess) continue;
         const bSpec = getBuildingSpec(z.type, z.density);
         if (bSpec) {
-          pop += bSpec.pop;
-          jobs += bSpec.jobs;
-          if (z.type === 'commercial') cJobs += bSpec.jobs;
+          // Happiness & environment directly affect effective Population & Commercial output (TheoTown/SimCity rule!)
+          const effFactor = z.type === 'industrial' ? 1.0 : 0.38 + 0.72 * (h / 100);
+          const effPop = Math.round(bSpec.pop * effFactor);
+          const effJobs = Math.round(bSpec.jobs * effFactor);
+          pop += effPop;
+          jobs += effJobs;
+          if (z.type === 'commercial') cJobs += effJobs;
           else if (z.type === 'industrial') {
-            iJobs += bSpec.jobs;
+            iJobs += effJobs;
             iBuildingCount += bSpec.level;
           }
         }
@@ -1249,6 +1416,8 @@ export class ZoneManager {
     this.stats.cZones = cZones;
     this.stats.iZones = iZones;
     this.stats.iCells = iBuildingCount;
+    this.stats.happiness = happyCount > 0 ? Math.round(happySum / happyCount) : 100;
+    this.stats.avgPollution = polCount > 0 ? Math.round(polSum / polCount) : 0;
     this.stats.demand = {
       R: Number(baseR.toFixed(2)),
       C: Number(baseC.toFixed(2)),

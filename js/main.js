@@ -139,6 +139,7 @@ const el = {
   statSpeed: document.getElementById('stat-speed'),
   statCongestion: document.getElementById('stat-congestion'),
   statPopulation: document.getElementById('stat-population'),
+  statHappiness: document.getElementById('stat-happiness'),
   rciBarR: document.getElementById('rci-bar-r'),
   rciBarC: document.getElementById('rci-bar-c'),
   rciBarI: document.getElementById('rci-bar-i'),
@@ -1372,10 +1373,12 @@ function syncPropsPanel() {
     }
     if (el.propZoneMeta) {
       if (selZone.type === 'park') {
-        el.propZoneMeta.textContent = `Luas: ${Math.round(selZone.areaSqM || 0)} m² · ${selZone.props.length} objek taman`;
+        el.propZoneMeta.textContent = `Luas: ${Math.round(selZone.areaSqM || 0)} m² · ${selZone.props.length} objek · Menyerap Polusi & +Nilai Lahan`;
       } else if (isBld && bSpec) {
-        const capTxt = bSpec.pop > 0 ? `Populasi +${bSpec.pop}` : `Pekerjaan +${bSpec.jobs}`;
-        el.propZoneMeta.textContent = `${bSpec.width}×${bSpec.depth}m · ${capTxt} · ${selZone.hasRoadAccess ? 'Terhubung Jalan ✓' : 'Putus dari Jalan!'}`;
+        const capTxt = bSpec.pop > 0 ? `Pop +${bSpec.pop}` : `Kerja +${bSpec.jobs}`;
+        const happyTxt = `Nyaman ${selZone.happiness ?? 80}%`;
+        const issueTxt = selZone.statusIssues && selZone.statusIssues.length > 0 ? ` · ${selZone.statusIssues.join(', ')}` : '';
+        el.propZoneMeta.textContent = `${bSpec.width}×${bSpec.depth}m · ${capTxt} · ${happyTxt}${issueTxt}`;
       } else {
         const areaTxt = `${Math.round(selZone.areaSqM || 0)} m²`;
         el.propZoneMeta.textContent = `Luas: ${areaTxt} · ${selZone.buildings.length} bangunan · ${selZone.hasRoadAccess ? 'Akses Jalan ✓' : 'Butuh Jalan!'}`;
@@ -1704,7 +1707,11 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       const res = zoneManager.addBuilding(wx, wy, uiState.zoneBrush, uiState.zoneDensity, roadGraph, currentTerrain);
       if (res.ok) {
         const bSpec = getBuildingSpec(res.zone.type, res.zone.density);
-        showToast(`${bSpec ? `${bSpec.name} (${bSpec.sizeLabel})` : 'Bangunan'} terhubung ke jalan!`, 1600);
+        if (res.envWarning) {
+          showToast(`⚠ ${res.envWarning}`, 2600);
+        } else {
+          showToast(`${bSpec ? `${bSpec.name} (${bSpec.sizeLabel})` : 'Bangunan'} terhubung ke jalan!`, 1600);
+        }
       } else if (res.reason) {
         showToast(`⚠ ${res.reason}`, 1800);
       }
@@ -2625,6 +2632,11 @@ function loop(now) {
       el.statSpeed.textContent = `${sim.stats.avgSpeedKmh} km/j`;
       el.statCongestion.textContent = `${sim.stats.congestionPct}%`;
       if (el.statPopulation) el.statPopulation.textContent = zoneManager.stats.population;
+      if (el.statHappiness) {
+        const h = zoneManager.stats.happiness ?? 100;
+        el.statHappiness.textContent = `${h}%`;
+        el.statHappiness.style.color = h >= 75 ? '#34d399' : h >= 52 ? '#fbbf24' : '#f87171';
+      }
       const d = zoneManager.stats.demand;
       if (el.rciBarR) el.rciBarR.style.height = `${Math.round(Math.max(12, Math.min(100, (d.R + 1) * 50)))}%`;
       if (el.rciBarC) el.rciBarC.style.height = `${Math.round(Math.max(12, Math.min(100, (d.C + 1) * 50)))}%`;

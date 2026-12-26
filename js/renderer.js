@@ -12,7 +12,7 @@ import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIn
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry, computeBottleneckTransition } from './roadGraph.js';
 import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING } from './slipRoads.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
-import { ZONE_TYPES, DENSITY_LEVELS, makeRectPolygon } from './zoning.js';
+import { ZONE_TYPES, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -1594,7 +1594,7 @@ export class GameRenderer {
       }
     }
 
-    // Disconnected-from-road warning badge if its road was deleted later
+    // Disconnected-from-road OR Industrial-pollution warning badge (TheoTown/SimCity rule!)
     if (!zone.hasRoadAccess && showDetail) {
       const badgeR = Math.max(4.0, 5.8 * invScale);
       ctx.fillStyle = 'rgba(239, 68, 68, 0.94)';
@@ -1606,6 +1606,20 @@ export class GameRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('!', 0, 0);
+    } else if (zone.type === 'residential' && (zone.pollution || 0) >= 18 && showDetail) {
+      const badgeR = Math.max(4.0, 5.8 * invScale);
+      ctx.fillStyle = 'rgba(147, 51, 234, 0.92)';
+      ctx.beginPath();
+      ctx.arc(0, 0, badgeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = Math.max(0.7, 1.0 * invScale);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${Math.max(4.8, 6.6 * invScale)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('☠', 0, 0.3);
     }
 
     ctx.restore();
@@ -1615,7 +1629,7 @@ export class GameRenderer {
    * Flexible 2D Urban Buildings (3-Level Road-Connected) & Custom Park Builder Renderer:
    * - Road-snapped 3-Level Buildings (Penduduk, Komersil, Industri — Kecil / Sedang / Besar)
    * - Polygon & Rectangle Custom Parks with 8 editable park props
-   * - Selected outline + draggable corner vertex handles (for Parks)
+   * - TheoTown/SimCity Environmental Auras (Industrial Pollution & Park Greenbelt Cleansing)
    */
   _drawZones(ctx, zoneManager, camera, simTime, uiState = null) {
     if (!zoneManager || !zoneManager.zones || zoneManager.zones.size === 0) return;
@@ -1625,6 +1639,7 @@ export class GameRenderer {
     const showDetail = camera.zoom >= 0.38;
     const invScale = 1 / Math.max(0.25, camera.zoom);
     const selectedId = uiState ? uiState.selectedZoneId : null;
+    const showEnvAuras = Boolean(uiState && (uiState.tool === 'zone' || uiState.selectedZoneId));
 
     const tracePoly = (poly) => {
       ctx.beginPath();
@@ -1634,6 +1649,39 @@ export class GameRenderer {
     };
 
     ctx.save();
+
+    // 0. TheoTown / SimCity Environmental Auras (visible when placing/editing buildings or parks)
+    if (showEnvAuras) {
+      for (const z of zoneManager.zones.values()) {
+        const aura = getZoneAuraSpec(z);
+        if (!aura) continue;
+        const zx = z.center ? z.center.x : z.bounds.cx;
+        const zy = z.center ? z.center.y : z.bounds.cy;
+        if (zx + aura.radius < bounds.minX || zx - aura.radius > bounds.maxX || zy + aura.radius < bounds.minY || zy - aura.radius > bounds.maxY) {
+          continue;
+        }
+        const grad = ctx.createRadialGradient(zx, zy, 6, zx, zy, aura.radius);
+        if (aura.kind === 'pollution') {
+          grad.addColorStop(0, 'rgba(147, 51, 234, 0.24)');
+          grad.addColorStop(0.65, 'rgba(180, 83, 9, 0.14)');
+          grad.addColorStop(1, 'rgba(147, 51, 234, 0)');
+        } else {
+          grad.addColorStop(0, 'rgba(20, 184, 166, 0.22)');
+          grad.addColorStop(0.7, 'rgba(34, 197, 94, 0.10)');
+          grad.addColorStop(1, 'rgba(20, 184, 166, 0)');
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(zx, zy, aura.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = aura.kind === 'pollution' ? 'rgba(168, 85, 247, 0.45)' : 'rgba(20, 184, 166, 0.42)';
+        ctx.lineWidth = Math.max(0.8, 1.2 * invScale);
+        ctx.setLineDash([5 * invScale, 4 * invScale]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
     for (const zone of zoneManager.zones.values()) {
       const zb = zone.bounds;
       if (!zb || zb.maxX < bounds.minX - pad || zb.minX > bounds.maxX + pad || zb.maxY < bounds.minY - pad || zb.minY > bounds.maxY + pad) {
@@ -4894,6 +4942,22 @@ export class GameRenderer {
         );
 
         // Draw translucent live preview of the actual 2D building + driveway when snapped!
+        // Live Industrial pollution radius ring so player sees exact danger zone before placing!
+        if (snap.ok && snap.type === 'industrial' && snap.center) {
+          const pSpec = POLLUTION_BY_LEVEL[snap.levelKey] || POLLUTION_BY_LEVEL.medium;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(snap.center.x, snap.center.y, pSpec.radius, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(147, 51, 234, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(168, 85, 247, 0.65)';
+          ctx.lineWidth = Math.max(1.0, 1.4 * invScale);
+          ctx.setLineDash([6 * invScale, 4 * invScale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
         if (snap.ok) {
           ctx.save();
           ctx.globalAlpha = 0.72;
@@ -4923,7 +4987,7 @@ export class GameRenderer {
           ctx.restore();
         }
 
-        // Crisp footprint outline (category color when connected & valid, red when blocked or far from road)
+        // Crisp footprint outline (amber if polluted/warning, category color if clean, red if invalid)
         if (snap.polygon && snap.polygon.length >= 3) {
           ctx.beginPath();
           ctx.moveTo(snap.polygon[0].x, snap.polygon[0].y);
@@ -4932,18 +4996,28 @@ export class GameRenderer {
           if (!snap.ok) {
             ctx.fillStyle = 'rgba(229, 72, 77, 0.30)';
             ctx.fill();
+          } else if (snap.envWarning) {
+            ctx.fillStyle = 'rgba(217, 119, 6, 0.22)';
+            ctx.fill();
           }
-          ctx.strokeStyle = snap.ok ? zSpec.stroke : '#ef4444';
+          ctx.strokeStyle = !snap.ok ? '#ef4444' : snap.envWarning ? '#f59e0b' : zSpec.stroke;
           ctx.lineWidth = Math.max(1.6, 2.2 * invScale);
           ctx.setLineDash([6 * invScale, 4 * invScale]);
           ctx.stroke();
           ctx.setLineDash([]);
         }
 
-        const badge = snap.ok
-          ? `${snap.spec.name.toUpperCase()} (${snap.spec.sizeLabel.toUpperCase()}) · ${snap.width}×${snap.depth}m`
-          : `⚠ ${snap.reason || 'HARUS DI TEPI JALAN'}`;
-        drawPinLabel(snap.bounds.cx, snap.bounds.minY, badge, snap.ok ? zSpec.stroke : '#c93338');
+        const badge = !snap.ok
+          ? `⚠ ${snap.reason || 'HARUS DI TEPI JALAN'}`
+          : snap.envWarning
+            ? `⚠ ${snap.envWarning.toUpperCase()}`
+            : `${snap.spec.name.toUpperCase()} (${snap.spec.sizeLabel.toUpperCase()}) · ${snap.width}×${snap.depth}m`;
+        drawPinLabel(
+          snap.bounds.cx,
+          snap.bounds.minY,
+          badge,
+          !snap.ok ? '#c93338' : snap.envWarning ? '#b45309' : zSpec.stroke
+        );
         ctx.restore();
         return;
       }

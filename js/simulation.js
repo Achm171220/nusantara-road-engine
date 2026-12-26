@@ -574,6 +574,22 @@ export class TrafficSimulation {
         // Ignore opposing-lane vehicles moving completely in the opposite direction unless directly intersecting
         const headingDot = Math.cos(relAng);
         if (headingDot < -0.78 && !lane.isConnector && !(o.lane && o.lane.isConnector)) continue;
+
+        // 2-Lane Left-Turn Bus/Truck Fix:
+        // A kerb-hugging left-turn connector (turnType === 'left') stays strictly on the outer-left curb
+        // and NEVER crosses into opposing lanes of the entry or exit road!
+        // Ignore vehicles on opposing non-connector lanes so long buses (9.5m) never phantom-brake on 2-lane turns!
+        const myLeftTurnConn = lane.isConnector && lane.turnType === 'left';
+        if (myLeftTurnConn && o.lane && !o.lane.isConnector) {
+          const toLaneObj = this.laneGraph.lanes.get(lane.toLaneId);
+          const fromLaneObj = this.laneGraph.lanes.get(lane.fromLaneId);
+          const isOpposingOnExit = toLaneObj && o.lane.segId === lane.outSegId && o.lane.dir !== toLaneObj.dir;
+          const isOpposingOnEntry = fromLaneObj && o.lane.segId === lane.inSegId && o.lane.dir !== fromLaneObj.dir;
+          if (isOpposingOnExit || isOpposingOnEntry || headingDot < -0.25) {
+            continue;
+          }
+        }
+
         // On skewed X-intersections, a stopped red-light car waiting behind its stop line on ANOTHER road arm
         // must NEVER freeze vehicles launching on GREEN!
         if (
@@ -588,7 +604,7 @@ export class TrafficSimulation {
         }
         // Left-turn vehicles in leftmost lane (LTOR) glide smoothly past cars stopped on red in adjacent straight/right lanes
         const isMyLeftTurn =
-          (lane.isConnector && lane.turnType === 'left') ||
+          myLeftTurnConn ||
           (!lane.isConnector && lane.lanePos === 0 && v.nextConnector && v.nextConnector.turnType === 'left');
         if (
           isMyLeftTurn &&
@@ -603,8 +619,11 @@ export class TrafficSimulation {
 
         const effOLong = o.spec.length * absCos + o.spec.width * absSin;
         const effOLat = o.spec.length * absSin + o.spec.width * absCos;
-        const minLong = spec.length * 0.5 + effOLong * 0.5 + 1.3;
-        const minLat = spec.width * 0.5 + effOLat * 0.5 + 0.42;
+        // Tighter lateral envelope during curved connector turns so long buses glide cleanly on 2-lane roads
+        const minLong = spec.length * 0.5 + effOLong * 0.5 + (myLeftTurnConn ? 0.9 : 1.3);
+        const minLat = lane.isConnector
+          ? spec.width * 0.45 + effOLat * 0.42 + 0.28
+          : spec.width * 0.5 + effOLat * 0.5 + 0.42;
 
         if (sideDot < minLat) {
           // Deadlock-free tie-breaker ONLY if both vehicles are dead-stopped for >2.2s
