@@ -10,7 +10,7 @@ import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundar
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad } from './slipRoads.js';
-import { ZoneManager, ZONE_TYPES } from './zoning.js';
+import { ZoneManager, ZONE_TYPES, getBuildingSpec } from './zoning.js';
 
 // ==================== App State ====================
 const canvas = document.getElementById('game-canvas');
@@ -313,14 +313,19 @@ function updateBuildHint() {
       ? 'Pilih End Anchor pada lajur tujuan · Klik kanan / "Selesai" batal'
       : 'Slip Anchor: Klik lajur jalan untuk pasang Start Node (mendukung banyak slip road di 1 ruas!)',
     roundabout: 'Klik area peta untuk menempatkan bundaran',
-    zone:
-      uiState.zoneBrush === 'erase'
-        ? 'Klik kawasan/taman yang ingin dihapus'
-        : uiState.zoneShape === 'polygon'
+    zone: (() => {
+      if (uiState.zoneBrush === 'erase') return 'Klik bangunan atau taman yang ingin dihapus';
+      if (uiState.zoneBrush === 'park') {
+        return uiState.zoneShape === 'polygon'
           ? uiState.zonePolyPoints.length >= 3
-            ? `Poligon ${zoneNames[uiState.zoneBrush]} (${uiState.zonePolyPoints.length} titik): Klik titik awal / "Selesai" untuk menutup`
-            : `Poligon ${zoneNames[uiState.zoneBrush]}: Klik titik-titik bebas membentuk area kawasan`
-          : `Kotak ${zoneNames[uiState.zoneBrush]}: Tarik persegi bebas atau klik untuk membuat kawasan`,
+            ? `Taman Poligon (${uiState.zonePolyPoints.length} titik): Klik titik awal / "Selesai" untuk menutup`
+            : 'Taman Poligon: Klik titik-titik bebas membentuk area taman'
+          : 'Taman Kotak: Tarik persegi bebas atau klik untuk membuat taman kustom';
+      }
+      const bSpec = getBuildingSpec(uiState.zoneBrush, uiState.zoneDensity);
+      const bLabel = bSpec ? `${bSpec.name} (${bSpec.sizeLabel} · ${bSpec.width}×${bSpec.depth}m)` : zoneNames[uiState.zoneBrush];
+      return `${bLabel}: Klik di tepi jalan untuk menempatkan bangunan terhubung jalan`;
+    })(),
     upgrade: `Klik ruas jalan untuk upgrade ke ${(ROAD_TYPES[uiState.buildConfig.type]?.name || 'Jalan')} (${uiState.buildConfig.lanes} lajur)`,
     delete: 'Klik ruas jalan, slip road, kawasan, atau simpul untuk menghapus',
     pan: 'Tarik peta untuk menggeser kamera · Scroll untuk zoom',
@@ -875,11 +880,23 @@ function initGameUI() {
     });
   }
   if (el.zoneBrushStrip) {
+    const sepLevel = document.getElementById('zone-sep-level');
+    const sepShape = document.getElementById('zone-sep-shape');
+    const syncZoneBrushSubchips = () => {
+      const isBuilding = uiState.zoneBrush === 'residential' || uiState.zoneBrush === 'commercial' || uiState.zoneBrush === 'industrial';
+      const isPark = uiState.zoneBrush === 'park';
+      if (sepLevel) sepLevel.classList.toggle('hidden', !isBuilding);
+      el.zoneBrushStrip.querySelectorAll('.zone-density-chip').forEach((b) => b.classList.toggle('hidden', !isBuilding));
+      if (sepShape) sepShape.classList.toggle('hidden', !isPark);
+      el.zoneBrushStrip.querySelectorAll('.zone-shape-chip').forEach((b) => b.classList.toggle('hidden', !isPark));
+    };
     el.zoneBrushStrip.querySelectorAll('.zone-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
         uiState.zoneBrush = btn.dataset.zone || 'residential';
         uiState.zonePolyPoints = [];
+        uiState.zoneDragStart = null;
         el.zoneBrushStrip.querySelectorAll('.zone-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        syncZoneBrushSubchips();
         updateBuildHint();
       });
     });
@@ -898,6 +915,7 @@ function initGameUI() {
         updateBuildHint();
       });
     });
+    syncZoneBrushSubchips();
   }
   if (el.propZoneTypeGroup) {
     el.propZoneTypeGroup.querySelectorAll('button').forEach((btn) => {
@@ -1329,7 +1347,14 @@ function syncPropsPanel() {
 
   if (showZone && selZone) {
     const zSpec = ZONE_TYPES[selZone.type] || ZONE_TYPES.residential;
-    el.propsTitle.textContent = selZone.type === 'park' ? 'Custom Park Builder' : `Edit Kawasan ${zSpec.name}`;
+    const isBld = selZone.kind === 'building';
+    const bSpec = isBld ? getBuildingSpec(selZone.type, selZone.density) : null;
+    el.propsTitle.textContent =
+      selZone.type === 'park'
+        ? 'Custom Park Builder'
+        : bSpec
+          ? `${bSpec.name} (${bSpec.sizeLabel})`
+          : `Edit ${zSpec.name}`;
     if (el.propZoneTypeGroup) {
       el.propZoneTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.ztype === selZone.type));
     }
@@ -1342,13 +1367,19 @@ function syncPropsPanel() {
     if (el.parkBuilderBlock) {
       el.parkBuilderBlock.classList.toggle('hidden', selZone.type !== 'park');
     }
+    if (el.btnDeleteZone) {
+      el.btnDeleteZone.textContent = selZone.type === 'park' ? 'Hapus Taman' : 'Hapus Bangunan';
+    }
     if (el.propZoneMeta) {
-      const areaTxt = `${Math.round(selZone.areaSqM || 0)} m²`;
-      const detailTxt =
-        selZone.type === 'park'
-          ? `${selZone.props.length} objek taman`
-          : `${selZone.buildings.length} bangunan · ${selZone.hasRoadAccess ? 'Akses Jalan ✓' : 'Butuh Jalan!'}`;
-      el.propZoneMeta.textContent = `Luas: ${areaTxt} · ${detailTxt}`;
+      if (selZone.type === 'park') {
+        el.propZoneMeta.textContent = `Luas: ${Math.round(selZone.areaSqM || 0)} m² · ${selZone.props.length} objek taman`;
+      } else if (isBld && bSpec) {
+        const capTxt = bSpec.pop > 0 ? `Populasi +${bSpec.pop}` : `Pekerjaan +${bSpec.jobs}`;
+        el.propZoneMeta.textContent = `${bSpec.width}×${bSpec.depth}m · ${capTxt} · ${selZone.hasRoadAccess ? 'Terhubung Jalan ✓' : 'Putus dari Jalan!'}`;
+      } else {
+        const areaTxt = `${Math.round(selZone.areaSqM || 0)} m²`;
+        el.propZoneMeta.textContent = `Luas: ${areaTxt} · ${selZone.buildings.length} bangunan · ${selZone.hasRoadAccess ? 'Akses Jalan ✓' : 'Butuh Jalan!'}`;
+      }
     }
     return;
   }
@@ -1661,11 +1692,26 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     if (uiState.zoneBrush === 'erase') {
       const hitZ = zoneManager.findZoneAt(wx, wy);
       if (hitZ) {
+        const lbl = hitZ.type === 'park' ? 'Taman' : hitZ.buildingName || 'Bangunan';
         zoneManager.deleteZone(hitZ.id);
-        showToast('Kawasan dihapus', 1300);
+        showToast(`${lbl} dihapus`, 1300);
       }
       return;
     }
+
+    // Penduduk / Komersil / Industri: direct 3-level road-connected building placement (NOT zoning!)
+    if (uiState.zoneBrush === 'residential' || uiState.zoneBrush === 'commercial' || uiState.zoneBrush === 'industrial') {
+      const res = zoneManager.addBuilding(wx, wy, uiState.zoneBrush, uiState.zoneDensity, roadGraph, currentTerrain);
+      if (res.ok) {
+        const bSpec = getBuildingSpec(res.zone.type, res.zone.density);
+        showToast(`${bSpec ? `${bSpec.name} (${bSpec.sizeLabel})` : 'Bangunan'} terhubung ke jalan!`, 1600);
+      } else if (res.reason) {
+        showToast(`⚠ ${res.reason}`, 1800);
+      }
+      return;
+    }
+
+    // Taman (Custom Park Builder): freeform Polygon or Drag-Rectangle
     if (uiState.zoneShape === 'polygon') {
       if (!isPointInBoundary(wx, wy, currentTerrain)) {
         showToast('⚠ Titik poligon harus berada di dalam batas wilayah!', 1600);
@@ -1680,11 +1726,10 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       updateBuildHint();
       return;
     }
-    // Single-tap rect mode: create a neat 34x34m zone centered at tap!
-    const res = zoneManager.addRectZone(wx - 17, wy - 17, wx + 17, wy + 17, uiState.zoneBrush, uiState.zoneDensity, roadGraph, currentTerrain);
+    // Single-tap rect park: create a neat 34x34m custom park centered at tap!
+    const res = zoneManager.addRectZone(wx - 17, wy - 17, wx + 17, wy + 17, 'park', uiState.zoneDensity, roadGraph, currentTerrain);
     if (res.ok) {
-      const zName = ZONE_TYPES[res.zone.type]?.name || 'Zona';
-      showToast(`Kawasan ${zName} dibuat! (Klik dengan Edit untuk ubah ukuran/isi)`, 1700);
+      showToast('Taman Kustom dibuat! (Klik dengan Edit untuk desain isi taman)', 1700);
     } else if (res.reason) {
       showToast(`⚠ ${res.reason}`, 1800);
     }
@@ -2220,7 +2265,7 @@ function initInput() {
           uiState.draggingZoneMove = { zoneId: zHit.id, lastX: world.x, lastY: world.y, moved: false };
         }
       }
-    } else if (uiState.tool === 'zone' && uiState.zoneShape === 'rect' && uiState.zoneBrush !== 'erase') {
+    } else if (uiState.tool === 'zone' && uiState.zoneBrush === 'park' && uiState.zoneShape === 'rect') {
       uiState.zoneDragStart = { x: world.x, y: world.y };
     } else if ((uiState.tool === 'straight' || uiState.tool === 'slip') && !uiState.buildStart && !uiState.slipStartAnchor) {
       // Allow optional fluid drag-to-build (press, drag > 22px, release) alongside normal click-click!

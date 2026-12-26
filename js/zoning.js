@@ -57,10 +57,62 @@ export const ZONE_TYPES = {
 };
 
 export const DENSITY_LEVELS = {
-  low: { id: 'low', name: 'Rendah', maxLevel: 1, spacing: 18, pad: 4.5 },
-  medium: { id: 'medium', name: 'Sedang', maxLevel: 2, spacing: 16, pad: 3.5 },
-  high: { id: 'high', name: 'Tinggi', maxLevel: 3, spacing: 15, pad: 2.8 },
+  low: { id: 'low', name: 'Kecil', level: 1, maxLevel: 1, spacing: 18, pad: 4.5 },
+  medium: { id: 'medium', name: 'Sedang', level: 2, maxLevel: 2, spacing: 16, pad: 3.5 },
+  high: { id: 'high', name: 'Besar', level: 3, maxLevel: 3, spacing: 15, pad: 2.8 },
 };
+
+// 9 Distinct Road-Connected 2D Building Types (3 Categories × 3 Sizes: Kecil / Sedang / Besar)
+export const BUILDING_SPECS = {
+  residential: {
+    low: {
+      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Rumah Limasan',
+      width: 18, depth: 16, drivewayW: 4.0, pop: 18, jobs: 0, trafficWeight: 2,
+    },
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Klaster Perumahan',
+      width: 30, depth: 24, drivewayW: 5.4, pop: 56, jobs: 0, trafficWeight: 5,
+    },
+    high: {
+      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Apartemen Rusunami',
+      width: 44, depth: 34, drivewayW: 7.2, pop: 145, jobs: 4, trafficWeight: 10,
+    },
+  },
+  commercial: {
+    low: {
+      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Minimarket Nusantara',
+      width: 18, depth: 16, drivewayW: 4.4, pop: 0, jobs: 14, trafficWeight: 3,
+    },
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Deretan Ruko Modern',
+      width: 32, depth: 24, drivewayW: 6.2, pop: 0, jobs: 48, trafficWeight: 6,
+    },
+    high: {
+      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Grand Plaza & Menara',
+      width: 48, depth: 36, drivewayW: 8.2, pop: 0, jobs: 130, trafficWeight: 12,
+    },
+  },
+  industrial: {
+    low: {
+      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Bengkel & Gudang',
+      width: 20, depth: 18, drivewayW: 5.0, pop: 0, jobs: 16, trafficWeight: 3,
+    },
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Pabrik Menengah',
+      width: 34, depth: 26, drivewayW: 6.8, pop: 0, jobs: 54, trafficWeight: 7,
+    },
+    high: {
+      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Kawasan Industri & Logistik',
+      width: 52, depth: 38, drivewayW: 8.6, pop: 0, jobs: 145, trafficWeight: 14,
+    },
+  },
+};
+
+export function getBuildingSpec(type, levelKey = 'medium') {
+  const cat = BUILDING_SPECS[type];
+  if (!cat) return null;
+  return cat[levelKey] || cat.medium;
+}
 
 export const PARK_PROP_TYPES = {
   tree: { id: 'tree', name: 'Pohon', radius: 3.4, minClear: 4.8 },
@@ -121,6 +173,23 @@ export function makeRectPolygon(x0, y0, x1, y1) {
     { x: maxX, y: maxY },
     { x: minX, y: maxY },
   ];
+}
+
+export function makeOrientedRectPolygon(cx, cy, w, d, angle) {
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const pts = [
+    [-hw, -hd],
+    [hw, -hd],
+    [hw, hd],
+    [-hw, hd],
+  ];
+  return pts.map(([lx, ly]) => ({
+    x: cx + lx * cos - ly * sin,
+    y: cy + lx * sin + ly * cos,
+  }));
 }
 
 export function distToSegment(px, py, ax, ay, bx, by) {
@@ -235,7 +304,216 @@ export class ZoneManager {
   }
 
   /**
-   * Create a new Flexible Zone (Rectangle or Freeform Polygon).
+   * Compute exact road-snapped placement, orientation, footprint polygon, and physical driveway
+   * for a 3-level Building (Penduduk / Komersil / Industri — Kecil / Sedang / Besar).
+   * Strictly requires a nearby ground road (elevation === 0), stays inside region boundary,
+   * avoids water & other buildings, and never interferes with flyovers (+1/+2) or underpasses (-1/-2).
+   */
+  computeRoadSnapPlacement(wx, wy, type, levelKey = 'medium', roadGraph, terrain, ignoreZoneId = null) {
+    const bSpec = getBuildingSpec(type, levelKey);
+    if (!bSpec) return { ok: false, reason: 'Tipe bangunan tidak dikenal' };
+
+    const makeFallbackGhost = (reason) => {
+      const poly = makeOrientedRectPolygon(wx, wy, bSpec.width, bSpec.depth, 0);
+      return {
+        ok: false,
+        reason,
+        spec: bSpec,
+        type,
+        levelKey: bSpec.levelKey,
+        level: bSpec.level,
+        center: { x: wx, y: wy },
+        angle: 0,
+        width: bSpec.width,
+        depth: bSpec.depth,
+        polygon: poly,
+        bounds: polygonBounds(poly),
+        roadSegId: null,
+        roadT: 0.5,
+        driveway: null,
+      };
+    };
+
+    if (!roadGraph || roadGraph.segments.size === 0) {
+      return makeFallbackGhost('Bangun jalan terlebih dahulu');
+    }
+
+    // Find nearest ground road segment (prefer normal roads over slip roads / roundabouts)
+    let hit = roadGraph.findNearestSegment(wx, wy, 68, 0);
+    if (hit && (hit.seg.isSlipRoad || hit.seg.isRoundabout)) {
+      hit = null;
+    }
+    if (!hit) {
+      return makeFallbackGhost('Harus terhubung di tepi jalan');
+    }
+
+    const elev = roadGraph.getSegmentElevationAt
+      ? roadGraph.getSegmentElevationAt(hit.seg, hit.t)
+      : (hit.seg.elevation || 0);
+    if (Math.abs(elev) >= 0.45) {
+      return makeFallbackGhost('Hanya bisa terhubung di jalan permukaan (Elevasi 0)');
+    }
+
+    const n0 = roadGraph.nodes.get(hit.seg.n0);
+    const n1 = roadGraph.nodes.get(hit.seg.n1);
+    if (!n0 || !n1) return makeFallbackGhost('Jalan tidak valid');
+
+    const roadPt = hit.point;
+    const tan = quadTangent(n0, hit.seg.ctrl, n1, hit.t);
+    let outN = { x: -tan.y, y: tan.x };
+    const toPtrX = wx - roadPt.x;
+    const toPtrY = wy - roadPt.y;
+    if (toPtrX * outN.x + toPtrY * outN.y < 0) {
+      outN = { x: -outN.x, y: -outN.y };
+    }
+
+    const roadSpec = computeRoadGeometrySpec(hit.seg);
+    const frontDist = roadSpec.totalW * 0.5 + 1.4;
+    const centerDist = frontDist + bSpec.depth * 0.5;
+    const cx = roadPt.x + outN.x * centerDist;
+    const cy = roadPt.y + outN.y * centerDist;
+
+    // Local +X along road, local -Y ALWAYS facing directly toward the road!
+    const rightDir = { x: -outN.y, y: outN.x };
+    const angle = Math.atan2(rightDir.y, rightDir.x);
+    const poly = makeOrientedRectPolygon(cx, cy, bSpec.width, bSpec.depth, angle);
+    const bounds = polygonBounds(poly);
+
+    // Physical driveway bridging road asphalt edge to the front of the building lot
+    const roadEdgePt = {
+      x: roadPt.x + outN.x * Math.max(1.0, roadSpec.pavedW * 0.5 - 0.5),
+      y: roadPt.y + outN.y * Math.max(1.0, roadSpec.pavedW * 0.5 - 0.5),
+    };
+    const lotFrontPt = {
+      x: roadPt.x + outN.x * (frontDist + 0.8),
+      y: roadPt.y + outN.y * (frontDist + 0.8),
+    };
+    const driveway = {
+      roadEdgePt,
+      lotFrontPt,
+      width: bSpec.drivewayW,
+      angle: Math.atan2(outN.y, outN.x),
+    };
+
+    const result = {
+      ok: true,
+      reason: null,
+      spec: bSpec,
+      type,
+      levelKey: bSpec.levelKey,
+      level: bSpec.level,
+      center: { x: cx, y: cy },
+      angle,
+      width: bSpec.width,
+      depth: bSpec.depth,
+      polygon: poly,
+      bounds,
+      roadSegId: hit.seg.id,
+      roadT: hit.t,
+      driveway,
+    };
+
+    // Sample center + 4 corners + 4 edge midpoints for boundary, water, and ground-road clearance
+    const samples = [{ x: cx, y: cy }];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      samples.push(a);
+      samples.push({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 });
+    }
+
+    for (const sp of samples) {
+      if (terrain) {
+        if (!isPointInBoundary(sp.x, sp.y, terrain)) {
+          return { ...result, ok: false, reason: 'Keluar batas wilayah peta' };
+        }
+        if (isPointInWater(sp.x, sp.y, terrain)) {
+          return { ...result, ok: false, reason: 'Tidak bisa di atas sungai / perairan' };
+        }
+      }
+      if (!this.isPointClearOfRoadsAndWater(sp.x, sp.y, 0.4, roadGraph, null)) {
+        return { ...result, ok: false, reason: 'Menabrak badan jalan lain' };
+      }
+    }
+
+    // Prevent overlap with any existing building or park
+    for (const other of this.zones.values()) {
+      if (other.id === ignoreZoneId) continue;
+      if (
+        bounds.maxX < other.bounds.minX ||
+        bounds.minX > other.bounds.maxX ||
+        bounds.maxY < other.bounds.minY ||
+        bounds.minY > other.bounds.maxY
+      ) {
+        continue;
+      }
+      for (const sp of samples) {
+        if (pointInPolygon(sp.x, sp.y, other.polygon)) {
+          return { ...result, ok: false, reason: 'Tumpang tindih dengan bangunan / taman lain' };
+        }
+      }
+      for (const op of other.polygon) {
+        if (pointInPolygon(op.x, op.y, poly)) {
+          return { ...result, ok: false, reason: 'Tumpang tindih dengan bangunan / taman lain' };
+        }
+      }
+      if (pointInPolygon(other.bounds.cx, other.bounds.cy, poly)) {
+        return { ...result, ok: false, reason: 'Tumpang tindih dengan bangunan / taman lain' };
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Place a concrete 3-Level Road-Connected Building (Penduduk / Komersil / Industri — Kecil / Sedang / Besar).
+   */
+  addBuilding(wx, wy, type, levelKey = 'medium', roadGraph, terrain) {
+    const snap = this.computeRoadSnapPlacement(wx, wy, type, levelKey, roadGraph, terrain);
+    if (!snap.ok) return { ok: false, reason: snap.reason };
+
+    const seed = hash2D(snap.center.x, snap.center.y, this._nextId);
+    const zone = {
+      id: this._id('bldlot'),
+      kind: 'building',
+      type,
+      shape: 'building',
+      density: snap.levelKey,
+      level: snap.level,
+      buildingName: snap.spec.name,
+      width: snap.width,
+      depth: snap.depth,
+      center: snap.center,
+      angle: snap.angle,
+      polygon: snap.polygon,
+      bounds: snap.bounds,
+      areaSqM: snap.width * snap.depth,
+      roadSegId: snap.roadSegId,
+      roadT: snap.roadT,
+      hasRoadAccess: true,
+      driveway: snap.driveway,
+      parkBonus: 0,
+      variant: Math.floor(seed * 4),
+      buildings: [],
+      props: [],
+      seed,
+    };
+
+    this.zones.set(zone.id, zone);
+    this.recentPops.push({
+      x: snap.center.x,
+      y: snap.center.y,
+      color: ZONE_TYPES[type].stroke,
+      age: 0,
+      duration: 0.72,
+    });
+    this.syncWithRoads(roadGraph, terrain);
+    this.version++;
+    return { ok: true, zone };
+  }
+
+  /**
+   * Create a new Flexible Zone (Rectangle or Freeform Polygon — used for Custom Park Builder).
    */
   addZone({ type = 'residential', shape = 'rect', polygon, density = 'medium' }, roadGraph, terrain) {
     if (!ZONE_TYPES[type]) return { ok: false, reason: 'Tipe zona tidak dikenal' };
@@ -313,7 +591,7 @@ export class ZoneManager {
    */
   findVertexHit(zoneId, wx, wy, maxDist = 8) {
     const z = this.zones.get(zoneId);
-    if (!z) return -1;
+    if (!z || z.kind === 'building') return -1;
     let bestIdx = -1;
     let bestD = maxDist;
     for (let i = 0; i < z.polygon.length; i++) {
@@ -331,7 +609,7 @@ export class ZoneManager {
    */
   moveZoneVertex(zoneId, vertexIdx, wx, wy, roadGraph, terrain) {
     const z = this.zones.get(zoneId);
-    if (!z || vertexIdx < 0 || vertexIdx >= z.polygon.length) return false;
+    if (!z || z.kind === 'building' || vertexIdx < 0 || vertexIdx >= z.polygon.length) return false;
     if (terrain && !isPointInBoundary(wx, wy, terrain)) return false;
 
     const nextPoly = z.polygon.map((p) => ({ ...p }));
@@ -368,11 +646,34 @@ export class ZoneManager {
   }
 
   /**
-   * Move an entire zone (and all its custom park props or buildings) by (dx, dy).
+   * Move an entire zone or road-snapped building by (dx, dy).
    */
   moveZone(zoneId, dx, dy, roadGraph, terrain) {
     const z = this.zones.get(zoneId);
     if (!z) return false;
+
+    // Road-connected Building Lot: re-snap cleanly along the nearest road!
+    if (z.kind === 'building') {
+      const targetX = (z.center ? z.center.x : z.bounds.cx) + dx;
+      const targetY = (z.center ? z.center.y : z.bounds.cy) + dy;
+      const snap = this.computeRoadSnapPlacement(targetX, targetY, z.type, z.density, roadGraph, terrain, z.id);
+      if (!snap.ok) return false;
+      z.center = snap.center;
+      z.angle = snap.angle;
+      z.width = snap.width;
+      z.depth = snap.depth;
+      z.polygon = snap.polygon;
+      z.bounds = snap.bounds;
+      z.areaSqM = snap.width * snap.depth;
+      z.roadSegId = snap.roadSegId;
+      z.roadT = snap.roadT;
+      z.hasRoadAccess = true;
+      z.driveway = snap.driveway;
+      this.syncWithRoads(roadGraph, terrain);
+      this.version++;
+      return true;
+    }
+
     const nextPoly = z.polygon.map((p) => ({ x: p.x + dx, y: p.y + dy }));
     const val = this.validateZonePolygon(nextPoly, terrain, zoneId);
     if (!val.valid) return false;
@@ -402,23 +703,61 @@ export class ZoneManager {
   }
 
   /**
-   * Modify zone category or density live without rebuilding the polygon!
+   * Modify building category/size-level (Kecil/Sedang/Besar) or park properties live!
    */
   updateZoneProps(zoneId, patch, roadGraph, terrain) {
     const z = this.zones.get(zoneId);
     if (!z) return false;
     const prevType = z.type;
-    if (patch.type && ZONE_TYPES[patch.type]) z.type = patch.type;
-    if (patch.density && DENSITY_LEVELS[patch.density]) z.density = patch.density;
+    const nextType = patch.type && ZONE_TYPES[patch.type] ? patch.type : z.type;
+    const nextDensity = patch.density && DENSITY_LEVELS[patch.density] ? patch.density : z.density;
 
-    this._refreshZoneRoadAccess(z, roadGraph);
+    // Road-connected 3-Level Building: resize footprint & redesign live on the same road!
+    if (z.kind === 'building' && nextType !== 'park') {
+      const anchorX = z.center ? z.center.x : z.bounds.cx;
+      const anchorY = z.center ? z.center.y : z.bounds.cy;
+      const snap = this.computeRoadSnapPlacement(anchorX, anchorY, nextType, nextDensity, roadGraph, terrain, z.id);
+      if (!snap.ok) return false;
+      z.type = nextType;
+      z.density = snap.levelKey;
+      z.level = snap.level;
+      z.buildingName = snap.spec.name;
+      z.center = snap.center;
+      z.angle = snap.angle;
+      z.width = snap.width;
+      z.depth = snap.depth;
+      z.polygon = snap.polygon;
+      z.bounds = snap.bounds;
+      z.areaSqM = snap.width * snap.depth;
+      z.roadSegId = snap.roadSegId;
+      z.roadT = snap.roadT;
+      z.hasRoadAccess = true;
+      z.driveway = snap.driveway;
+      this.recentPops.push({
+        x: snap.center.x,
+        y: snap.center.y,
+        color: ZONE_TYPES[nextType].stroke,
+        age: 0,
+        duration: 0.72,
+      });
+      this.syncWithRoads(roadGraph, terrain);
+      this.version++;
+      return true;
+    }
+
+    z.type = nextType;
+    z.density = nextDensity;
     if (z.type === 'park') {
+      z.kind = 'park';
+      z.shape = 'polygon';
+      z.driveway = null;
       z.buildings = [];
       if (prevType !== 'park' && z.props.length === 0) {
         this.autoPopulatePark(z.id, roadGraph, terrain);
       }
     } else {
       z.props = [];
+      this._refreshZoneRoadAccess(z, roadGraph);
       this._populateZoneBuildings(z, roadGraph, terrain, prevType === z.type);
     }
     this._recomputeParkBonuses();
@@ -698,6 +1037,51 @@ export class ZoneManager {
   syncWithRoads(roadGraph, terrain = null) {
     this.segActivity.clear();
     for (const zone of this.zones.values()) {
+      if (zone.kind === 'building') {
+        // Verify building's road connection (if road was deleted/moved, try re-snapping or mark disconnected)
+        let stillValid = false;
+        if (roadGraph && zone.roadSegId && roadGraph.segments.has(zone.roadSegId)) {
+          const hit = roadGraph.findNearestSegment(zone.center.x, zone.center.y, zone.depth * 0.5 + 18, 0);
+          if (hit && hit.seg.id === zone.roadSegId) {
+            stillValid = true;
+          }
+        }
+        if (!stillValid && roadGraph) {
+          const reSnap = this.computeRoadSnapPlacement(
+            zone.center.x,
+            zone.center.y,
+            zone.type,
+            zone.density,
+            roadGraph,
+            terrain,
+            zone.id
+          );
+          if (reSnap.ok && dist(reSnap.center.x, reSnap.center.y, zone.center.x, zone.center.y) < 18) {
+            zone.roadSegId = reSnap.roadSegId;
+            zone.roadT = reSnap.roadT;
+            zone.driveway = reSnap.driveway;
+            stillValid = true;
+          } else {
+            zone.roadSegId = null;
+          }
+        }
+        zone.hasRoadAccess = stillValid;
+        if (zone.hasRoadAccess && zone.roadSegId) {
+          const bSpec = getBuildingSpec(zone.type, zone.density);
+          let act = this.segActivity.get(zone.roadSegId);
+          if (!act) {
+            act = { R: 0, C: 0, I: 0, total: 0 };
+            this.segActivity.set(zone.roadSegId, act);
+          }
+          const weight = bSpec ? bSpec.trafficWeight : 3;
+          if (zone.type === 'residential') act.R += weight;
+          else if (zone.type === 'commercial') act.C += weight;
+          else if (zone.type === 'industrial') act.I += weight;
+          act.total += weight;
+        }
+        continue;
+      }
+
       this._refreshZoneRoadAccess(zone, roadGraph);
       if (zone.type === 'park') {
         zone.props = zone.props.filter((pr) => this.isPointClearOfRoadsAndWater(pr.x, pr.y, (pr.r || 2) + 0.8, roadGraph, terrain));
@@ -744,7 +1128,7 @@ export class ZoneManager {
   }
 
   /**
-   * Step organic building evolution (Lv 0 -> 1 -> 2 -> 3) up to each zone's chosen density cap.
+   * Step pop-ring animations & legacy zone evolution (concrete road-snapped buildings stay at player-chosen level!).
    */
   update(dt, roadGraph, sim) {
     for (let i = this.recentPops.length - 1; i >= 0; i--) {
@@ -765,7 +1149,7 @@ export class ZoneManager {
     let grewAny = false;
 
     for (const z of this.zones.values()) {
-      if (z.type === 'park' || !z.hasRoadAccess) continue;
+      if (z.type === 'park' || z.kind === 'building' || !z.hasRoadAccess) continue;
       const dSpec = DENSITY_LEVELS[z.density] || DENSITY_LEVELS.medium;
       const dKey = z.type === 'residential' ? 'R' : z.type === 'commercial' ? 'C' : 'I';
       const dVal = demand[dKey] ?? 0.35;
@@ -823,6 +1207,21 @@ export class ZoneManager {
       else if (z.type === 'commercial') cZones++;
       else if (z.type === 'industrial') iZones++;
 
+      if (z.kind === 'building') {
+        if (!z.hasRoadAccess) continue;
+        const bSpec = getBuildingSpec(z.type, z.density);
+        if (bSpec) {
+          pop += bSpec.pop;
+          jobs += bSpec.jobs;
+          if (z.type === 'commercial') cJobs += bSpec.jobs;
+          else if (z.type === 'industrial') {
+            iJobs += bSpec.jobs;
+            iBuildingCount += bSpec.level;
+          }
+        }
+        continue;
+      }
+
       for (const bld of z.buildings) {
         const lvl = clamp(bld.level || 0, 0, 3);
         pop += spec.popByLevel[lvl];
@@ -861,9 +1260,20 @@ export class ZoneManager {
       nextId: this._nextId,
       zones: Array.from(this.zones.values()).map((z) => ({
         id: z.id,
+        kind: z.kind || (z.type === 'park' ? 'park' : 'zone'),
         type: z.type,
         shape: z.shape,
         density: z.density,
+        level: z.level || 1,
+        buildingName: z.buildingName || null,
+        width: z.width || 0,
+        depth: z.depth || 0,
+        center: z.center ? { x: Number(z.center.x.toFixed(2)), y: Number(z.center.y.toFixed(2)) } : null,
+        angle: Number((z.angle || 0).toFixed(3)),
+        roadSegId: z.roadSegId || null,
+        roadT: Number((z.roadT || 0.5).toFixed(4)),
+        driveway: z.driveway || null,
+        variant: z.variant || 0,
         polygon: z.polygon.map((p) => ({ x: Number(p.x.toFixed(2)), y: Number(p.y.toFixed(2)) })),
         buildings: z.buildings.map((b) => ({
           id: b.id,
@@ -900,25 +1310,36 @@ export class ZoneManager {
       return;
     }
 
-    // Modern poly_zones_v2 format
+    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, and legacy zones)
     if (data.format === 'poly_zones_v2' && Array.isArray(data.zones)) {
       this._nextId = Math.max(this._nextId, data.nextId || 1);
       for (const item of data.zones) {
         if (!item || !ZONE_TYPES[item.type] || !Array.isArray(item.polygon) || item.polygon.length < 3) continue;
         const poly = item.polygon.map((p) => ({ x: p.x, y: p.y }));
         const bounds = polygonBounds(poly);
+        const isBuilding = item.kind === 'building';
+        const bSpec = isBuilding ? getBuildingSpec(item.type, item.density) : null;
         this.zones.set(item.id, {
           id: item.id,
+          kind: isBuilding ? 'building' : item.type === 'park' ? 'park' : 'zone',
           type: item.type,
-          shape: item.shape === 'polygon' ? 'polygon' : 'rect',
+          shape: isBuilding ? 'building' : item.shape === 'polygon' ? 'polygon' : 'rect',
           density: DENSITY_LEVELS[item.density] ? item.density : 'medium',
+          level: item.level || (bSpec ? bSpec.level : 1),
+          buildingName: item.buildingName || (bSpec ? bSpec.name : null),
+          width: item.width || (bSpec ? bSpec.width : 0),
+          depth: item.depth || (bSpec ? bSpec.depth : 0),
+          center: item.center ? { x: item.center.x, y: item.center.y } : { x: bounds.cx, y: bounds.cy },
+          angle: item.angle || 0,
           polygon: poly,
           bounds,
           areaSqM: polygonArea(poly),
-          roadSegId: null,
-          hasRoadAccess: item.type === 'park',
-          angle: 0,
+          roadSegId: item.roadSegId || null,
+          roadT: item.roadT || 0.5,
+          hasRoadAccess: item.type === 'park' || Boolean(item.roadSegId),
+          driveway: item.driveway || null,
           parkBonus: 0,
+          variant: item.variant || 0,
           buildings: Array.isArray(item.buildings) ? item.buildings.map((b) => ({ ...b })) : [],
           props: Array.isArray(item.props) ? item.props.map((pr) => ({ ...pr })) : [],
           seed: hash2D(bounds.cx, bounds.cy, 7),

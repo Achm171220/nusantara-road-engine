@@ -1071,16 +1071,393 @@ export class GameRenderer {
   }
 
   /**
-   * Flexible 2D Urban Zoning & Custom Park Builder Renderer:
-   * - Polygon & Rectangle zones (Residential, Commercial, Industrial, Park)
-   * - Density-aware Nusantara buildings (Lv 1–3) clipped cleanly to zone polygons
-   * - Custom Park Builder props (path, pond, flower, bush, bench, lamp, gazebo, tree)
-   * - Selected zone dashed outline + draggable corner vertex handles
+   * Render a Road-Connected 3-Level 2D Building Lot (Penduduk / Komersil / Industri × Kecil / Sedang / Besar)
+   * with a physical paved driveway connecting directly into the adjacent road!
+   */
+  _drawBuildingLot(ctx, zone, simTime, isLit, isSelected, invScale, showDetail) {
+    const spec = ZONE_TYPES[zone.type] || ZONE_TYPES.residential;
+    const w = zone.width || 24;
+    const d = zone.depth || 20;
+    const hw = w * 0.5;
+    const hd = d * 0.5;
+    const lvl = zone.level || (zone.density === 'low' ? 1 : zone.density === 'high' ? 3 : 2);
+    const cx = zone.center ? zone.center.x : zone.bounds.cx;
+    const cy = zone.center ? zone.center.y : zone.bounds.cy;
+    const angle = zone.angle || 0;
+
+    // 1. Physical Paved Driveway Connector bridging the road edge into the front of the lot!
+    if (zone.driveway && zone.hasRoadAccess) {
+      const dw = zone.driveway;
+      ctx.save();
+      ctx.lineCap = 'butt';
+      // Curb border
+      ctx.beginPath();
+      ctx.moveTo(dw.roadEdgePt.x, dw.roadEdgePt.y);
+      ctx.lineTo(dw.lotFrontPt.x, dw.lotFrontPt.y);
+      ctx.strokeStyle = '#c8cfc9';
+      ctx.lineWidth = (dw.width || 4.8) + 1.1;
+      ctx.stroke();
+      // Paved driveway asphalt/concrete surface
+      ctx.strokeStyle = '#535b61';
+      ctx.lineWidth = dw.width || 4.8;
+      ctx.stroke();
+      // Subtle center entrance guide line
+      ctx.strokeStyle = 'rgba(245, 248, 246, 0.55)';
+      ctx.lineWidth = 0.32;
+      ctx.setLineDash([1.6, 1.4]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Oriented Building Lot (Local -Y ALWAYS faces the connected road!)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+
+    // Base lot ground with clean subtle border
+    ctx.fillStyle =
+      zone.type === 'residential'
+        ? lvl === 1
+          ? '#a6d18d'
+          : lvl === 2
+            ? '#b2d498'
+            : '#9fcb88'
+        : zone.type === 'commercial'
+          ? '#cfd6da'
+          : '#bfc5bf';
+    this._roundRect(ctx, -hw, -hd, w, d, 1.8);
+    ctx.fill();
+    ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(30, 42, 36, 0.28)';
+    ctx.lineWidth = isSelected ? Math.max(1.5, 2.2 * invScale) : 0.65;
+    if (isSelected) ctx.setLineDash([5 * invScale, 3.5 * invScale]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const dwW = zone.driveway ? zone.driveway.width : 4.8;
+
+    if (zone.type === 'residential') {
+      const roofs = ['#c56340', '#b45235', '#cf7a4c', '#a3543d'];
+      const roofCol = roofs[(zone.variant || 0) % roofs.length];
+
+      if (lvl <= 1) {
+        // PENDUDUK KECIL (18×16m): Rumah Limasan Nusantara + carport + halaman + pohon mangga
+        ctx.fillStyle = '#c7cec9';
+        ctx.fillRect(-dwW * 0.5, -hd, dwW, 5.2); // carport apron
+        // Shadow + Limasan pitched roof
+        ctx.fillStyle = 'rgba(18, 32, 20, 0.24)';
+        ctx.fillRect(-5.8 + 1.0, -2.6 + 1.1, 11.6, 8.8);
+        ctx.fillStyle = roofCol;
+        ctx.fillRect(-5.8, -2.6, 11.6, 8.8);
+        // Pitched hip roof facets & ridge
+        ctx.strokeStyle = 'rgba(255, 240, 220, 0.65)';
+        ctx.lineWidth = 0.55;
+        ctx.beginPath();
+        ctx.moveTo(-3.2, 1.8);
+        ctx.lineTo(3.2, 1.8);
+        ctx.stroke();
+        // Front terrace overhang
+        ctx.fillStyle = '#e5ece8';
+        ctx.fillRect(-3.6, -3.4, 7.2, 1.1);
+        // Corner tropical tree
+        ctx.fillStyle = '#368742';
+        ctx.beginPath();
+        ctx.arc(hw - 3.0, -hd + 3.2, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        if (isLit) {
+          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 224, 138, 0.80)' : 'rgba(255, 224, 138, 0.42)';
+          ctx.fillRect(-3.0, -3.5, 6.0, 1.0);
+        }
+      } else if (lvl === 2) {
+        // PENDUDUK SEDANG (30×24m): Klaster Perumahan (4 rumah modern + jalan lingkungan tengah)
+        ctx.fillStyle = '#cfd5d0';
+        ctx.fillRect(-dwW * 0.5, -hd, dwW, d - 2.2); // central cluster lane
+        const units = [
+          [-9.2, -5.2, 9.2, 7.6, roofs[0]],
+          [9.2, -5.2, 9.2, 7.6, roofs[1]],
+          [-9.2, 5.4, 9.2, 7.8, roofs[2]],
+          [9.2, 5.4, 9.2, 7.8, roofs[3]],
+        ];
+        for (const [ux, uy, uw, ud, rCol] of units) {
+          ctx.fillStyle = 'rgba(18, 32, 20, 0.24)';
+          ctx.fillRect(ux - uw * 0.5 + 0.9, uy - ud * 0.5 + 1.0, uw, ud);
+          ctx.fillStyle = rCol;
+          ctx.fillRect(ux - uw * 0.5, uy - ud * 0.5, uw, ud);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+          ctx.fillRect(ux - uw * 0.42, uy - ud * 0.42, uw * 0.84, ud * 0.24);
+          if (isLit) {
+            ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 224, 138, 0.72)' : 'rgba(255, 224, 138, 0.36)';
+            ctx.fillRect(ux - uw * 0.32, uy - ud * 0.5 - 0.3, uw * 0.64, 0.9);
+          }
+        }
+        // Cluster entrance gate pillars
+        ctx.fillStyle = '#e2e8e4';
+        ctx.fillRect(-dwW * 0.5 - 1.1, -hd + 0.6, 1.1, 1.8);
+        ctx.fillRect(dwW * 0.5, -hd + 0.6, 1.1, 1.8);
+      } else {
+        // PENDUDUK BESAR (44×34m): Kompleks Apartemen / Rusunami Twin-Tower + Drop-off + Kolam Renang!
+        // Front circular drop-off driveway
+        ctx.fillStyle = '#c8d0cc';
+        ctx.fillRect(-dwW * 0.5, -hd, dwW, 6.2);
+        this._roundRect(ctx, -12, -hd + 3.2, 24, 5.6, 2.8);
+        ctx.fill();
+        ctx.fillStyle = '#73b864';
+        this._roundRect(ctx, -6.5, -hd + 4.8, 13, 2.4, 1.2);
+        ctx.fill();
+
+        // Twin Apartment Towers (Left & Right wings)
+        for (const sx of [-13.2, 13.2]) {
+          ctx.fillStyle = 'rgba(14, 24, 20, 0.34)';
+          ctx.fillRect(sx - 6.8 + 2.2, -5.8 + 2.4, 13.6, 20.5);
+          ctx.fillStyle = '#e5ece8';
+          ctx.fillRect(sx - 6.8, -5.8, 13.6, 20.5);
+          ctx.fillStyle = '#c4d0ca';
+          ctx.fillRect(sx - 5.6, -4.6, 11.2, 18.1);
+          // Rooftop garden & glass skylight
+          ctx.fillStyle = '#6ab064';
+          ctx.fillRect(sx - 4.4, -3.2, 4.0, 15.2);
+          ctx.fillStyle = '#85b9d6';
+          ctx.fillRect(sx + 0.6, -2.6, 3.8, 14.0);
+          if (isLit) {
+            ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 224, 138, 0.78)' : 'rgba(255, 224, 138, 0.40)';
+            ctx.fillRect(sx - 5.6, -6.0, 11.2, 1.2);
+          }
+        }
+        // Central sparkling blue swimming pool!
+        ctx.fillStyle = '#dfe5e0';
+        this._roundRect(ctx, -5.0, -3.0, 10.0, 15.5, 2.0);
+        ctx.fill();
+        ctx.fillStyle = '#4cb3de';
+        this._roundRect(ctx, -3.8, -1.8, 7.6, 13.1, 1.4);
+        ctx.fill();
+        const shimmerY = -0.8 + ((simTime * 2.2) % 10.5);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+        ctx.lineWidth = 0.55;
+        ctx.beginPath();
+        ctx.moveTo(-2.6, shimmerY);
+        ctx.lineTo(2.6, shimmerY);
+        ctx.stroke();
+      }
+    } else if (zone.type === 'commercial') {
+      if (lvl <= 1) {
+        // KOMERSIL KECIL (18×16m): Minimarket Nusantara + parkir depan + kanopi garis biru-merah
+        ctx.fillStyle = '#bcc5ca';
+        ctx.fillRect(-hw + 1.2, -hd + 0.6, w - 2.4, 5.4); // front parking
+        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 0.35;
+        for (let px = -5.5; px <= 5.5; px += 3.6) {
+          ctx.beginPath();
+          ctx.moveTo(px, -hd + 1.2);
+          ctx.lineTo(px, -hd + 4.8);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(16, 26, 36, 0.24)';
+        ctx.fillRect(-6.8 + 1.0, -1.6 + 1.1, 13.6, 8.2);
+        ctx.fillStyle = '#e4ecf0';
+        ctx.fillRect(-6.8, -1.6, 13.6, 8.2);
+        // Iconic Nusantara minimarket fascia stripes (blue + red + yellow)
+        ctx.fillStyle = '#2563eb';
+        ctx.fillRect(-6.8, -1.6, 13.6, 1.5);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(-6.8, -0.1, 13.6, 0.8);
+        // Rooftop AC units
+        ctx.fillStyle = '#9aa8b2';
+        ctx.fillRect(2.2, 2.2, 3.0, 2.2);
+        if (isLit) {
+          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(170, 228, 255, 0.82)' : 'rgba(190, 232, 255, 0.45)';
+          ctx.fillRect(-6.4, -2.2, 12.8, 1.1);
+        }
+      } else if (lvl === 2) {
+        // KOMERSIL SEDANG (32×24m): Deretan Ruko Modern (4 ruko berderet + pelataran parkir)
+        ctx.fillStyle = '#b9c3c9';
+        ctx.fillRect(-hw + 1.4, -hd + 0.8, w - 2.8, 8.0); // parking apron
+        ctx.strokeStyle = 'rgba(255,255,255,0.62)';
+        ctx.lineWidth = 0.35;
+        for (let px = -12; px <= 12; px += 4.0) {
+          if (Math.abs(px) < 2.2) continue;
+          ctx.beginPath();
+          ctx.moveTo(px, -hd + 1.8);
+          ctx.lineTo(px, -hd + 6.4);
+          ctx.stroke();
+        }
+        const awnings = ['#2b6cb0', '#0d9488', '#3b82f6', '#1d4ed8'];
+        const unitW = 6.8;
+        for (let i = 0; i < 4; i++) {
+          const ux = -10.8 + i * 7.2;
+          ctx.fillStyle = 'rgba(16, 26, 38, 0.26)';
+          ctx.fillRect(ux - unitW * 0.5 + 1.2, -2.6 + 1.3, unitW, 13.0);
+          ctx.fillStyle = '#dfe7ec';
+          ctx.fillRect(ux - unitW * 0.5, -2.6, unitW, 13.0);
+          ctx.fillStyle = awnings[i % awnings.length];
+          ctx.fillRect(ux - unitW * 0.5 + 0.3, -2.6, unitW - 0.6, 2.4);
+          ctx.fillStyle = '#9fb2be';
+          ctx.fillRect(ux - unitW * 0.5 + 0.8, 1.0, unitW - 1.6, 7.6);
+        }
+        if (isLit) {
+          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(165, 224, 255, 0.80)' : 'rgba(190, 232, 255, 0.44)';
+          ctx.fillRect(-13.8, -3.2, 27.6, 1.2);
+        }
+      } else {
+        // KOMERSIL BESAR (48×36m): Grand Plaza & Menara Kantor Kaca + Helipad (H)!
+        ctx.fillStyle = '#b7c1c8';
+        ctx.fillRect(-hw + 1.6, -hd + 1.0, w - 3.2, 10.5); // grand parking plaza
+        // Podium building
+        ctx.fillStyle = 'rgba(12, 22, 36, 0.32)';
+        ctx.fillRect(-20.5 + 1.8, -5.8 + 2.0, 41.0, 21.5);
+        ctx.fillStyle = '#255c99';
+        ctx.fillRect(-20.5, -5.8, 41.0, 21.5);
+        ctx.fillStyle = '#3c83cc';
+        ctx.fillRect(-19.0, -4.4, 38.0, 18.5);
+        // Central Skyscraper Glass Tower
+        ctx.fillStyle = 'rgba(10, 18, 32, 0.42)';
+        ctx.fillRect(-10.5 + 3.0, -3.5 + 3.2, 21.0, 16.5);
+        ctx.fillStyle = '#1e4e87';
+        ctx.fillRect(-10.5, -3.5, 21.0, 16.5);
+        ctx.fillStyle = '#5aa8e8';
+        ctx.fillRect(-9.2, -2.2, 18.4, 14.0);
+        // Glass grid lines & Helipad H!
+        ctx.strokeStyle = 'rgba(225, 245, 255, 0.65)';
+        ctx.lineWidth = 0.55;
+        ctx.strokeRect(-7.8, -1.0, 15.6, 11.6);
+        ctx.beginPath();
+        ctx.arc(0, 4.8, 4.0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '800 4.4px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('H', 0, 5.0);
+        if (isLit) {
+          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(165, 228, 255, 0.85)' : 'rgba(190, 232, 255, 0.48)';
+          ctx.fillRect(-20.0, -6.5, 40.0, 1.5);
+        }
+      }
+    } else if (zone.type === 'industrial') {
+      if (lvl <= 1) {
+        // INDUSTRI KECIL (20×18m): Bengkel & Gudang Kecil (atap seng bergelombang + rak barang)
+        ctx.fillStyle = 'rgba(20, 24, 22, 0.25)';
+        ctx.fillRect(-7.6 + 1.0, -2.2 + 1.1, 15.2, 9.6);
+        ctx.fillStyle = '#8b979d';
+        ctx.fillRect(-7.6, -2.2, 15.2, 9.6);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+        ctx.lineWidth = 0.45;
+        for (let rx = -6.0; rx <= 6.0; rx += 2.0) {
+          ctx.beginPath();
+          ctx.moveTo(rx, -2.2);
+          ctx.lineTo(rx, 7.4);
+          ctx.stroke();
+        }
+        // Cargo pallets at front-right corner
+        ctx.fillStyle = '#c98842';
+        ctx.fillRect(4.5, -hd + 1.8, 3.6, 2.6);
+      } else if (lvl === 2) {
+        // INDUSTRI SEDANG (34×26m): Pabrik Menengah (2 aula sawtooth + silo + cerobong asap animasi)
+        ctx.fillStyle = 'rgba(18, 22, 20, 0.30)';
+        ctx.fillRect(-14.5 + 1.5, -4.5 + 1.6, 22.0, 15.5);
+        ctx.fillStyle = '#78858b';
+        ctx.fillRect(-14.5, -4.5, 22.0, 15.5);
+        // Sawtooth glass skylights
+        ctx.fillStyle = 'rgba(220, 238, 245, 0.46)';
+        for (let sy = -3.0; sy <= 7.0; sy += 4.6) {
+          ctx.fillRect(-13.2, sy, 19.4, 1.8);
+        }
+        // Cylindrical storage silos
+        for (const sy of [-1.2, 5.2]) {
+          ctx.fillStyle = 'rgba(18, 22, 20, 0.25)';
+          ctx.beginPath();
+          ctx.arc(11.6 + 0.8, sy + 0.9, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#cfd6da';
+          ctx.beginPath();
+          ctx.arc(11.6, sy, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Smokestack + animated steam puff
+        ctx.fillStyle = '#475054';
+        ctx.beginPath();
+        ctx.arc(11.5, -6.5, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        const puffT = (simTime * 0.6 + (zone.seed || 0) * 4) % 1;
+        ctx.fillStyle = `rgba(244, 248, 246, ${(1 - puffT) * 0.42})`;
+        ctx.beginPath();
+        ctx.arc(11.5 + puffT * 5.0, -6.5 - puffT * 3.0, 1.3 + puffT * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // INDUSTRI BESAR (52×38m): Kawasan Industri & Depot Logistik (aula raksasa + kontainer warna-warni + crane + 2 cerobong)
+        // Massive main manufacturing hall (back half)
+        ctx.fillStyle = 'rgba(16, 20, 18, 0.34)';
+        ctx.fillRect(-23.5 + 2.0, -1.5 + 2.2, 47.0, 18.0);
+        ctx.fillStyle = '#68757c';
+        ctx.fillRect(-23.5, -1.5, 47.0, 18.0);
+        ctx.fillStyle = 'rgba(220, 238, 245, 0.42)';
+        for (let sy = 0.5; sy <= 12.0; sy += 4.8) {
+          ctx.fillRect(-21.8, sy, 43.6, 1.8);
+        }
+        // Colorful shipping containers at front-left & front-right staging bays
+        const containers = [
+          [-22.0, -14.5, 8.2, 3.2, '#d96b38'],
+          [-22.0, -10.5, 8.2, 3.2, '#2d7ab8'],
+          [-12.5, -14.5, 8.2, 3.2, '#c94a3d'],
+          [6.0, -14.5, 8.2, 3.2, '#2b8c7c'],
+          [6.0, -10.5, 8.2, 3.2, '#d96b38'],
+          [15.2, -14.5, 8.2, 3.2, '#2d7ab8'],
+        ];
+        for (const [kx, ky, kw, kd, kCol] of containers) {
+          ctx.fillStyle = kCol;
+          ctx.fillRect(kx, ky, kw, kd);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.lineWidth = 0.35;
+          ctx.strokeRect(kx, ky, kw, kd);
+        }
+        // Yellow 2D Gantry Crane spanning container bay
+        ctx.fillStyle = '#eab308';
+        ctx.fillRect(-15.5, -15.6, 1.4, 9.8);
+        ctx.fillRect(10.0, -15.6, 1.4, 9.8);
+        // Twin smokestacks + animated steam puffs
+        for (const sx of [16.5, 21.0]) {
+          ctx.fillStyle = '#3f474b';
+          ctx.beginPath();
+          ctx.arc(sx, 2.0, 1.6, 0, Math.PI * 2);
+          ctx.fill();
+          const puffT = (simTime * 0.58 + sx * 0.13) % 1;
+          ctx.fillStyle = `rgba(244, 248, 246, ${(1 - puffT) * 0.42})`;
+          ctx.beginPath();
+          ctx.arc(sx + puffT * 5.8, 2.0 - puffT * 3.4, 1.4 + puffT * 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (isLit) {
+        ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 214, 130, 0.52)' : 'rgba(255, 214, 130, 0.25)';
+        ctx.fillRect(-hw + 2.0, -hd + 0.6, w - 4.0, 1.1);
+      }
+    }
+
+    // Disconnected-from-road warning badge if its road was deleted later
+    if (!zone.hasRoadAccess && showDetail) {
+      const badgeR = Math.max(4.0, 5.8 * invScale);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.94)';
+      ctx.beginPath();
+      ctx.arc(0, 0, badgeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 ${Math.max(5.0, 7.0 * invScale)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', 0, 0);
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Flexible 2D Urban Buildings (3-Level Road-Connected) & Custom Park Builder Renderer:
+   * - Road-snapped 3-Level Buildings (Penduduk, Komersil, Industri — Kecil / Sedang / Besar)
+   * - Polygon & Rectangle Custom Parks with 8 editable park props
+   * - Selected outline + draggable corner vertex handles (for Parks)
    */
   _drawZones(ctx, zoneManager, camera, simTime, uiState = null) {
     if (!zoneManager || !zoneManager.zones || zoneManager.zones.size === 0) return;
     const bounds = camera.getVisibleBounds();
-    const pad = 24;
+    const pad = 32;
     const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
     const showDetail = camera.zoom >= 0.38;
     const invScale = 1 / Math.max(0.25, camera.zoom);
@@ -1103,7 +1480,13 @@ export class GameRenderer {
       if (!spec || !zone.polygon || zone.polygon.length < 3) continue;
       const isSelected = selectedId === zone.id;
 
-      // 1. Zone Ground Polygon
+      // Road-Connected 3-Level Building Lot (Penduduk / Komersil / Industri)
+      if (zone.kind === 'building') {
+        this._drawBuildingLot(ctx, zone, simTime, isLit, isSelected, invScale, showDetail);
+        continue;
+      }
+
+      // 1. Custom Park / Legacy Zone Ground Polygon
       tracePoly(zone.polygon);
       const hasDeveloped = zone.type === 'park' || (zone.buildings && zone.buildings.length > 0);
       ctx.fillStyle = hasDeveloped ? spec.ground : spec.fill;
@@ -4320,15 +4703,84 @@ export class GameRenderer {
           ctx.strokeStyle = '#ef4444';
           ctx.lineWidth = Math.max(1.5, 2.2 * invScale);
           ctx.stroke();
-          drawPinLabel(hit.bounds.cx, hit.bounds.minY, 'HAPUS KAWASAN', '#c93338');
+          drawPinLabel(hit.bounds.cx, hit.bounds.minY, hit.type === 'park' ? 'HAPUS TAMAN' : 'HAPUS BANGUNAN', '#c93338');
         } else {
           ctx.beginPath();
           ctx.arc(pointerWorld.x, pointerWorld.y, 10 * invScale, 0, Math.PI * 2);
           ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
           ctx.lineWidth = 1.6 * invScale;
           ctx.stroke();
-          drawPinLabel(pointerWorld.x, pointerWorld.y - 10 * invScale, 'KLIK KAWASAN', '#c93338');
+          drawPinLabel(pointerWorld.x, pointerWorld.y - 10 * invScale, 'KLIK BANGUNAN / TAMAN', '#c93338');
         }
+        ctx.restore();
+        return;
+      }
+
+      // Road-Connected 3-Level Building Live Snap Preview (Penduduk / Komersil / Industri — Kecil / Sedang / Besar)
+      if (
+        (uiState.zoneBrush === 'residential' || uiState.zoneBrush === 'commercial' || uiState.zoneBrush === 'industrial') &&
+        zoneManager
+      ) {
+        const snap = zoneManager.computeRoadSnapPlacement(
+          pointerWorld.x,
+          pointerWorld.y,
+          uiState.zoneBrush,
+          uiState.zoneDensity,
+          roadGraph,
+          terrain
+        );
+
+        // Draw translucent live preview of the actual 2D building + driveway when snapped!
+        if (snap.ok) {
+          ctx.save();
+          ctx.globalAlpha = 0.72;
+          this._drawBuildingLot(
+            ctx,
+            {
+              kind: 'building',
+              type: snap.type,
+              density: snap.levelKey,
+              level: snap.level,
+              width: snap.width,
+              depth: snap.depth,
+              center: snap.center,
+              angle: snap.angle,
+              bounds: snap.bounds,
+              driveway: snap.driveway,
+              hasRoadAccess: true,
+              variant: 0,
+              seed: 0.3,
+            },
+            0,
+            false,
+            false,
+            invScale,
+            false
+          );
+          ctx.restore();
+        }
+
+        // Crisp footprint outline (category color when connected & valid, red when blocked or far from road)
+        if (snap.polygon && snap.polygon.length >= 3) {
+          ctx.beginPath();
+          ctx.moveTo(snap.polygon[0].x, snap.polygon[0].y);
+          for (let i = 1; i < snap.polygon.length; i++) ctx.lineTo(snap.polygon[i].x, snap.polygon[i].y);
+          ctx.closePath();
+          if (!snap.ok) {
+            ctx.fillStyle = 'rgba(229, 72, 77, 0.30)';
+            ctx.fill();
+          }
+          ctx.strokeStyle = snap.ok ? zSpec.stroke : '#ef4444';
+          ctx.lineWidth = Math.max(1.6, 2.2 * invScale);
+          ctx.setLineDash([6 * invScale, 4 * invScale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        const badge = snap.ok
+          ? `${snap.spec.name.toUpperCase()} (${snap.spec.sizeLabel.toUpperCase()}) · ${snap.width}×${snap.depth}m`
+          : `⚠ ${snap.reason || 'HARUS DI TEPI JALAN'}`;
+        drawPinLabel(snap.bounds.cx, snap.bounds.minY, badge, snap.ok ? zSpec.stroke : '#c93338');
         ctx.restore();
         return;
       }

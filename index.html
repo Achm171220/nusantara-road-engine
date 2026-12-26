@@ -518,9 +518,9 @@
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3" stroke-linecap="round"/></svg>
           <span class="tool-txt">Bundaran</span>
         </button>
-        <button class="tool-btn" data-tool="zone" title="Zona Kota ala TheoTown: Penduduk, Komersil, Industri, Taman (Z)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg>
-          <span class="tool-txt">Zona</span>
+        <button class="tool-btn" data-tool="zone" title="Bangunan Kota (3 Level) & Taman Kustom (Z)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 17V8l5-4 5 4v9"/><path d="M13 17v-6h4v6"/><path d="M6.5 17v-3h3v3"/></svg>
+          <span class="tool-txt">Bangunan</span>
         </button>
         <button class="tool-btn" data-tool="upgrade" title="Upgrade / Ganti Tipe Jalan (U)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15V5M6 9l4-4 4 4"/><path d="M4 17h12"/></svg>
@@ -539,19 +539,19 @@
       <div class="dock-divider" aria-hidden="true"></div>
 
       <div class="road-type-strip" id="road-type-strip" aria-label="Tipe jalan"></div>
-      <div class="road-type-strip zone-brush-strip hidden" id="zone-brush-strip" aria-label="Pilih zona kota">
+      <div class="road-type-strip zone-brush-strip hidden" id="zone-brush-strip" aria-label="Pilih bangunan & taman">
         <button type="button" class="road-chip zone-chip active" data-zone="residential"><i class="zdot zdot-r"></i>Penduduk</button>
         <button type="button" class="road-chip zone-chip" data-zone="commercial"><i class="zdot zdot-c"></i>Komersil</button>
         <button type="button" class="road-chip zone-chip" data-zone="industrial"><i class="zdot zdot-i"></i>Industri</button>
         <button type="button" class="road-chip zone-chip" data-zone="park"><i class="zdot zdot-p"></i>Taman</button>
         <button type="button" class="road-chip zone-chip" data-zone="erase"><i class="zdot zdot-x"></i>Hapus</button>
-        <span class="zone-strip-sep" aria-hidden="true"></span>
-        <button type="button" class="road-chip zone-shape-chip active" data-zshape="rect" title="Tarik area persegi">Kotak</button>
-        <button type="button" class="road-chip zone-shape-chip" data-zshape="polygon" title="Klik titik-titik bebas membentuk poligon">Poligon</button>
-        <span class="zone-strip-sep" aria-hidden="true"></span>
-        <button type="button" class="road-chip zone-density-chip" data-zdensity="low" title="Kepadatan Rendah">Rendah</button>
-        <button type="button" class="road-chip zone-density-chip active" data-zdensity="medium" title="Kepadatan Sedang">Sedang</button>
-        <button type="button" class="road-chip zone-density-chip" data-zdensity="high" title="Kepadatan Tinggi">Tinggi</button>
+        <span class="zone-strip-sep" id="zone-sep-level" aria-hidden="true"></span>
+        <button type="button" class="road-chip zone-density-chip" data-zdensity="low" title="Level 1 — Bangunan Kecil">Kecil</button>
+        <button type="button" class="road-chip zone-density-chip active" data-zdensity="medium" title="Level 2 — Kompleks Sedang">Sedang</button>
+        <button type="button" class="road-chip zone-density-chip" data-zdensity="high" title="Level 3 — Kompleks Besar">Besar</button>
+        <span class="zone-strip-sep hidden" id="zone-sep-shape" aria-hidden="true"></span>
+        <button type="button" class="road-chip zone-shape-chip active hidden" data-zshape="rect" title="Tarik area taman persegi">Kotak</button>
+        <button type="button" class="road-chip zone-shape-chip hidden" data-zshape="polygon" title="Klik titik bebas membentuk taman poligon">Poligon</button>
       </div>
     </div>
   </nav>
@@ -675,11 +675,11 @@
           </div>
         </div>
         <div id="prop-zone-density-row" class="prop-row">
-          <span class="prop-label">Kepadatan</span>
+          <span class="prop-label">Ukuran / Level</span>
           <div class="segmented" id="prop-zone-density-group">
-            <button type="button" class="seg-btn" data-zdens="low">Rendah</button>
+            <button type="button" class="seg-btn" data-zdens="low">Kecil</button>
             <button type="button" class="seg-btn" data-zdens="medium">Sedang</button>
-            <button type="button" class="seg-btn" data-zdens="high">Tinggi</button>
+            <button type="button" class="seg-btn" data-zdens="high">Besar</button>
           </div>
         </div>
 
@@ -704,9 +704,9 @@
           <p class="prop-help">Klik di dalam taman untuk menambah/hapus objek. Tarik sudut taman untuk ubah ukuran!</p>
         </div>
 
-        <div class="prop-meta" id="prop-zone-meta">Luas: 0 m² · Akses Jalan: Aktif</div>
+        <div class="prop-meta" id="prop-zone-meta">Terhubung Jalan: Aktif</div>
         <div class="selected-actions">
-          <button id="btn-delete-zone" class="btn btn-danger btn-sm" type="button" style="flex:1">Hapus Kawasan</button>
+          <button id="btn-delete-zone" class="btn btn-danger btn-sm" type="button" style="flex:1">Hapus Bangunan</button>
         </div>
       </div>
 
