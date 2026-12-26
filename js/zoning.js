@@ -373,8 +373,10 @@ export class ZoneManager {
     const cx = roadPt.x + outN.x * centerDist;
     const cy = roadPt.y + outN.y * centerDist;
 
-    // Local +X along road, local -Y ALWAYS facing directly toward the road!
-    const rightDir = { x: -outN.y, y: outN.x };
+    // Local +X along road, local -Y maps to (-sin, -cos) = (-rightDir.y, -rightDir.x)?
+    // Rotation by angle maps (0, -1) -> (+sin(angle), -cos(angle)) = (+rightDir.y, -rightDir.x).
+    // Setting rightDir = (outN.y, -outN.x) guarantees local (0, -1) === -outN (ALWAYS facing directly toward the road!).
+    const rightDir = { x: outN.y, y: -outN.x };
     const angle = Math.atan2(rightDir.y, rightDir.x);
     const poly = makeOrientedRectPolygon(cx, cy, bSpec.width, bSpec.depth, angle);
     const bounds = polygonBounds(poly);

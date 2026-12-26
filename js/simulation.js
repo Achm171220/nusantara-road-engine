@@ -314,14 +314,18 @@ export class TrafficSimulation {
       this.spatialGrid.insert(v, v.x, v.y);
 
       if (v.lane.isConnector) {
-        let d = demandByNode.get(v.lane.nodeId);
-        if (!d) {
-          d = { bySeg: new Map(), boxOccupied: false, boxInSegs: new Set() };
-          demandByNode.set(v.lane.nodeId, d);
-        }
-        d.boxOccupied = true;
-        if (v.lane.inSegId && v.s < v.lane.lut.length * 0.68) {
-          d.boxInSegs.add(v.lane.inSegId);
+        // Outer-left kerb-hugging turns (Belok Kiri / LTOR) do NOT cross the central yellow box
+        // and must NEVER stall green-light arms or extend all-red clearance!
+        if (v.lane.turnType !== 'left') {
+          let d = demandByNode.get(v.lane.nodeId);
+          if (!d) {
+            d = { bySeg: new Map(), boxOccupied: false, boxInSegs: new Set() };
+            demandByNode.set(v.lane.nodeId, d);
+          }
+          d.boxOccupied = true;
+          if (v.lane.inSegId && v.s < v.lane.lut.length * 0.65) {
+            d.boxInSegs.add(v.lane.inSegId);
+          }
         }
       } else if (v.lane.lut.length - v.s < 46) {
         let d = demandByNode.get(v.lane.toNode);
@@ -527,7 +531,7 @@ export class TrafficSimulation {
                   } else if (v.nextConnector.isYieldingMerge && o.s < spec.length + 7.0) {
                     exitBlocked = true;
                     break;
-                  } else if (o.s < spec.length + 5.5 && o.speed < 2.8) {
+                  } else if (o.s < spec.length + 3.2 && o.speed < 0.75) {
                     exitBlocked = true;
                     break;
                   }
@@ -570,6 +574,18 @@ export class TrafficSimulation {
         // Ignore opposing-lane vehicles moving completely in the opposite direction unless directly intersecting
         const headingDot = Math.cos(relAng);
         if (headingDot < -0.78 && !lane.isConnector && !(o.lane && o.lane.isConnector)) continue;
+        // On skewed X-intersections, a stopped red-light car waiting behind its stop line on ANOTHER road arm
+        // must NEVER freeze vehicles launching on GREEN!
+        if (
+          !mustStopForSignal &&
+          o.speed < 0.5 &&
+          o.lane &&
+          !o.lane.isConnector &&
+          o.lane.segId !== (lane.isConnector ? lane.inSegId : lane.segId) &&
+          (!lane.isConnector || o.lane.segId !== lane.outSegId)
+        ) {
+          continue;
+        }
         // Left-turn vehicles in leftmost lane (LTOR) glide smoothly past cars stopped on red in adjacent straight/right lanes
         const isMyLeftTurn =
           (lane.isConnector && lane.turnType === 'left') ||

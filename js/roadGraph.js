@@ -1402,18 +1402,19 @@ export class RoadGraph {
         }
       }
 
-      // Scale cycle cleanly to arm count (more arms -> brisker green per arm so wait stays fair)
+      // Scale cycle cleanly to arm count with generous queue-draining green & crisp clearance
       const customGreen = node.signalGreenSec || SIGNAL_GREEN_TIME;
-      const armScale = phases.length <= 3 ? 0.92 : phases.length === 4 ? 0.78 : 0.68;
-      const baseGreen = Math.max(4.5, customGreen * armScale);
+      const armScale = phases.length <= 3 ? 0.96 : phases.length === 4 ? 0.92 : 0.82;
+      const baseGreen = Math.max(7.5, customGreen * armScale);
       const minGreen = 3.2;
-      const maxGreen = baseGreen + 3.5;
-      const allRedDuration = Math.min(2.0, SIGNAL_ALL_RED_TIME + 0.45);
+      const maxGreen = baseGreen + 5.5;
+      const allRedDuration = Math.min(1.15, SIGNAL_ALL_RED_TIME + 0.15);
 
       node.signalTimer += dt;
       if (node.signalState === 'green') {
         const emptyEarlySwitch = demand && node.signalTimer >= minGreen && activeDemand === 0 && otherDemand > 0;
-        const normalEnd = node.signalTimer >= baseGreen && !(demand && activeDemand >= 2 && otherDemand <= activeDemand && node.signalTimer < maxGreen);
+        const keepDraining = demand && activeDemand >= 2 && node.signalTimer < maxGreen;
+        const normalEnd = node.signalTimer >= baseGreen && !keepDraining;
         if (emptyEarlySwitch || normalEnd || node.signalTimer >= maxGreen) {
           node.signalState = 'yellow';
           node.signalTimer = 0;
@@ -1422,8 +1423,8 @@ export class RoadGraph {
         node.signalState = 'allred';
         node.signalTimer = 0;
       } else if (node.signalState === 'allred') {
-        // Hold all-red until the yellow box is completely empty (capped at 3.2s)
-        if ((node.signalTimer >= allRedDuration && !boxOccupied) || node.signalTimer >= 3.2) {
+        // Hold all-red until the central yellow box is empty (capped at 2.2s)
+        if ((node.signalTimer >= allRedDuration && !boxOccupied) || node.signalTimer >= 2.2) {
           let nextPhase = (node.signalPhase + 1) % phases.length;
           if (demand && otherDemand > 0) {
             for (let step = 1; step < phases.length; step++) {
