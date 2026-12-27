@@ -177,32 +177,77 @@ export class GameRenderer {
       this._drawDemTerrain(c, terrain);
     }
 
-    // 4. Smooth organic multi-tier hills (wavy rings instead of plain ellipses!)
+    // 4. Smooth organic multi-tier hills with soft atmospheric slope shading & sunlit crests
     for (const hill of terrain.hills || []) {
+      const hCx = hill.cx || 0;
+      const hCy = hill.cy || 0;
+      const hSpan = Math.max(hill.rx || 120, hill.ry || 120, 90);
       if (hill.rings && hill.rings.length > 0) {
         for (let lvl = 0; lvl < hill.rings.length; lvl++) {
+          // Soft south-east cast slope shadow (2 gentle atmospheric layers, zero harsh edges)
+          c.save();
+          c.translate(7 + lvl * 2.5, 9 + lvl * 3.0);
           this._traceSmoothPoly(c, hill.rings[lvl]);
-          c.fillStyle = lvl === 0 ? TERRAIN_COLORS.hillLight : lvl === 1 ? TERRAIN_COLORS.hillMid : TERRAIN_COLORS.hillHigh;
+          c.fillStyle = lvl === 0 ? 'rgba(38, 62, 36, 0.055)' : 'rgba(34, 56, 32, 0.048)';
+          c.fill();
+          c.restore();
+
+          c.save();
+          c.translate(3.2 + lvl * 1.2, 4.2 + lvl * 1.5);
+          this._traceSmoothPoly(c, hill.rings[lvl]);
+          c.fillStyle = 'rgba(36, 58, 34, 0.05)';
+          c.fill();
+          c.restore();
+
+          this._traceSmoothPoly(c, hill.rings[lvl]);
+          const grad = c.createLinearGradient(hCx - hSpan * 0.7, hCy - hSpan * 0.7, hCx + hSpan * 0.75, hCy + hSpan * 0.75);
+          if (lvl === 0) {
+            grad.addColorStop(0, '#c6dca4');
+            grad.addColorStop(0.55, TERRAIN_COLORS.hillLight);
+            grad.addColorStop(1, '#a9c48c');
+          } else if (lvl === 1) {
+            grad.addColorStop(0, '#b5d093');
+            grad.addColorStop(0.55, TERRAIN_COLORS.hillMid);
+            grad.addColorStop(1, '#94b378');
+          } else {
+            grad.addColorStop(0, '#a3c280');
+            grad.addColorStop(0.55, TERRAIN_COLORS.hillHigh);
+            grad.addColorStop(1, '#82a268');
+          }
+          c.fillStyle = grad;
           c.fill();
           if (this.showContours) {
-            c.strokeStyle = TERRAIN_COLORS.contourLine;
-            c.lineWidth = 1.6;
+            c.strokeStyle = 'rgba(74, 106, 62, 0.22)';
+            c.lineWidth = 1.3;
             c.stroke();
           }
         }
       } else {
         for (let lvl = 0; lvl < hill.levels; lvl++) {
           const frac = 1 - lvl / (hill.levels + 0.35);
+          // Soft cast slope shadow
+          c.save();
+          c.translate(hill.cx + 6 + lvl * 2, hill.cy + 8 + lvl * 2.5);
+          c.rotate(hill.angle);
+          c.beginPath();
+          c.ellipse(0, 0, hill.rx * frac * 1.02, hill.ry * frac * 1.02, 0, 0, Math.PI * 2);
+          c.fillStyle = 'rgba(36, 58, 34, 0.06)';
+          c.fill();
+          c.restore();
+
           c.save();
           c.translate(hill.cx, hill.cy);
           c.rotate(hill.angle);
           c.beginPath();
           c.ellipse(0, 0, hill.rx * frac, hill.ry * frac, 0, 0, Math.PI * 2);
-          c.fillStyle = lvl === 0 ? TERRAIN_COLORS.hillLight : lvl === 1 ? TERRAIN_COLORS.hillMid : TERRAIN_COLORS.hillHigh;
+          const grad = c.createLinearGradient(-hill.rx * frac, -hill.ry * frac, hill.rx * frac, hill.ry * frac);
+          grad.addColorStop(0, lvl === 0 ? '#c6dca4' : lvl === 1 ? '#b5d093' : '#a3c280');
+          grad.addColorStop(1, lvl === 0 ? '#a9c48c' : lvl === 1 ? '#94b378' : '#82a268');
+          c.fillStyle = grad;
           c.fill();
           if (this.showContours) {
-            c.strokeStyle = TERRAIN_COLORS.contourLine;
-            c.lineWidth = 1.6;
+            c.strokeStyle = 'rgba(74, 106, 62, 0.22)';
+            c.lineWidth = 1.3;
             c.stroke();
           }
           c.restore();
@@ -3437,15 +3482,29 @@ export class GameRenderer {
   _drawBridgeShadows(ctx) {
     if (this.bridgeSpans.length === 0) return;
     ctx.save();
-    ctx.translate(4.5, 6.0);
     ctx.lineCap = 'butt';
+    // Soft outer penumbra over water
+    ctx.save();
+    ctx.translate(5.5, 7.2);
     for (let i = 0; i < this.bridgeSpans.length; i++) {
       const br = this.bridgeSpans[i];
       this._traceSubQuad(ctx, br.n0, br.seg.ctrl, br.n1, br.tA, br.tB);
-      ctx.strokeStyle = 'rgba(14, 38, 52, 0.34)';
-      ctx.lineWidth = br.spec.totalW + 3.2;
+      ctx.strokeStyle = 'rgba(20, 46, 58, 0.095)';
+      ctx.lineWidth = br.spec.totalW + 6.4;
       ctx.stroke();
     }
+    ctx.restore();
+    // Soft core shadow
+    ctx.save();
+    ctx.translate(4.0, 5.4);
+    for (let i = 0; i < this.bridgeSpans.length; i++) {
+      const br = this.bridgeSpans[i];
+      this._traceSubQuad(ctx, br.n0, br.seg.ctrl, br.n1, br.tA, br.tB);
+      ctx.strokeStyle = 'rgba(18, 42, 54, 0.16)';
+      ctx.lineWidth = br.spec.totalW + 2.4;
+      ctx.stroke();
+    }
+    ctx.restore();
     ctx.restore();
   }
 
@@ -3534,10 +3593,15 @@ export class GameRenderer {
       }
 
       if (showDetail) {
-        // Soft shadow
-        ctx.fillStyle = 'rgba(20, 40, 22, 0.16)';
+        // Soft 2-layer warm tropical canopy sun-shadow (penumbra + dappled core)
+        ctx.fillStyle = 'rgba(30, 56, 28, 0.07)';
         ctx.beginPath();
-        ctx.arc(t.x + 2.2, t.y + 2.4, t.radius * 0.92, 0, Math.PI * 2);
+        ctx.ellipse(t.x + 2.8, t.y + 3.2, t.radius * 1.08, t.radius * 0.9, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(26, 50, 26, 0.11)';
+        ctx.beginPath();
+        ctx.ellipse(t.x + 1.8, t.y + 2.1, t.radius * 0.84, t.radius * 0.72, 0.35, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -4936,38 +5000,44 @@ export class GameRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Elevated layers (+1, +2): depth-scaled grounded shadow, concrete piers (tiang pancang), and tapered oprit walls
+    // Elevated layers (+1, +2): soft 2-layer semi-realistic atmospheric shadow, concrete piers (tiang pancang), and tapered oprit walls
     if (elevation > 0) {
       const shX = 5.5 * elevation;
       const shY = 7.5 * elevation;
-      ctx.save();
-      ctx.translate(shX, shY);
-      for (const seg of segs) {
-        const n0 = roadGraph.nodes.get(seg.n0);
-        const n1 = roadGraph.nodes.get(seg.n1);
-        if (!n0 || !n1) continue;
-        const spec = computeRoadGeometrySpec(seg);
-        const el = roadGraph.getSegmentElevations(seg);
-        // For sloped 0 <-> +1 ramps, cast shadow only along the elevated span (t where height >= 0.25) so ground join stays flush!
-        if (el.isSloped && el.minE === 0) {
-          const tStart = el.e0 === 0 ? 0.28 : 0;
-          const tEnd = el.e1 === 0 ? 0.72 : 1;
-          ctx.lineCap = 'round';
-          this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
-        } else {
-          traceSegBody(seg, n0, n1);
+      const flyShadowPasses = [
+        { scale: 1.14, pad: elevation >= 2 ? 9.5 : 6.4, color: elevation >= 2 ? 'rgba(28, 42, 34, 0.075)' : 'rgba(28, 44, 34, 0.085)' },
+        { scale: 1.0, pad: elevation >= 2 ? 3.2 : 1.4, color: elevation >= 2 ? 'rgba(24, 36, 28, 0.12)' : 'rgba(24, 38, 30, 0.14)' },
+      ];
+      for (const sp of flyShadowPasses) {
+        ctx.save();
+        ctx.translate(shX * sp.scale, shY * sp.scale);
+        for (const seg of segs) {
+          const n0 = roadGraph.nodes.get(seg.n0);
+          const n1 = roadGraph.nodes.get(seg.n1);
+          if (!n0 || !n1) continue;
+          const spec = computeRoadGeometrySpec(seg);
+          const el = roadGraph.getSegmentElevations(seg);
+          // For sloped 0 <-> +1 ramps, cast shadow only along the elevated span (t where height >= 0.25) so ground join stays flush!
+          if (el.isSloped && el.minE === 0) {
+            const tStart = el.e0 === 0 ? 0.28 : 0;
+            const tEnd = el.e1 === 0 ? 0.72 : 1;
+            ctx.lineCap = 'round';
+            this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
+          } else {
+            traceSegBody(seg, n0, n1);
+          }
+          ctx.strokeStyle = sp.color;
+          ctx.lineWidth = spec.totalW + sp.pad;
+          ctx.stroke();
         }
-        ctx.strokeStyle = elevation >= 2 ? 'rgba(10, 20, 16, 0.24)' : 'rgba(12, 24, 18, 0.28)';
-        ctx.lineWidth = spec.totalW + (elevation >= 2 ? 4.5 : 2.2);
-        ctx.stroke();
+        for (const bInfo of bendInfos) {
+          if ((bInfo.node.elevation || 0) <= 0) continue;
+          this._traceBendFilletPoly(ctx, bInfo, 'halfOuter');
+          ctx.fillStyle = sp.color;
+          ctx.fill();
+        }
+        ctx.restore();
       }
-      for (const bInfo of bendInfos) {
-        if ((bInfo.node.elevation || 0) <= 0) continue;
-        this._traceBendFilletPoly(ctx, bInfo, 'halfOuter');
-        ctx.fillStyle = 'rgba(12, 24, 18, 0.26)';
-        ctx.fill();
-      }
-      ctx.restore();
 
       // Concrete Flyover Piers (Tiang Pancang) & Tapered Sloped Oprit Retaining Walls
       ctx.save();
@@ -5423,10 +5493,13 @@ export class GameRenderer {
       ctx.closePath();
     };
 
-    // PASS 1: Flyover (+1) Ground Shadow & Concrete Support Piers (drawn underneath everything)
+    // PASS 1: Flyover (+1) Soft 2-Layer Ground Shadow & Concrete Support Piers (drawn underneath everything)
     if (hasSlice && layerElev > 0) {
-      buildSlicePoly(0.85, 1.0);
-      ctx.fillStyle = 'rgba(10, 18, 22, 0.28)';
+      buildSlicePoly(2.4, 1.12);
+      ctx.fillStyle = 'rgba(28, 42, 34, 0.08)';
+      ctx.fill();
+      buildSlicePoly(0.7, 1.0);
+      ctx.fillStyle = 'rgba(24, 36, 30, 0.14)';
       ctx.fill();
 
       for (let i = 4; i < subRamp.length - 3; i += 7) {
@@ -6902,9 +6975,12 @@ export class GameRenderer {
         ctx.fill();
       }
 
-      // Soft grounded shadow
-      ctx.fillStyle = 'rgba(10, 18, 14, 0.28)';
-      this._roundRect(ctx, -length * 0.5 + 0.35, -width * 0.5 + 0.45, length, width, isBike ? 0.35 : 0.65);
+      // Soft 2-layer semi-realistic grounded shadow (ambient penumbra + subtle contact shadow)
+      ctx.fillStyle = 'rgba(24, 36, 28, 0.085)';
+      this._roundRect(ctx, -length * 0.5 + 0.18, -width * 0.5 + 0.28, length + 0.52, width + 0.52, isBike ? 0.5 : 0.85);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(20, 30, 24, 0.145)';
+      this._roundRect(ctx, -length * 0.5 + 0.22, -width * 0.5 + 0.3, length, width, isBike ? 0.35 : 0.65);
       ctx.fill();
 
       // Main body
@@ -6935,7 +7011,7 @@ export class GameRenderer {
       } else {
         // Windshield
         ctx.fillStyle = 'rgba(28, 44, 58, 0.78)';
-        const wsW = v.type === 'bus' ? 1.5 : 1.05;
+        const wsW = v.type === 'bus' ? 1.5 : v.type === 'firetruck' ? 1.25 : 1.05;
         ctx.fillRect(length * 0.16, -width * 0.38, wsW, width * 0.76);
 
         // Truck cargo box highlight
@@ -6947,6 +7023,63 @@ export class GameRenderer {
         if (v.type === 'angkot') {
           ctx.fillStyle = 'rgba(255,255,255,0.65)';
           ctx.fillRect(-length * 0.32, -width * 0.15, length * 0.42, width * 0.3);
+        }
+        // Indonesian Ambulance (PMI / Kemenkes): crimson side stripes, bold Red Cross (+) & red-blue strobes
+        if (v.type === 'ambulance') {
+          ctx.fillStyle = '#dc2626';
+          ctx.fillRect(-length * 0.46, -width * 0.5, length * 0.92, 0.22);
+          ctx.fillRect(-length * 0.46, width * 0.5 - 0.22, length * 0.92, 0.22);
+          // Roof Red Cross (+)
+          ctx.fillRect(-length * 0.22, -0.18, 1.1, 0.36);
+          ctx.fillRect(-length * 0.22 + 0.37, -0.55, 0.36, 1.1);
+          // Flashing red-blue emergency lightbar + soft radial glow
+          const strobePhase = Math.floor(simTime * 11 + v.id) % 2 === 0;
+          const leftCol = strobePhase ? '#ef4444' : '#3b82f6';
+          const rightCol = strobePhase ? '#3b82f6' : '#ef4444';
+          ctx.fillStyle = strobePhase ? 'rgba(239, 68, 68, 0.26)' : 'rgba(59, 130, 246, 0.26)';
+          ctx.beginPath();
+          ctx.arc(length * 0.08, -width * 0.2, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = strobePhase ? 'rgba(59, 130, 246, 0.26)' : 'rgba(239, 68, 68, 0.26)';
+          ctx.beginPath();
+          ctx.arc(length * 0.08, width * 0.2, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = leftCol;
+          ctx.fillRect(length * 0.02, -width * 0.36, 0.42, width * 0.32);
+          ctx.fillStyle = rightCol;
+          ctx.fillRect(length * 0.02, width * 0.04, 0.42, width * 0.32);
+        }
+        // Indonesian Damkar (Pemadam Kebakaran): white-yellow safety stripe, silver roof ladder & strobes
+        if (v.type === 'firetruck') {
+          // Side white-yellow reflective accent
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(-length * 0.44, -width * 0.5, length * 0.88, 0.2);
+          ctx.fillRect(-length * 0.44, width * 0.5 - 0.2, length * 0.88, 0.2);
+          // Rear pump bay compartment
+          ctx.fillStyle = '#991b1b';
+          ctx.fillRect(-length * 0.46, -width * 0.42, length * 0.16, width * 0.84);
+          // Metallic silver extension ladder along roof
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(-length * 0.36, -0.34, length * 0.5, 0.14);
+          ctx.fillRect(-length * 0.36, 0.2, length * 0.5, 0.14);
+          ctx.fillStyle = '#e2e8f0';
+          for (let rx = -length * 0.32; rx <= length * 0.1; rx += 0.55) {
+            ctx.fillRect(rx, -0.24, 0.12, 0.48);
+          }
+          // Flashing red-blue emergency lightbar + soft radial glow
+          const strobePhase = Math.floor(simTime * 11 + v.id) % 2 === 0;
+          ctx.fillStyle = strobePhase ? 'rgba(239, 68, 68, 0.28)' : 'rgba(59, 130, 246, 0.28)';
+          ctx.beginPath();
+          ctx.arc(length * 0.26, -width * 0.22, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = strobePhase ? 'rgba(59, 130, 246, 0.28)' : 'rgba(239, 68, 68, 0.28)';
+          ctx.beginPath();
+          ctx.arc(length * 0.26, width * 0.22, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = strobePhase ? '#ef4444' : '#3b82f6';
+          ctx.fillRect(length * 0.22, -width * 0.4, 0.46, width * 0.36);
+          ctx.fillStyle = strobePhase ? '#3b82f6' : '#ef4444';
+          ctx.fillRect(length * 0.22, width * 0.04, 0.46, width * 0.36);
         }
       }
 

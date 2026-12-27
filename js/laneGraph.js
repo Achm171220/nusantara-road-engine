@@ -175,13 +175,13 @@ export class LaneGraph {
         if (!this.nodeIncoming.has(toNode)) this.nodeIncoming.set(toNode, []);
         this.nodeIncoming.get(toNode).push(lane);
 
-        // STRICT RULE: Vehicles ONLY spawn/despawn at truly open dead-end road endpoints (degree === 1)
+        // STRICT RULE: Vehicles ONLY spawn/despawn at truly open dead-end road endpoints (degree === 1, never slip roads or roundabouts)
         const startDeg = dir === 1 ? deg0 : deg1;
         const endDeg = dir === 1 ? deg1 : deg0;
-        if (startDeg === 1 && !seg.isRoundabout) {
+        if (startDeg === 1 && !seg.isRoundabout && !seg.isSlipRoad) {
           this.spawnLanes.push(lane);
         }
-        if (endDeg === 1 && !seg.isRoundabout) {
+        if (endDeg === 1 && !seg.isRoundabout && !seg.isSlipRoad) {
           this.despawnLanes.add(lane.id);
         }
       }
@@ -672,7 +672,12 @@ export class LaneGraph {
           );
 
           const divergeLut = buildCurveLUT(dp.pts);
-          const mergeLut = buildCurveLUT(mp.pts);
+          let mergeLut = buildCurveLUT(mp.pts);
+          if (mergeLut.length < 0.3) {
+            const pA = slipLut.points[slipLut.points.length - 1] || mp.pHost;
+            const pB = sampleLUT(hostEnd.lut, toStartS);
+            mergeLut = buildCurveLUT([pA, { x: pB.x, y: pB.y }]);
+          }
 
           if (divergeLut.length >= 0.3) {
             const divId = `c_slip_div_${slip.id}_L${lIdx}`;
@@ -705,7 +710,7 @@ export class LaneGraph {
             hostStart.outgoingConnectors.push(divConn);
           }
 
-          if (mergeLut.length >= 0.3) {
+          {
             const mrgId = `c_slip_mrg_${slip.id}_L${lIdx}`;
             const mrgConn = {
               id: mrgId,

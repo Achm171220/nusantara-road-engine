@@ -414,19 +414,28 @@ export class TrafficSimulation {
     const targetMax = Math.min(MAX_VEHICLES_CAP, Math.max(12, Math.floor(spawns.length * 10) + popBoost));
     if (this.vehicles.length >= targetMax) return false;
 
+    // Count currently active emergency vehicles so Ambulance & Damkar appear occasionally (max 3 active)
+    let activeEmergencyCount = 0;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      if (this.vehicles[i].spec && this.vehicles[i].spec.emergency) activeEmergencyCount++;
+    }
+
     // Try a few random open dead-end lanes
     for (let attempt = 0; attempt < 5; attempt++) {
       const lane = spawns[Math.floor(Math.random() * spawns.length)];
-      if (!lane || lane.lut.length < 10) continue;
+      if (!lane || lane.lut.length < 10 || lane.isSlipRoad || lane.isRoundabout) continue;
 
       let typeId = this._weightedTypes[Math.floor(Math.random() * this._weightedTypes.length)];
+      if (VEHICLE_TYPES[typeId]?.emergency && activeEmergencyCount >= 3) {
+        typeId = 'car';
+      }
       // Zone-driven traffic mix: active Industrial zones generate extra logistics trucks!
-      if (this.zoneManager && (this.zoneManager.stats.iCells || 0) >= 2 && Math.random() < 0.16) {
+      if (!VEHICLE_TYPES[typeId]?.emergency && this.zoneManager && (this.zoneManager.stats.iCells || 0) >= 2 && Math.random() < 0.16) {
         typeId = 'truck';
       }
       const spec = VEHICLE_TYPES[typeId];
-      // Respect busway preference: buses dominate busway lanes
-      if (lane.busway && typeId !== 'bus' && Math.random() > 0.1) continue;
+      // Respect busway preference: buses dominate busway lanes (emergency vehicles may also use busway!)
+      if (lane.busway && typeId !== 'bus' && !spec.emergency && Math.random() > 0.1) continue;
 
       if (!this._isSpawnClear(lane, spec.length + spec.minGap + 5)) continue;
 
@@ -439,12 +448,15 @@ export class TrafficSimulation {
       this._assignODRoute(v, lane);
       v.nextConnector = this._pickNextConnector(lane, 0, v);
       v.s = 0.5;
-      v.desiredCruiseFactor = 0.86 + Math.random() * 0.24;
-      v.speed = Math.min(lane.speedLimitMS, spec.maxSpeed * v.desiredCruiseFactor) * 0.65;
+      v.desiredCruiseFactor = spec.emergency ? 1.06 : 0.86 + Math.random() * 0.24;
+      v.speed = Math.min(lane.speedLimitMS * (spec.emergency ? 1.25 : 1), spec.maxSpeed * v.desiredCruiseFactor) * 0.65;
       v.braking = false;
       v.signal = 'none';
       v.signalCooldown = 0;
       v.laneChangeBlend = 0;
+      v.emergencyOffset = 0;
+      v.yieldOffset = 0;
+      v.inContraflow = false;
       v.laneChangeCooldown = 2 + Math.random() * 3;
       v.waitTime = 0;
       v.dead = false;
@@ -559,6 +571,13 @@ export class TrafficSimulation {
     let sumSpeed = 0;
     let congestedCount = 0;
 
+    // Collect active emergency vehicles (Ambulance & Damkar) for O(1) yielding & contraflow checks
+    const emergencyVehicles = [];
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const ev = this.vehicles[i];
+      if (ev.spec && ev.spec.emergency && ev.lane) emergencyVehicles.push(ev);
+    }
+
     // Update each vehicle
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
@@ -569,6 +588,7 @@ export class TrafficSimulation {
       }
 
       const spec = v.spec;
+      const isEmergency = Boolean(spec.emergency);
       const pose = sampleLUT(lane.lut, v.s);
 
       // Lookahead curvature anticipation (real drivers ease speed BEFORE entering a curve or roundabout)
@@ -583,7 +603,44 @@ export class TrafficSimulation {
         if (connPose.curvature > peakCurvature) peakCurvature = connPose.curvature;
       }
       const curvLimit = peakCurvature > 0.01 ? Math.max(4.5, Math.sqrt(4.6 / peakCurvature)) : 99;
-      let desiredSpeed = Math.min(lane.speedLimitMS, spec.maxSpeed * v.desiredCruiseFactor, curvLimit);
+      let desiredSpeed = Math.min(
+        lane.speedLimitMS * (isEmergency ? 1.25 : 1.0),
+        spec.maxSpeed * v.desiredCruiseFactor,
+        curvLimit
+      );
+
+      // Emergency Yielding: Regular vehicles smoothly pull over to the outer LEFT kerb & ease speed
+      // whenever an Ambulance or Damkar approaches from behind (or passes in contraflow)!
+      let targetYieldOffset = 0;
+      if (!isEmergency && emergencyVehicles.length > 0 && !lane.isRoundabout) {
+        for (let ei = 0; ei < emergencyVehicles.length; ei++) {
+          const em = emergencyVehicles[ei];
+          if (Math.abs((em.elevation || 0) - (v.elevation || 0)) > 0.6) continue;
+          const dx = em.x - v.x;
+          const dy = em.y - v.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 38 * 38) continue;
+          const sameSeg = em.lane.segId === lane.segId;
+          const headingDot = Math.cos(v.angle - em.angle);
+          if (sameSeg && headingDot > 0.5 && em.s < v.s + 6 && v.s - em.s < 38) {
+            // Emergency vehicle behind us on same road -> pull left toward kerb & slow gently
+            targetYieldOffset = -0.82;
+            desiredSpeed = Math.min(desiredSpeed, 4.2);
+            break;
+          } else if (sameSeg && headingDot < -0.5 && em.inContraflow && dSq < 34 * 34) {
+            // Opposing emergency vehicle overtaking in contraflow -> pull left to give space!
+            targetYieldOffset = -0.85;
+            desiredSpeed = Math.min(desiredSpeed, 5.5);
+            break;
+          } else if (dSq < 22 * 22 && headingDot > 0.4) {
+            targetYieldOffset = -0.72;
+            desiredSpeed = Math.min(desiredSpeed, 4.8);
+            break;
+          }
+        }
+      }
+      v.yieldOffset = lerp(v.yieldOffset || 0, targetYieldOffset, Math.min(1, dt * 5.2));
+      if (Math.abs(v.yieldOffset) < 0.015 && targetYieldOffset === 0) v.yieldOffset = 0;
 
       // Find nearest leader in same lane (or ahead on the chosen next connector)
       const arr = laneMap.get(lane.id);
@@ -591,9 +648,11 @@ export class TrafficSimulation {
       let gap = Infinity;
       let leaderSpeed = desiredSpeed;
       let hardStop = false;
+      let sameLaneLeader = null;
 
       if (idx >= 0 && idx < arr.length - 1) {
         const leader = arr[idx + 1];
+        sameLaneLeader = leader;
         gap = (leader.s - v.s) - (leader.spec.length * 0.5 + spec.length * 0.5);
         leaderSpeed = leader.speed;
       } else if (v.nextConnector) {
@@ -606,6 +665,47 @@ export class TrafficSimulation {
           gap = distToEnd + leader.s - (leader.spec.length * 0.5 + spec.length * 0.5);
           leaderSpeed = leader.speed;
         }
+      }
+
+      // Emergency Contraflow Overtaking: When Ambulance or Damkar hits a traffic jam on a regular road,
+      // smoothly cross the centerline (+3.2m right) into the opposing lane to bypass queued traffic!
+      let targetContraOffset = 0;
+      if (isEmergency) {
+        const distToLaneEndNow = lane.lut.length - v.s;
+        const segObj = !lane.isConnector ? this.roadGraph.segments.get(lane.segId) : null;
+        const canContraflowRoad =
+          segObj &&
+          !lane.isConnector &&
+          !lane.isRoundabout &&
+          !lane.isSlipRoad &&
+          (segObj.lanes || 2) >= 2 &&
+          distToLaneEndNow > 10 &&
+          v.s > 4;
+        const jammedAhead =
+          sameLaneLeader &&
+          !sameLaneLeader.spec?.emergency &&
+          gap < 15.5 &&
+          (leaderSpeed < 4.5 || v.waitTime > 0.65);
+
+        if (canContraflowRoad && (jammedAhead || (v.inContraflow && sameLaneLeader && gap < 20))) {
+          v.inContraflow = true;
+          targetContraOffset = 3.25;
+        } else {
+          v.inContraflow = false;
+          targetContraOffset = 0;
+        }
+        v.emergencyOffset = lerp(v.emergencyOffset || 0, targetContraOffset, Math.min(1, dt * 4.8));
+        if (Math.abs(v.emergencyOffset) < 0.02 && !v.inContraflow) v.emergencyOffset = 0;
+
+        // While shifted into contraflow, glide past slow queued vehicles in the original lane!
+        if (v.inContraflow && (v.emergencyOffset || 0) > 1.35 && sameLaneLeader && !sameLaneLeader.spec?.emergency) {
+          gap = Infinity;
+          leaderSpeed = desiredSpeed;
+          desiredSpeed = Math.min(desiredSpeed, 14.5);
+        }
+      } else {
+        v.inContraflow = false;
+        v.emergencyOffset = 0;
       }
 
       // Check traffic light, Red Motorcycle Box (RHK), Anti-Yellow-Box-Stacking, Cross-Arm Conflict & Roundabout Yield
@@ -636,13 +736,18 @@ export class TrafficSimulation {
           !v.nextConnector.isRoundaboutMerge &&
           junctionNode &&
           junctionNode.leftTurnOnRed !== false;
+        // Emergency vehicles (Ambulance & Damkar) may cautiously proceed through red lights
         const signalBlocks =
+          !isEmergency &&
           !isSlipConn &&
           !v.nextConnector.isRoundaboutExit &&
           !canLeftTurnOnRed &&
           (sigColor === 'red' ||
             sigColor === 'allred' ||
             (sigColor === 'yellow' && distToStop > Math.max(3.2, v.speed * 0.8)));
+        if (isEmergency && sigColor !== 'green' && distToStop >= -2 && distToStop < 18) {
+          desiredSpeed = Math.min(desiredSpeed, 9.2);
+        }
 
         let boxConflict = false;
         let exitBlocked = false;
@@ -1277,12 +1382,15 @@ export class TrafficSimulation {
 
       // Advance along current arc-length LUT with strict same-lane anti-penetration clamp
       let nextS = v.s + v.speed * dt;
+      const bypassingInContraflow = isEmergency && v.inContraflow && (v.emergencyOffset || 0) > 1.35;
       if (idx >= 0 && idx < arr.length - 1 && v.lane === lane) {
         const leader = arr[idx + 1];
-        const maxAllowedS = leader.s - (leader.spec.length * 0.5 + spec.length * 0.5 + 0.65);
-        if (nextS > maxAllowedS) {
-          nextS = Math.max(v.s, maxAllowedS);
-          v.speed = Math.min(v.speed, leader.speed);
+        if (!bypassingInContraflow || leader.spec?.emergency) {
+          const maxAllowedS = leader.s - (leader.spec.length * 0.5 + spec.length * 0.5 + 0.65);
+          if (nextS > maxAllowedS) {
+            nextS = Math.max(v.s, maxAllowedS);
+            v.speed = Math.min(v.speed, leader.speed);
+          }
         }
       }
       v.s = nextS;
@@ -1310,28 +1418,36 @@ export class TrafficSimulation {
           v.s = Math.min(overflow, v.nextConnector.lut.length * 0.5);
           v.nextConnector = null;
         } else {
-          // STRICT RULE: despawn ONLY at truly open dead-end endpoint
-          if (this.laneGraph.despawnLanes.has(v.lane.id) || v.lane.outgoingConnectors.length === 0) {
+          // Slip roads NEVER despawn: always follow their merge connector onto the target road!
+          if (v.lane.isSlipRoad && v.lane.outgoingConnectors.length > 0) {
+            const mrg = v.lane.outgoingConnectors[0];
+            v.lane = mrg;
+            v.s = Math.min(overflow, mrg.lut.length * 0.5);
+            v.nextConnector = null;
+          } else if (this.laneGraph.despawnLanes.has(v.lane.id) || v.lane.outgoingConnectors.length === 0) {
+            // STRICT RULE: despawn ONLY at truly open dead-end endpoint
             v.dead = true;
             continue;
-          }
-          const conn = this._pickNextConnector(v.lane, 0, v);
-          if (conn) {
-            v.lane = conn;
-            v.s = Math.min(overflow, conn.lut.length * 0.5);
           } else {
-            v.dead = true;
-            continue;
+            const conn = this._pickNextConnector(v.lane, 0, v);
+            if (conn) {
+              v.lane = conn;
+              v.s = Math.min(overflow, conn.lut.length * 0.5);
+            } else {
+              v.dead = true;
+              continue;
+            }
           }
         }
       }
 
-      // Compute exact world position & smooth orientation
+      // Compute exact world position & smooth orientation (with lane-change, yield & emergency contraflow offsets)
       const newPose = sampleLUT(v.lane.lut, v.s);
+      const totalLat = (v.laneChangeBlend || 0) + (v.emergencyOffset || 0) + (v.yieldOffset || 0);
       v.prevX = v.x;
       v.prevY = v.y;
-      v.x = newPose.x + newPose.nx * v.laneChangeBlend;
-      v.y = newPose.y + newPose.ny * v.laneChangeBlend;
+      v.x = newPose.x + newPose.nx * totalLat;
+      v.y = newPose.y + newPose.ny * totalLat;
 
       // Smooth angular interpolation to avoid micro-snapping at connector seams
       const da = angleDiff(v.angle, newPose.angle);
