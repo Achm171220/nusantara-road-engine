@@ -3,6 +3,7 @@
 import { ROAD_TYPES, ROAD_TYPE_ORDER, REGION_PRESETS } from './constants.js';
 import { Camera } from './camera.js';
 import { RoadGraph, computeRoadGeometrySpec, defaultLaneDirs } from './roadGraph.js';
+import { computeRoundaboutSpec } from './roundaboutGeometry.js';
 import { LaneGraph } from './laneGraph.js';
 import { TrafficSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
@@ -51,8 +52,14 @@ const uiState = {
     elevation: 0,
     busway: false,
   },
-  rbRadius: 24,
+  rbRadius: 26,
   rbLanes: 2,
+  rbLaneWidth: 3.6,
+  rbAspectRatio: 1.0,
+  rbRotation: 0,
+  rbKerbStyle: 'jakarta',
+  rbMarkingMode: 'jakarta',
+  rbShowZebra: true,
   buildStart: null,
   buildStartNode: null,
   curveStage: 0, // 0: pick start, 1: pick bend ctrl, 2: pick end
@@ -69,6 +76,7 @@ const uiState = {
   selectedSegId: null,
   selectedNodeId: null,
   selectedSlipId: null,
+  selectedRoundaboutId: null,
   hoverSegId: null,
   hoverNodeId: null,
   hoverSlipId: null,
@@ -211,7 +219,22 @@ const el = {
   btnDeleteSeg: document.getElementById('btn-delete-seg'),
 
   propRbRadius: document.getElementById('prop-rb-radius'),
+  propRbIsland: document.getElementById('prop-rb-island'),
   propRbLanes: document.getElementById('prop-rb-lanes'),
+  propRbLw: document.getElementById('prop-rb-lw'),
+  propRbPresetGroup: document.getElementById('prop-rb-preset-group'),
+  propRbShapeGroup: document.getElementById('prop-rb-shape-group'),
+  rbOvalRow: document.getElementById('rb-oval-row'),
+  propRbAr: document.getElementById('prop-rb-ar'),
+  propRbKerbGroup: document.getElementById('prop-rb-kerb-group'),
+  propRbMarkGroup: document.getElementById('prop-rb-mark-group'),
+  propRbZebra: document.getElementById('prop-rb-zebra'),
+  rbArmsBlock: document.getElementById('rb-arms-block'),
+  rbArmsCount: document.getElementById('rb-arms-count'),
+  rbArmsList: document.getElementById('rb-arms-list'),
+  rbSelectedActions: document.getElementById('rb-selected-actions'),
+  btnDeleteRb: document.getElementById('btn-delete-rb'),
+  rbHelpText: document.getElementById('rb-help-text'),
   nodeDegreeVal: document.getElementById('node-degree-val'),
   propSignalModeGroup: document.getElementById('prop-signal-mode-group'),
   autoSignalRow: document.getElementById('auto-signal-row'),
@@ -1117,23 +1140,162 @@ function initGameUI() {
     showToast('Ruas jalan dihapus');
   });
 
-  // Roundabout props
-  document.getElementById('btn-rb-dec').addEventListener('click', () => {
-    uiState.rbRadius = Math.max(16, uiState.rbRadius - 4);
+  // Dynamic Roundabout Editor props (works BOTH before placement AND live on any selected roundabout!)
+  const getActiveRoundaboutObj = () =>
+    uiState.selectedRoundaboutId
+      ? roadGraph.roundabouts.find((r) => r.id === uiState.selectedRoundaboutId) || null
+      : null;
+
+  const applyRoundaboutPatch = (patch, toastMsg = null) => {
+    const selRb = getActiveRoundaboutObj();
+    if (selRb) {
+      roadGraph.updateRoundabout(selRb.id, patch, true);
+      rebuildLaneGraph();
+    } else {
+      if (patch.radius !== undefined) uiState.rbRadius = patch.radius;
+      if (patch.lanes !== undefined) uiState.rbLanes = patch.lanes;
+      if (patch.laneWidth !== undefined) uiState.rbLaneWidth = patch.laneWidth;
+      if (patch.aspectRatio !== undefined) uiState.rbAspectRatio = patch.aspectRatio;
+      if (patch.rotation !== undefined) uiState.rbRotation = patch.rotation;
+      if (patch.kerbStyle !== undefined) uiState.rbKerbStyle = patch.kerbStyle;
+      if (patch.markingMode !== undefined) uiState.rbMarkingMode = patch.markingMode;
+      if (patch.showZebraCross !== undefined) uiState.rbShowZebra = patch.showZebraCross;
+    }
     syncPropsPanel();
+    if (toastMsg) showToast(toastMsg, 1400);
+  };
+
+  const getCurRbSpec = () => {
+    const selRb = getActiveRoundaboutObj();
+    return computeRoundaboutSpec(
+      selRb || {
+        radius: uiState.rbRadius,
+        lanes: uiState.rbLanes,
+        laneWidth: uiState.rbLaneWidth,
+        aspectRatio: uiState.rbAspectRatio,
+        rotation: uiState.rbRotation,
+        kerbStyle: uiState.rbKerbStyle,
+        markingMode: uiState.rbMarkingMode,
+        showZebraCross: uiState.rbShowZebra,
+      }
+    );
+  };
+
+  if (el.propRbPresetGroup) {
+    const RB_PRESETS = {
+      mini: { radius: 15, lanes: 1, laneWidth: 3.4, aspectRatio: 1.0, kerbStyle: 'mini', label: 'Mini-Bundaran (Ø 30m · 1L)' },
+      medium: { radius: 26, lanes: 2, laneWidth: 3.6, aspectRatio: 1.0, kerbStyle: 'jakarta', label: 'Bundaran Sedang (Ø 52m · 2L)' },
+      large: { radius: 42, lanes: 3, laneWidth: 3.6, aspectRatio: 1.0, kerbStyle: 'jakarta', label: 'Bundaran Besar (Ø 84m · 3L)' },
+      mega: { radius: 58, lanes: 4, laneWidth: 3.8, aspectRatio: 1.0, kerbStyle: 'garden', label: 'Bundaran Mega (Ø 116m · 4L)' },
+    };
+    el.propRbPresetGroup.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = RB_PRESETS[btn.dataset.rbpreset];
+        if (!p) return;
+        applyRoundaboutPatch(
+          { radius: p.radius, lanes: p.lanes, laneWidth: p.laneWidth, aspectRatio: p.aspectRatio, kerbStyle: p.kerbStyle },
+          p.label
+        );
+      });
+    });
+  }
+
+  document.getElementById('btn-rb-dec').addEventListener('click', () => {
+    const cur = getCurRbSpec();
+    applyRoundaboutPatch({ radius: Math.max(12, cur.radius - 3) });
   });
   document.getElementById('btn-rb-inc').addEventListener('click', () => {
-    uiState.rbRadius = Math.min(64, uiState.rbRadius + 4);
-    syncPropsPanel();
+    const cur = getCurRbSpec();
+    applyRoundaboutPatch({ radius: Math.min(90, cur.radius + 3) });
   });
   document.getElementById('btn-rb-lane-dec').addEventListener('click', () => {
-    uiState.rbLanes = Math.max(1, uiState.rbLanes - 1);
-    syncPropsPanel();
+    const cur = getCurRbSpec();
+    applyRoundaboutPatch({ lanes: Math.max(1, cur.lanes - 1) });
   });
   document.getElementById('btn-rb-lane-inc').addEventListener('click', () => {
-    uiState.rbLanes = Math.min(4, uiState.rbLanes + 1);
-    syncPropsPanel();
+    const cur = getCurRbSpec();
+    applyRoundaboutPatch({ lanes: Math.min(6, cur.lanes + 1) });
   });
+  const btnRbLwDec = document.getElementById('btn-rb-lw-dec');
+  const btnRbLwInc = document.getElementById('btn-rb-lw-inc');
+  if (btnRbLwDec) {
+    btnRbLwDec.addEventListener('click', () => {
+      const cur = getCurRbSpec();
+      applyRoundaboutPatch({ laneWidth: Math.max(3.0, +(cur.laneWidth - 0.2).toFixed(1)) });
+    });
+  }
+  if (btnRbLwInc) {
+    btnRbLwInc.addEventListener('click', () => {
+      const cur = getCurRbSpec();
+      applyRoundaboutPatch({ laneWidth: Math.min(4.5, +(cur.laneWidth + 0.2).toFixed(1)) });
+    });
+  }
+  if (el.propRbShapeGroup) {
+    el.propRbShapeGroup.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const isOval = btn.dataset.rbshape === 'oval';
+        const cur = getCurRbSpec();
+        applyRoundaboutPatch(
+          { aspectRatio: isOval ? Math.max(1.35, cur.aspectRatio > 1.05 ? cur.aspectRatio : 1.35) : 1.0 },
+          isOval ? 'Bentuk Bundaran: Oval' : 'Bentuk Bundaran: Lingkaran'
+        );
+      });
+    });
+  }
+  const btnRbArDec = document.getElementById('btn-rb-ar-dec');
+  const btnRbArInc = document.getElementById('btn-rb-ar-inc');
+  const btnRbRot = document.getElementById('btn-rb-rot');
+  if (btnRbArDec) {
+    btnRbArDec.addEventListener('click', () => {
+      const cur = getCurRbSpec();
+      applyRoundaboutPatch({ aspectRatio: Math.max(1.15, +(cur.aspectRatio - 0.1).toFixed(2)) });
+    });
+  }
+  if (btnRbArInc) {
+    btnRbArInc.addEventListener('click', () => {
+      const cur = getCurRbSpec();
+      applyRoundaboutPatch({ aspectRatio: Math.min(1.85, +(cur.aspectRatio + 0.1).toFixed(2)) });
+    });
+  }
+  if (btnRbRot) {
+    btnRbRot.addEventListener('click', () => {
+      const cur = getCurRbSpec();
+      const nextRot = (cur.rotation + Math.PI / 12) % Math.PI;
+      applyRoundaboutPatch({ rotation: nextRot }, `Rotasi Oval: ${Math.round((nextRot * 180) / Math.PI)}°`);
+    });
+  }
+  if (el.propRbKerbGroup) {
+    el.propRbKerbGroup.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyRoundaboutPatch({ kerbStyle: btn.dataset.rbkerb }, `Tipe Kanstin: ${btn.textContent}`);
+      });
+    });
+  }
+  if (el.propRbMarkGroup) {
+    el.propRbMarkGroup.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyRoundaboutPatch({ markingMode: btn.dataset.rbmark }, `Mode Marka Bundaran: ${btn.textContent}`);
+      });
+    });
+  }
+  if (el.propRbZebra) {
+    el.propRbZebra.addEventListener('change', () => {
+      applyRoundaboutPatch(
+        { showZebraCross: el.propRbZebra.checked },
+        el.propRbZebra.checked ? 'Zebra Cross akses bundaran aktif' : 'Zebra Cross akses bundaran disembunyikan'
+      );
+    });
+  }
+  if (el.btnDeleteRb) {
+    el.btnDeleteRb.addEventListener('click', () => {
+      if (!uiState.selectedRoundaboutId) return;
+      roadGraph.deleteRoundabout(uiState.selectedRoundaboutId);
+      clearSelection();
+      rebuildLaneGraph();
+      setPropsOpen(false);
+      showToast('Bundaran dihapus');
+    });
+  }
 
   // Node / Junction props (Otomatis, Manual, Bebas)
   el.propSignalModeGroup.querySelectorAll('button').forEach((btn) => {
@@ -1363,6 +1525,7 @@ function clearSelection() {
   uiState.selectedSegId = null;
   uiState.selectedNodeId = null;
   uiState.selectedSlipId = null;
+  uiState.selectedRoundaboutId = null;
   uiState.selectedZoneId = null;
   uiState.draggingZoneVertex = null;
   uiState.draggingZoneMove = null;
@@ -1428,9 +1591,13 @@ function updateConfigField(patch) {
 function syncPropsPanel() {
   const selZone = uiState.selectedZoneId ? zoneManager.zones.get(uiState.selectedZoneId) : null;
   if (uiState.selectedZoneId && !selZone) uiState.selectedZoneId = null;
+  const selRb = uiState.selectedRoundaboutId
+    ? roadGraph.roundabouts.find((r) => r.id === uiState.selectedRoundaboutId) || null
+    : null;
+  if (uiState.selectedRoundaboutId && !selRb) uiState.selectedRoundaboutId = null;
   const showZone = Boolean(selZone);
-  const showRB = !showZone && uiState.tool === 'roundabout' && !uiState.selectedSegId && !uiState.selectedNodeId;
-  const showNode = !showZone && Boolean(uiState.selectedNodeId);
+  const showRB = !showZone && (Boolean(selRb) || (uiState.tool === 'roundabout' && !uiState.selectedSegId && !uiState.selectedNodeId));
+  const showNode = !showZone && !selRb && Boolean(uiState.selectedNodeId);
 
   el.propsRoadSection.classList.toggle('hidden', showRB || showNode || showZone);
   el.propsRoundaboutSection.classList.toggle('hidden', !showRB);
@@ -1479,9 +1646,122 @@ function syncPropsPanel() {
   }
 
   if (showRB) {
-    el.propsTitle.textContent = 'Pengaturan Bundaran';
-    el.propRbRadius.textContent = `${uiState.rbRadius} m`;
-    el.propRbLanes.textContent = `${uiState.rbLanes}`;
+    const rbSpec = computeRoundaboutSpec(
+      selRb || {
+        radius: uiState.rbRadius,
+        lanes: uiState.rbLanes,
+        laneWidth: uiState.rbLaneWidth,
+        aspectRatio: uiState.rbAspectRatio,
+        rotation: uiState.rbRotation,
+        kerbStyle: uiState.rbKerbStyle,
+        markingMode: uiState.rbMarkingMode,
+        showZebraCross: uiState.rbShowZebra,
+      }
+    );
+    el.propsTitle.textContent = selRb ? 'Editor Bundaran (Live)' : 'Pengaturan Bundaran';
+    el.propRbRadius.textContent = `${rbSpec.diameter} m`;
+    if (el.propRbIsland) el.propRbIsland.textContent = `${rbSpec.islandRadius.toFixed(1)} m`;
+    el.propRbLanes.textContent = `${rbSpec.lanes}`;
+    if (el.propRbLw) el.propRbLw.textContent = `${rbSpec.laneWidth.toFixed(1)} m`;
+
+    if (el.propRbPresetGroup) {
+      const pKey = rbSpec.radius <= 18 ? 'mini' : rbSpec.radius <= 32 ? 'medium' : rbSpec.radius <= 48 ? 'large' : 'mega';
+      el.propRbPresetGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.rbpreset === pKey));
+    }
+    if (el.propRbShapeGroup) {
+      el.propRbShapeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', (b.dataset.rbshape === 'oval') === rbSpec.isOval));
+    }
+    if (el.rbOvalRow) el.rbOvalRow.classList.toggle('hidden', !rbSpec.isOval);
+    if (el.propRbAr) el.propRbAr.textContent = `${rbSpec.aspectRatio.toFixed(2)}×`;
+    if (el.propRbKerbGroup) {
+      el.propRbKerbGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.rbkerb === rbSpec.kerbStyle));
+    }
+    if (el.propRbMarkGroup) {
+      el.propRbMarkGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.rbmark === rbSpec.markingMode));
+    }
+    if (el.propRbZebra) el.propRbZebra.checked = rbSpec.showZebraCross;
+
+    // Connected arms editor (visible when editing an existing roundabout)
+    if (el.rbArmsBlock && el.rbArmsList && el.rbArmsCount) {
+      el.rbArmsBlock.classList.toggle('hidden', !selRb);
+      if (selRb) {
+        const arms = roadGraph.getRoundaboutArms(selRb.id);
+        el.rbArmsCount.textContent = `${arms.length} lengan`;
+        el.rbArmsList.innerHTML = '';
+        arms.forEach((arm, idx) => {
+          const row = document.createElement('div');
+          row.className = 'prop-row';
+          row.style.margin = '0';
+          row.innerHTML = `<span class="prop-label" style="font-size:11px">Lengan ${idx + 1} · ${arm.angleDeg}°</span>`;
+          const ctrl = document.createElement('div');
+          ctrl.className = 'stepper';
+          ctrl.style.gap = '3px';
+
+          const btnRotL = document.createElement('button');
+          btnRotL.type = 'button';
+          btnRotL.className = 'step-btn';
+          btnRotL.title = 'Geser sudut −10°';
+          btnRotL.textContent = '↺';
+          btnRotL.addEventListener('click', () => {
+            if (roadGraph.rotateRoundaboutArm(selRb.id, arm.segId, -10)) {
+              rebuildLaneGraph();
+              syncPropsPanel();
+            }
+          });
+
+          const btnRotR = document.createElement('button');
+          btnRotR.type = 'button';
+          btnRotR.className = 'step-btn';
+          btnRotR.title = 'Geser sudut +10°';
+          btnRotR.textContent = '↻';
+          btnRotR.addEventListener('click', () => {
+            if (roadGraph.rotateRoundaboutArm(selRb.id, arm.segId, 10)) {
+              rebuildLaneGraph();
+              syncPropsPanel();
+            }
+          });
+
+          const btnLDec = document.createElement('button');
+          btnLDec.type = 'button';
+          btnLDec.className = 'step-btn';
+          btnLDec.title = 'Kurangi lajur lengan';
+          btnLDec.textContent = '−';
+          btnLDec.addEventListener('click', () => {
+            const nextL = Math.max(1, (arm.seg.lanes || 2) - 1);
+            roadGraph.updateSegment(arm.segId, { lanes: nextL, laneDirs: defaultLaneDirs(nextL, arm.seg.direction || 'both') }, true);
+            rebuildLaneGraph();
+            syncPropsPanel();
+          });
+
+          const lblL = document.createElement('span');
+          lblL.className = 'step-val';
+          lblL.style.minWidth = '24px';
+          lblL.textContent = `${arm.lanes}L`;
+
+          const btnLInc = document.createElement('button');
+          btnLInc.type = 'button';
+          btnLInc.className = 'step-btn';
+          btnLInc.title = 'Tambah lajur lengan';
+          btnLInc.textContent = '+';
+          btnLInc.addEventListener('click', () => {
+            const nextL = Math.min(8, (arm.seg.lanes || 2) + 1);
+            roadGraph.updateSegment(arm.segId, { lanes: nextL, laneDirs: defaultLaneDirs(nextL, arm.seg.direction || 'both') }, true);
+            rebuildLaneGraph();
+            syncPropsPanel();
+          });
+
+          ctrl.append(btnRotL, btnRotR, btnLDec, lblL, btnLInc);
+          row.appendChild(ctrl);
+          el.rbArmsList.appendChild(row);
+        });
+      }
+    }
+    if (el.rbSelectedActions) el.rbSelectedActions.classList.toggle('hidden', !selRb);
+    if (el.rbHelpText) {
+      el.rbHelpText.textContent = selRb
+        ? 'Perubahan diameter, bentuk oval, lajur, kanstin & sudut lengan langsung diperbarui real-time.'
+        : 'Ketuk peta untuk menempatkan bundaran. Bisa langsung di atas persimpangan atau jalan utama.';
+    }
     return;
   }
 
@@ -1760,16 +2040,42 @@ function handleWorldClick(wx, wy, shiftKey = false) {
 
     const nodeHit = roadGraph.findNearestNode(wx, wy, Math.max(16, 22 / camera.zoom));
     if (nodeHit) {
-      uiState.selectedNodeId = nodeHit.id;
-      uiState.selectedSegId = null;
-      uiState.selectedZoneId = null;
+      if (nodeHit.roundaboutId) {
+        uiState.selectedRoundaboutId = nodeHit.roundaboutId;
+        uiState.selectedNodeId = null;
+        uiState.selectedSegId = null;
+        uiState.selectedZoneId = null;
+      } else {
+        uiState.selectedNodeId = nodeHit.id;
+        uiState.selectedSegId = null;
+        uiState.selectedZoneId = null;
+        uiState.selectedRoundaboutId = null;
+      }
       syncPropsPanel();
       setPropsOpen(true);
       return;
     }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(10, 14 / camera.zoom));
     if (segHit) {
-      uiState.selectedSegId = segHit.seg.id;
+      if (segHit.seg.isRoundabout && segHit.seg.roundaboutId) {
+        uiState.selectedRoundaboutId = segHit.seg.roundaboutId;
+        uiState.selectedSegId = null;
+        uiState.selectedNodeId = null;
+        uiState.selectedZoneId = null;
+      } else {
+        uiState.selectedSegId = segHit.seg.id;
+        uiState.selectedNodeId = null;
+        uiState.selectedZoneId = null;
+        uiState.selectedRoundaboutId = null;
+      }
+      syncPropsPanel();
+      setPropsOpen(true);
+      return;
+    }
+    const rbHit = roadGraph.findRoundaboutAt ? roadGraph.findRoundaboutAt(wx, wy, 4) : null;
+    if (rbHit) {
+      uiState.selectedRoundaboutId = rbHit.id;
+      uiState.selectedSegId = null;
       uiState.selectedNodeId = null;
       uiState.selectedZoneId = null;
       syncPropsPanel();
@@ -1781,6 +2087,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       uiState.selectedZoneId = zoneHit.id;
       uiState.selectedSegId = null;
       uiState.selectedNodeId = null;
+      uiState.selectedRoundaboutId = null;
       syncPropsPanel();
       setPropsOpen(true);
       updateBuildHint();
@@ -1940,19 +2247,30 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   if (uiState.tool === 'roundabout') {
     const cx = snap.x;
     const cy = snap.y;
-    const rbSpec = computeRoadGeometrySpec({ lanes: uiState.rbLanes, direction: 'forward', median: false, sidewalk: false, shoulder: true });
-    if (!isCircleInBoundary(cx, cy, uiState.rbRadius + rbSpec.pavedW * 0.5 + 2, currentTerrain)) {
+    const rbOpts = {
+      radius: uiState.rbRadius,
+      lanes: uiState.rbLanes,
+      laneWidth: uiState.rbLaneWidth,
+      aspectRatio: uiState.rbAspectRatio,
+      rotation: uiState.rbRotation,
+      kerbStyle: uiState.rbKerbStyle,
+      markingMode: uiState.rbMarkingMode,
+      showZebraCross: uiState.rbShowZebra,
+      type: uiState.buildConfig.type === 'local' ? 'collector' : 'arterial',
+    };
+    const rbSpec = computeRoundaboutSpec({ ...rbOpts, cx, cy });
+    if (!isCircleInBoundary(cx, cy, Math.max(rbSpec.rx, rbSpec.ry) + rbSpec.halfP + 2, currentTerrain)) {
       showToast('⚠ Bundaran harus berada di dalam batas peta wilayah!', 1800);
       return;
     }
-    roadGraph.addRoundabout(cx, cy, uiState.rbRadius, uiState.rbLanes, uiState.buildConfig.type === 'local' ? 'collector' : 'arterial');
+    roadGraph.addRoundabout(cx, cy, rbOpts);
     rebuildLaneGraph();
     showToast(
       snap.type === 'rb-node'
-        ? 'Bundaran dipasang tepat di pusat simpang!'
+        ? `Bundaran Ø${rbSpec.diameter}m (${rbSpec.lanes}L) dipasang di pusat simpang!`
         : snap.type === 'rb-road'
-          ? 'Bundaran dipasang tepat di tengah jalan utama!'
-          : 'Bundaran dibuat — sambungkan jalan ke tepinya'
+          ? `Bundaran Ø${rbSpec.diameter}m (${rbSpec.lanes}L) dipasang di jalan utama!`
+          : `Bundaran Ø${rbSpec.diameter}m (${rbSpec.lanes}L) dibuat — klik dengan Edit untuk ubah live`
     );
     return;
   }

@@ -23,6 +23,12 @@ import {
   findQuadIntersections,
   clamp,
 } from './geometry.js';
+import {
+  computeRoundaboutSpec,
+  evalRoundaboutParam,
+  worldToRoundaboutTheta,
+  computeRoundaboutArcCtrl,
+} from './roundaboutGeometry.js';
 
 export function defaultLaneDirs(lanes, direction) {
   const arr = [];
@@ -44,6 +50,7 @@ export function defaultLaneDirs(lanes, direction) {
 
 export function computeRoadGeometrySpec(seg) {
   const lanes = Math.max(1, Math.min(12, seg.lanes || 2));
+  const lw = clamp(Number(seg.laneWidth) || LANE_WIDTH, 2.8, 4.8);
   const laneDirs = Array.isArray(seg.laneDirs) && seg.laneDirs.length === lanes
     ? seg.laneDirs
     : defaultLaneDirs(lanes, seg.direction || 'both');
@@ -53,7 +60,7 @@ export function computeRoadGeometrySpec(seg) {
   const shoulderW = seg.shoulder ? SHOULDER_WIDTH : 0;
   const sidewalkW = seg.sidewalk ? SIDEWALK_WIDTH : 0;
 
-  const carriagewayW = lanes * LANE_WIDTH + medianW;
+  const carriagewayW = lanes * lw + medianW;
   const pavedW = carriagewayW + shoulderW * 2;
   const totalW = pavedW + sidewalkW * 2;
 
@@ -80,10 +87,10 @@ export function computeRoadGeometrySpec(seg) {
     laneOffsets.push({
       index: i,
       dir: laneDirs[i],
-      offset: cursor + LANE_WIDTH * 0.5,
-      width: LANE_WIDTH,
+      offset: cursor + lw * 0.5,
+      width: lw,
     });
-    cursor += LANE_WIDTH;
+    cursor += lw;
   }
 
   return {
@@ -690,6 +697,7 @@ export class RoadGraph {
       ctrl: ctrl ? { x: ctrl.x, y: ctrl.y } : { x: (n0.x + n1.x) * 0.5, y: (n0.y + n1.y) * 0.5 },
       type: preset.id,
       lanes,
+      laneWidth: config.laneWidth || null,
       direction,
       laneDirs,
       median: config.median ?? preset.median,
@@ -853,49 +861,52 @@ export class RoadGraph {
     return addedSegs;
   }
 
-  // Create a smooth, mathematically circular 8-segment clockwise roundabout (Indonesia LHT)
-  addRoundabout(cx, cy, radius = 26, lanes = 2, type = 'arterial') {
+  // Create a smooth, mathematically circular or oval clockwise roundabout (Indonesia LHT, 1..6 lanes, mini to mega)
+  addRoundabout(cx, cy, radiusOrOpts = 26, lanes = 2, type = 'arterial') {
     this.pushHistory();
+    const opts = typeof radiusOrOpts === 'object' && radiusOrOpts !== null
+      ? { ...radiusOrOpts, cx, cy }
+      : { cx, cy, radius: radiusOrOpts, lanes, type };
+    const spec = computeRoundaboutSpec(opts);
     const rbId = this._id('rb');
-    const laneCount = clamp(lanes, 1, 4);
-    const r = clamp(radius, 18, 76);
-    const segCount = 8;
+    const segType = opts.type || type || 'arterial';
+    const segCount = spec.isOval ? 12 : 8;
     const stepAngle = (Math.PI * 2) / segCount;
-    // Exact quadratic Bezier control-point radius for tangent continuity around a circle
-    const ctrlRadius = r / Math.cos(stepAngle * 0.5);
 
     const nodeIds = [];
     // Clockwise in Canvas y-down coords starting from North (-PI/2)
     for (let i = 0; i < segCount; i++) {
-      const a = -Math.PI * 0.5 + i * stepAngle;
-      const x = cx + Math.cos(a) * r;
-      const y = cy + Math.sin(a) * r;
+      const th = -Math.PI * 0.5 + i * stepAngle;
+      const pt = evalRoundaboutParam(spec, th, 0);
 
       // If this ring node lands directly on an existing ground road, split & reuse that junction node!
-      const hitSeg = this.findNearestSegment(x, y, 5.5, 0);
+      const hitSeg = this.findNearestSegment(pt.x, pt.y, 5.5, 0);
       let n;
       if (hitSeg && !hitSeg.seg.isRoundabout && hitSeg.t > 0.04 && hitSeg.t < 0.96) {
         n = this.splitSegment(hitSeg.seg.id, hitSeg.t);
       } else {
-        const hitNode = this.findNearestNode(x, y, 5.5);
-        n = hitNode && !hitNode.roundaboutId ? hitNode : this.addNode(x, y, 0);
+        const hitNode = this.findNearestNode(pt.x, pt.y, 5.5);
+        n = hitNode && !hitNode.roundaboutId ? hitNode : this.addNode(pt.x, pt.y, 0);
       }
+      n.x = pt.x;
+      n.y = pt.y;
       n.signalMode = 'priority';
       n.roundaboutId = rbId;
       nodeIds.push(n.id);
     }
 
     const segCfg = {
-      type,
-      lanes: laneCount,
+      type: segType,
+      lanes: spec.lanes,
+      laneWidth: spec.laneWidth,
       direction: 'forward',
-      laneDirs: Array(laneCount).fill(1),
+      laneDirs: Array(spec.lanes).fill(1),
       median: false,
       sidewalk: false,
       shoulder: true,
       barrier: false,
       elevation: 0,
-      speedLimit: 32,
+      speedLimit: spec.radius < 18 ? 24 : spec.radius > 42 ? 40 : 32,
       isRoundabout: true,
       roundaboutId: rbId,
     };
@@ -903,30 +914,41 @@ export class RoadGraph {
     for (let i = 0; i < segCount; i++) {
       const n0 = nodeIds[i];
       const n1 = nodeIds[(i + 1) % segCount];
-      const midA = -Math.PI * 0.5 + (i + 0.5) * stepAngle;
-      const ctrl = {
-        x: cx + Math.cos(midA) * ctrlRadius,
-        y: cy + Math.sin(midA) * ctrlRadius,
-      };
+      const th0 = -Math.PI * 0.5 + i * stepAngle;
+      const th1 = -Math.PI * 0.5 + (i + 1) * stepAngle;
+      const ctrl = computeRoundaboutArcCtrl(spec, th0, th1);
       this.insertSegmentWithIntersections(n0, n1, segCfg, ctrl);
     }
 
-    const rbMeta = { id: rbId, cx, cy, radius: r, lanes: laneCount };
-    const innerR = this.getRoundaboutInnerRadius(rbMeta);
+    const rbMeta = {
+      id: rbId,
+      cx,
+      cy,
+      radius: spec.radius,
+      lanes: spec.lanes,
+      laneWidth: spec.laneWidth,
+      aspectRatio: spec.aspectRatio,
+      rotation: spec.rotation,
+      kerbStyle: spec.kerbStyle,
+      markingMode: spec.markingMode,
+      showZebraCross: spec.showZebraCross,
+      islandScale: opts.islandScale ?? 1.0,
+    };
+    const clearR = Math.min(spec.rx, spec.ry) * 0.88;
     for (const seg of Array.from(this.segments.values())) {
       if (seg.isRoundabout || (seg.elevation || 0) !== 0) continue;
       const s0 = this.nodes.get(seg.n0);
       const s1 = this.nodes.get(seg.n1);
       if (!s0 || !s1) continue;
       const mid = quadPoint(s0, seg.ctrl, s1, 0.5);
-      if (dist(mid.x, mid.y, cx, cy) < r * 0.88) {
+      if (dist(mid.x, mid.y, cx, cy) < clearR) {
         this.segments.delete(seg.id);
       }
     }
     // Remove orphaned interior nodes left behind from replaced intersections
     for (const n of Array.from(this.nodes.values())) {
       if (n.roundaboutId === rbId) continue;
-      if (dist(n.x, n.y, cx, cy) < r * 0.9 && this.getNodeDegree(n.id) === 0) {
+      if (dist(n.x, n.y, cx, cy) < clearR * 1.02 && this.getNodeDegree(n.id) === 0) {
         this.nodes.delete(n.id);
       }
     }
@@ -937,14 +959,210 @@ export class RoadGraph {
   }
 
   getRoundaboutInnerRadius(rb) {
-    const spec = computeRoadGeometrySpec({
-      lanes: rb.lanes,
-      direction: 'forward',
-      median: false,
-      sidewalk: false,
-      shoulder: true,
-    });
-    return Math.max(6, rb.radius - spec.pavedW * 0.5 - 0.6);
+    return computeRoundaboutSpec(rb).islandRadius;
+  }
+
+  /**
+   * Find an existing roundabout whose central island or ring covers world point (wx, wy).
+   */
+  findRoundaboutAt(wx, wy, extraTol = 4) {
+    for (const rb of this.roundabouts) {
+      const spec = computeRoundaboutSpec(rb);
+      const dx = wx - spec.cx;
+      const dy = wy - spec.cy;
+      const lx = dx * spec.cosRot + dy * spec.sinRot;
+      const ly = -dx * spec.sinRot + dy * spec.cosRot;
+      const normD = Math.hypot(lx / Math.max(1, spec.rx + spec.halfP + extraTol), ly / Math.max(1, spec.ry + spec.halfP + extraTol));
+      if (normD <= 1.0) return rb;
+    }
+    return null;
+  }
+
+  /**
+   * Live real-time editor: updates an existing roundabout's geometry, lanes, width, oval shape,
+   * kerb style, and markings while keeping every connected road seamlessly attached!
+   */
+  updateRoundabout(rbId, patch, saveHistory = false) {
+    const rb = this.roundabouts.find((r) => r.id === rbId);
+    if (!rb) return false;
+    if (saveHistory) this.pushHistory();
+
+    const oldSpec = computeRoundaboutSpec(rb);
+    Object.assign(rb, patch);
+    const newSpec = computeRoundaboutSpec(rb);
+
+    // Sync normalized fields back onto rb metadata
+    rb.radius = newSpec.radius;
+    rb.lanes = newSpec.lanes;
+    rb.laneWidth = newSpec.laneWidth;
+    rb.aspectRatio = newSpec.aspectRatio;
+    rb.rotation = newSpec.rotation;
+    rb.kerbStyle = newSpec.kerbStyle;
+    rb.markingMode = newSpec.markingMode;
+    rb.showZebraCross = newSpec.showZebraCross;
+
+    // 1. Reposition every ring node cleanly onto the new circle/oval perimeter preserving its exact theta!
+    const movedNodes = new Map();
+    for (const node of this.nodes.values()) {
+      if (node.roundaboutId !== rbId) continue;
+      const theta = worldToRoundaboutTheta(oldSpec, node.x, node.y);
+      const pt = evalRoundaboutParam(newSpec, theta, 0);
+      const oldX = node.x;
+      const oldY = node.y;
+      node.x = pt.x;
+      node.y = pt.y;
+      movedNodes.set(node.id, { dx: node.x - oldX, dy: node.y - oldY, theta });
+    }
+
+    // 2. Recompute ring segment Bezier control points & lane properties
+    for (const seg of this.segments.values()) {
+      if (seg.roundaboutId === rbId && seg.isRoundabout) {
+        seg.lanes = newSpec.lanes;
+        seg.laneWidth = newSpec.laneWidth;
+        seg.laneDirs = Array(newSpec.lanes).fill(1);
+        seg.speedLimit = newSpec.radius < 18 ? 24 : newSpec.radius > 42 ? 40 : 32;
+        const m0 = movedNodes.get(seg.n0);
+        const m1 = movedNodes.get(seg.n1);
+        if (m0 && m1) {
+          let th0 = m0.theta;
+          let th1 = m1.theta;
+          while (th1 <= th0) th1 += Math.PI * 2;
+          seg.ctrl = computeRoundaboutArcCtrl(newSpec, th0, th1);
+        }
+      } else if (!seg.isRoundabout) {
+        // Gently shift connected arm's Bezier control point so straight/curved approaches stay smooth
+        const m0 = movedNodes.get(seg.n0);
+        const m1 = movedNodes.get(seg.n1);
+        if (m0 && !m1) {
+          seg.ctrl.x += m0.dx * 0.5;
+          seg.ctrl.y += m0.dy * 0.5;
+        } else if (m1 && !m0) {
+          seg.ctrl.x += m1.dx * 0.5;
+          seg.ctrl.y += m1.dy * 0.5;
+        }
+      }
+    }
+
+    this.version++;
+    return true;
+  }
+
+  /**
+   * List all non-roundabout approach road arms connected to a roundabout (sorted clockwise).
+   */
+  getRoundaboutArms(rbId) {
+    const rb = this.roundabouts.find((r) => r.id === rbId);
+    if (!rb) return [];
+    const spec = computeRoundaboutSpec(rb);
+    const arms = [];
+    for (const seg of this.segments.values()) {
+      if (seg.isRoundabout) continue;
+      const n0 = this.nodes.get(seg.n0);
+      const n1 = this.nodes.get(seg.n1);
+      if (!n0 || !n1) continue;
+      let rbNode = null;
+      let isStart = false;
+      if (n0.roundaboutId === rbId) {
+        rbNode = n0;
+        isStart = true;
+      } else if (n1.roundaboutId === rbId) {
+        rbNode = n1;
+        isStart = false;
+      }
+      if (!rbNode) continue;
+      const theta = worldToRoundaboutTheta(spec, rbNode.x, rbNode.y);
+      arms.push({
+        segId: seg.id,
+        seg,
+        nodeId: rbNode.id,
+        isStart,
+        theta,
+        angleDeg: Math.round(((theta * 180) / Math.PI + 360) % 360),
+        lanes: seg.lanes || 2,
+      });
+    }
+    arms.sort((a, b) => a.theta - b.theta);
+    return arms;
+  }
+
+  /**
+   * Rotate a connected approach arm's connection node smoothly along the roundabout ring by deltaDeg.
+   */
+  rotateRoundaboutArm(rbId, segId, deltaDeg) {
+    const rb = this.roundabouts.find((r) => r.id === rbId);
+    const seg = this.segments.get(segId);
+    if (!rb || !seg || seg.isRoundabout) return false;
+    const n0 = this.nodes.get(seg.n0);
+    const n1 = this.nodes.get(seg.n1);
+    const rbNode = n0?.roundaboutId === rbId ? n0 : n1?.roundaboutId === rbId ? n1 : null;
+    if (!rbNode) return false;
+
+    const spec = computeRoundaboutSpec(rb);
+    const curTheta = worldToRoundaboutTheta(spec, rbNode.x, rbNode.y);
+    const deltaRad = (deltaDeg * Math.PI) / 180;
+    let nextTheta = curTheta + deltaRad;
+    while (nextTheta < 0) nextTheta += Math.PI * 2;
+    while (nextTheta >= Math.PI * 2) nextTheta -= Math.PI * 2;
+
+    // Prevent crossing over adjacent ring nodes
+    const ringSegs = this.getNodeSegments(rbNode.id).filter((s) => s.isRoundabout && s.roundaboutId === rbId);
+    for (const rs of ringSegs) {
+      const other = this.nodes.get(rs.n0 === rbNode.id ? rs.n1 : rs.n0);
+      if (!other) continue;
+      const oTh = worldToRoundaboutTheta(spec, other.x, other.y);
+      let diff = Math.abs(nextTheta - oTh);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff < 0.14) return false; // Too close to neighboring ring node
+    }
+
+    this.pushHistory();
+    const oldX = rbNode.x;
+    const oldY = rbNode.y;
+    const pt = evalRoundaboutParam(spec, nextTheta, 0);
+    rbNode.x = pt.x;
+    rbNode.y = pt.y;
+    const dx = rbNode.x - oldX;
+    const dy = rbNode.y - oldY;
+
+    // Recompute Bezier control points of the two incident ring segments + connected approach arm
+    for (const rs of ringSegs) {
+      const a = this.nodes.get(rs.n0);
+      const b = this.nodes.get(rs.n1);
+      if (!a || !b) continue;
+      let th0 = worldToRoundaboutTheta(spec, a.x, a.y);
+      let th1 = worldToRoundaboutTheta(spec, b.x, b.y);
+      while (th1 <= th0) th1 += Math.PI * 2;
+      rs.ctrl = computeRoundaboutArcCtrl(spec, th0, th1);
+    }
+    seg.ctrl.x += dx * 0.5;
+    seg.ctrl.y += dy * 0.5;
+    this.version++;
+    return true;
+  }
+
+  /**
+   * Cleanly delete an entire roundabout ring (leaving external approach roads intact).
+   */
+  deleteRoundabout(rbId) {
+    const idx = this.roundabouts.findIndex((r) => r.id === rbId);
+    if (idx === -1) return false;
+    this.pushHistory();
+    for (const seg of Array.from(this.segments.values())) {
+      if (seg.roundaboutId === rbId && seg.isRoundabout) {
+        this.segments.delete(seg.id);
+      }
+    }
+    for (const n of Array.from(this.nodes.values())) {
+      if (n.roundaboutId === rbId) {
+        n.roundaboutId = null;
+        if (this.getNodeDegree(n.id) === 0) {
+          this.nodes.delete(n.id);
+        }
+      }
+    }
+    this.roundabouts.splice(idx, 1);
+    this.version++;
+    return true;
   }
 
   // Split an existing segment at parameter t and return the new junction node
@@ -962,29 +1180,25 @@ export class RoadGraph {
     let ctrlA = qA.p1;
     let ctrlB = qB.p1;
 
-    // Keep roundabout ring segments mathematically circular when split at any custom angle
+    // Keep roundabout ring segments mathematically exact (circular OR oval!) when split at any custom angle
     if (seg.isRoundabout && seg.roundaboutId) {
       const rb = this.roundabouts.find((r) => r.id === seg.roundaboutId);
       if (rb) {
-        const ang = Math.atan2(my - rb.cy, mx - rb.cx);
-        mx = rb.cx + Math.cos(ang) * rb.radius;
-        my = rb.cy + Math.sin(ang) * rb.radius;
+        const spec = computeRoundaboutSpec(rb);
+        const thMid = worldToRoundaboutTheta(spec, mx, my);
+        const midPt = evalRoundaboutParam(spec, thMid, 0);
+        mx = midPt.x;
+        my = midPt.y;
 
-        const calcArcCtrl = (pStart, pEnd) => {
-          const a0 = Math.atan2(pStart.y - rb.cy, pStart.x - rb.cx);
-          let a1 = Math.atan2(pEnd.y - rb.cy, pEnd.x - rb.cx);
-          while (a1 < a0) a1 += Math.PI * 2;
-          const span = a1 - a0;
-          if (span > 0.02 && span < Math.PI * 0.95) {
-            const midA = a0 + span * 0.5;
-            const cR = rb.radius / Math.cos(span * 0.5);
-            return { x: rb.cx + Math.cos(midA) * cR, y: rb.cy + Math.sin(midA) * cR };
-          }
-          return { x: (pStart.x + pEnd.x) * 0.5, y: (pStart.y + pEnd.y) * 0.5 };
-        };
-        const midPt = { x: mx, y: my };
-        ctrlA = calcArcCtrl(n0, midPt);
-        ctrlB = calcArcCtrl(midPt, n1);
+        const th0 = worldToRoundaboutTheta(spec, n0.x, n0.y);
+        const th1 = worldToRoundaboutTheta(spec, n1.x, n1.y);
+        let thMidAdj = thMid;
+        let th1Adj = th1;
+        while (thMidAdj <= th0) thMidAdj += Math.PI * 2;
+        while (th1Adj <= thMidAdj) th1Adj += Math.PI * 2;
+
+        ctrlA = computeRoundaboutArcCtrl(spec, th0, thMidAdj);
+        ctrlB = computeRoundaboutArcCtrl(spec, thMidAdj, th1Adj);
       }
     }
 
@@ -998,6 +1212,7 @@ export class RoadGraph {
     const baseCfg = {
       type: seg.type,
       lanes: seg.lanes,
+      laneWidth: seg.laneWidth || null,
       direction: seg.direction,
       laneDirs: [...seg.laneDirs],
       median: seg.median,

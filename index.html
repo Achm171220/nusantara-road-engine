@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261227c" />
+  <link rel="stylesheet" href="css/styles.css?v=20261227d" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -665,25 +665,93 @@
         </div>
       </div>
 
-      <!-- Roundabout settings -->
+      <!-- Roundabout settings & Live Roundabout Editor -->
       <div id="props-roundabout-section" class="hidden">
         <div class="prop-row">
-          <span class="prop-label">Radius Bundaran</span>
+          <span class="prop-label">Preset</span>
+          <div class="segmented" id="prop-rb-preset-group">
+            <button type="button" class="seg-btn" data-rbpreset="mini">Mini</button>
+            <button type="button" class="seg-btn active" data-rbpreset="medium">Sedang</button>
+            <button type="button" class="seg-btn" data-rbpreset="large">Besar</button>
+            <button type="button" class="seg-btn" data-rbpreset="mega">Mega</button>
+          </div>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Diameter Bundaran</span>
           <div class="stepper">
             <button id="btn-rb-dec" class="step-btn" type="button">−</button>
-            <span id="prop-rb-radius" class="step-val">24 m</span>
+            <span id="prop-rb-radius" class="step-val">52 m</span>
             <button id="btn-rb-inc" class="step-btn" type="button">+</button>
           </div>
         </div>
         <div class="prop-row">
-          <span class="prop-label">Lajur Bundaran</span>
+          <span class="prop-label">Radius Pulau Tengah</span>
+          <span id="prop-rb-island" class="mono-tag">18.4 m</span>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Bentuk</span>
+          <div class="segmented" id="prop-rb-shape-group">
+            <button type="button" class="seg-btn active" data-rbshape="circle">Lingkaran</button>
+            <button type="button" class="seg-btn" data-rbshape="oval">Oval</button>
+          </div>
+        </div>
+        <div id="rb-oval-row" class="prop-row hidden">
+          <span class="prop-label">Rasio &amp; Rotasi Oval</span>
+          <div class="stepper">
+            <button id="btn-rb-ar-dec" class="step-btn" type="button">−</button>
+            <span id="prop-rb-ar" class="step-val">1.35×</span>
+            <button id="btn-rb-ar-inc" class="step-btn" type="button">+</button>
+            <button id="btn-rb-rot" class="step-btn" type="button" title="Putar Oval 15°">↻</button>
+          </div>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Lajur Melingkar</span>
           <div class="stepper">
             <button id="btn-rb-lane-dec" class="step-btn" type="button">−</button>
             <span id="prop-rb-lanes" class="step-val">2</span>
             <button id="btn-rb-lane-inc" class="step-btn" type="button">+</button>
           </div>
         </div>
-        <p class="prop-help">Ketuk peta untuk menempatkan bundaran. Bisa diletakkan langsung di atas jalan yang ada.</p>
+        <div class="prop-row">
+          <span class="prop-label">Lebar Lajur</span>
+          <div class="stepper">
+            <button id="btn-rb-lw-dec" class="step-btn" type="button">−</button>
+            <span id="prop-rb-lw" class="step-val">3.6 m</span>
+            <button id="btn-rb-lw-inc" class="step-btn" type="button">+</button>
+          </div>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Tipe Kanstin / Pulau</span>
+          <div class="segmented" id="prop-rb-kerb-group">
+            <button type="button" class="seg-btn active" data-rbkerb="jakarta">Jakarta</button>
+            <button type="button" class="seg-btn" data-rbkerb="concrete">Beton</button>
+            <button type="button" class="seg-btn" data-rbkerb="garden">Taman</button>
+            <button type="button" class="seg-btn" data-rbkerb="mini">Mini</button>
+          </div>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Mode Marka</span>
+          <div class="segmented" id="prop-rb-mark-group">
+            <button type="button" class="seg-btn active" data-rbmark="jakarta">Jakarta</button>
+            <button type="button" class="seg-btn" data-rbmark="standard">Standar</button>
+            <button type="button" class="seg-btn" data-rbmark="minimal">Minimal</button>
+          </div>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Zebra Cross Akses</span>
+          <label class="toggle-chip"><input type="checkbox" id="prop-rb-zebra" checked /> Aktif</label>
+        </div>
+        <div id="rb-arms-block" class="prop-lane-preview hidden">
+          <div class="prop-row">
+            <span class="prop-label">Lengan Terhubung</span>
+            <span id="rb-arms-count" class="mono-tag">0 lengan</span>
+          </div>
+          <div id="rb-arms-list" style="display:flex;flex-direction:column;gap:5px;margin-top:4px;"></div>
+        </div>
+        <div id="rb-selected-actions" class="selected-actions hidden">
+          <button id="btn-delete-rb" class="btn btn-danger btn-sm" type="button" style="flex:1">Hapus Bundaran</button>
+        </div>
+        <p id="rb-help-text" class="prop-help">Ketuk peta untuk menempatkan bundaran. Bisa langsung di atas persimpangan atau jalan utama.</p>
       </div>
 
       <!-- Editable Zone & Custom Park Builder Inspector -->

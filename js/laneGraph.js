@@ -13,6 +13,7 @@ import {
 } from './geometry.js';
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry, computeBottleneckTransition } from './roadGraph.js';
 import { computeIndependentSlipGeometry } from './slipRoads.js';
+import { computeRoundaboutSpec } from './roundaboutGeometry.js';
 
 export class LaneGraph {
   constructor() {
@@ -72,7 +73,8 @@ export class LaneGraph {
         if (isRbSeg) return 0.5;
         if (nodeObj && nodeObj.roundaboutId) {
           const rb = roadGraph.roundabouts.find((r) => r.id === nodeObj.roundaboutId);
-          const rbHalfW = rb ? (rb.lanes * 3.5) * 0.5 + 1.8 : 6.0;
+          const rbSpec = rb ? computeRoundaboutSpec(rb) : null;
+          const rbHalfW = rbSpec ? rbSpec.halfC + 1.8 : 6.0;
           return rbHalfW + 3.0 + Math.min(5.5, spec.carriagewayW * 0.16);
         }
         if (deg >= 3) {
