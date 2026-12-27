@@ -2850,7 +2850,7 @@ function initInput() {
       const nodeHit = roadGraph.findNearestNode(world.x, world.y, Math.max(10, 14 / camera.zoom));
       if (nodeHit) {
         uiState.draggingNodeId = nodeHit.id;
-        roadGraph.pushHistory();
+        uiState.draggingNodeMoved = false;
       } else if (uiState.selectedZoneId) {
         const zHit = zoneManager.findZoneAt(world.x, world.y);
         if (zHit && zHit.id === uiState.selectedZoneId && (zHit.type !== 'park' || uiState.parkPropBrush === 'move')) {
@@ -2947,6 +2947,13 @@ function initInput() {
     }
 
     if (uiState.draggingNodeId) {
+      if (!uiState.draggingNodeMoved) {
+        if (!uiState.pointerDownPos || dist(uiState.pointerDownPos.x, uiState.pointerDownPos.y, e.clientX, e.clientY) <= 6) {
+          return;
+        }
+        roadGraph.pushHistory();
+        uiState.draggingNodeMoved = true;
+      }
       if (isPointInBoundary(world.x, world.y, currentTerrain)) {
         roadGraph.moveNode(uiState.draggingNodeId, world.x, world.y);
       }
@@ -3061,9 +3068,14 @@ function initInput() {
     }
 
     if (uiState.draggingNodeId) {
+      const wasDragged = Boolean(uiState.draggingNodeMoved);
       uiState.draggingNodeId = null;
-      rebuildLaneGraph();
-      return;
+      uiState.draggingNodeMoved = false;
+      if (wasDragged) {
+        rebuildLaneGraph();
+        uiState.pointerDownPos = null;
+        return;
+      }
     }
 
     // Complete Flexible Rect Zone drag-box on release (if dragged > 12m; small tap falls through to handleWorldClick)
@@ -3111,6 +3123,7 @@ function initInput() {
     uiState.isPanning = false;
     uiState.panStartScreen = null;
     uiState.draggingNodeId = null;
+    uiState.draggingNodeMoved = false;
     uiState.zoneDragStart = null;
     uiState.pointerDownPos = null;
     rightPanStart = null;
