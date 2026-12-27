@@ -1066,6 +1066,8 @@ export class RoadGraph {
     if (recordHistory) this.pushHistory();
 
     const slipId = this._id('slip');
+    const startElev = Math.round(config.startElev ?? startAnchor.elevation ?? config.elevation ?? 0);
+    const endElev = Math.round(config.endElev ?? endAnchor.elevation ?? config.elevation ?? startElev);
     const slip = {
       id: slipId,
       startAnchor: {
@@ -1075,6 +1077,7 @@ export class RoadGraph {
         laneIndex: startAnchor.laneIndex,
         dir: startAnchor.dir >= 0 ? 1 : -1,
         laneId: startAnchor.laneId || `${startAnchor.segId}_L${startAnchor.laneIndex}_${startAnchor.dir >= 0 ? 'f' : 'r'}`,
+        elevation: startElev,
       },
       endAnchor: {
         id: this._id('anch'),
@@ -1083,11 +1086,14 @@ export class RoadGraph {
         laneIndex: endAnchor.laneIndex,
         dir: endAnchor.dir >= 0 ? 1 : -1,
         laneId: endAnchor.laneId || `${endAnchor.segId}_L${endAnchor.laneIndex}_${endAnchor.dir >= 0 ? 'f' : 'r'}`,
+        elevation: endElev,
       },
       type: config.type || startAnchor.type || 'ramp',
       lanes: 1,
       speedLimit: config.speedLimit || Math.max(38, Math.min(55, startAnchor.speedLimit || 45)),
-      elevation: Math.round(config.elevation ?? startAnchor.elevation ?? 0),
+      startElev,
+      endElev,
+      elevation: Math.max(startElev, endElev),
     };
     this.slipRoads.set(slipId, slip);
     this.version++;

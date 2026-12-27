@@ -21,11 +21,14 @@ import { isPointInBoundary } from './osm.js';
 
 export const MIN_ANCHOR_SPACING = 16; // Minimum distance (m) between two slip anchors on the same segment & side
 export const MIN_SLIP_LENGTH = 14; // Minimum chord length (m) between start and end anchor
+export const ELEV_LEVEL_METERS = 5.5; // Standard Indonesian highway vertical clearance per level (5.5m)
+export const MAX_RAMP_GRADE_PCT = 14.5; // Maximum realistic ramp slope (%) for smooth vehicle climbing
+export const MIN_RAMP_TURN_RADIUS = 8.0; // Minimum turning radius (m) to prevent sharp kinks
 
 /**
  * Evaluate exact world-space geometry of a Slip Road Anchor on its host road segment.
  * Works on ALL road categories (Lokal, Kolektor, Arteri, Utama, Tol, Busway, Satu Arah)
- * including 1-lane and multi-lane configurations!
+ * including 1-lane and multi-lane configurations, across ALL elevations (-1, 0, +1)!
  */
 export function evaluateSlipAnchor(roadGraph, anchor) {
   if (!anchor || !anchor.segId) return null;
@@ -71,7 +74,7 @@ export function evaluateSlipAnchor(roadGraph, anchor) {
 
   const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.arterial;
   const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
-  const elev = roadGraph.getSegmentElevationAt ? roadGraph.getSegmentElevationAt(seg, t) : (seg.elevation || 0);
+  const exactElev = roadGraph.getSegmentElevationAt ? roadGraph.getSegmentElevationAt(seg, t) : (seg.elevation || 0);
 
   return {
     seg,
@@ -98,18 +101,20 @@ export function evaluateSlipAnchor(roadGraph, anchor) {
     asphalt: preset.asphalt,
     type: seg.type,
     speedLimit: seg.speedLimit || preset.speedLimit || 45,
-    elevation: Math.round(elev),
+    elevation: Math.round(exactElev),
+    exactElevation: exactElev,
   };
 }
 
 /**
- * Interactive Lane-Aware Anchor Snapping:
- * Finds the nearest road segment and snaps directly onto the closest lane centerline
- * (preferring the outermost left kerbside lane for that side of the road so merging/diverging is clean).
+ * Interactive Elevation-Aware & Lane-Aware Anchor Snapping:
+ * Snaps to ANY road elevation (-1 Underpass, 0 Ground, +1 Flyover) so players can effortlessly
+ * build multi-level elevated slip roads! When two stacked roads overlap at the same XY spot,
+ * preferredElev (the user's active elevation selector) gently breaks ties.
  */
-export function snapSlipAnchor(roadGraph, wx, wy, targetElev = 0, maxDist = 26) {
+export function snapSlipAnchor(roadGraph, wx, wy, preferredElev = null, maxDist = 26) {
   let best = null;
-  let bestDist = maxDist;
+  let bestScore = maxDist;
 
   for (const seg of roadGraph.segments.values()) {
     if (seg.isRoundabout || seg.isSlipRoad) continue;
@@ -127,7 +132,6 @@ export function snapSlipAnchor(roadGraph, wx, wy, targetElev = 0, maxDist = 26) 
 
     const t = clamp(hit.t, 0.08, 0.92);
     const elevAt = roadGraph.getSegmentElevationAt ? Math.round(roadGraph.getSegmentElevationAt(seg, t)) : (seg.elevation || 0);
-    if (Math.abs(elevAt - targetElev) > 0.5) continue;
 
     const centerPt = quadPoint(n0, seg.ctrl, n1, t);
     const rawNorm = quadNormal(n0, seg.ctrl, n1, t);
@@ -145,14 +149,20 @@ export function snapSlipAnchor(roadGraph, wx, wy, targetElev = 0, maxDist = 26) 
       }
     }
 
-    if (minLaneD < bestDist) {
+    if (minLaneD > maxDist) continue;
+
+    // Soft tiebreaker when roads are stacked at the same XY: prefer the user's selected elevation
+    const elevBonus = preferredElev !== null && Math.abs(elevAt - preferredElev) < 0.45 ? -3.5 : 0;
+    const score = minLaneD + elevBonus;
+
+    if (score < bestScore) {
       // Snap to the outermost LEFT kerbside lane of that chosen travel direction
       // (Works seamlessly on 1-lane, 2-lane, 4-lane, 6-lane, 8-lane, and 1-way roads!)
       const sameDirLanes = spec.laneOffsets.filter((l) => l.dir === closestLane.dir);
       sameDirLanes.sort((a, b) => (closestLane.dir >= 0 ? a.index - b.index : b.index - a.index));
       const outerLeftLane = sameDirLanes[0] || closestLane;
 
-      bestDist = minLaneD;
+      bestScore = score;
       best = evaluateSlipAnchor(roadGraph, {
         segId: seg.id,
         t,
@@ -166,10 +176,11 @@ export function snapSlipAnchor(roadGraph, wx, wy, targetElev = 0, maxDist = 26) 
 }
 
 /**
- * Validate a candidate Slip Road between startAnchor and endAnchor:
- * - Prevents overlap with existing Slip Road anchors on the same segment & direction
- * - Prevents degenerate / too-short / self-overlapping / sharp U-turn geometry
- * Returns { valid: boolean, reason: string | null }
+ * Validate a candidate Slip Road (Flat OR Multi-Level Elevated -1 / 0 / +1) between startAnchor and endAnchor:
+ * - Horizontal checks: min length, anchor spacing, flow direction alignment, turning radius, region boundary
+ * - Vertical checks: elevation delta (-1 <-> 0, 0 <-> +1, -1 <-> +1), max grade (%), and 3D vertical clearance
+ *   against crossed roads (allows passing OVER/UNDER with >= 0.55 level clearance, blocks same-level collisions!).
+ * Returns { valid, reason, startElev, endElev, deltaElev, rampLength, gradePct, minRadius }
  */
 export function validateSlipRoadCandidate(roadGraph, startAnchor, endAnchor, ignoreSlipId = null, terrain = null) {
   if (!startAnchor || !endAnchor) {
@@ -182,28 +193,33 @@ export function validateSlipRoadCandidate(roadGraph, startAnchor, endAnchor, ign
     return { valid: false, reason: 'Anchor tidak terhubung ke jalan valid' };
   }
 
+  const startElev = a.elevation;
+  const endElev = b.elevation;
+  const deltaElev = endElev - startElev;
+  const absDelta = Math.abs(deltaElev);
+
   if (terrain && (!isPointInBoundary(a.x, a.y, terrain) || !isPointInBoundary(b.x, b.y, terrain))) {
-    return { valid: false, reason: 'Anchor harus di dalam batas wilayah' };
+    return { valid: false, reason: 'Anchor harus di dalam batas wilayah', startElev, endElev, deltaElev };
   }
 
-  if (Math.abs(a.elevation - b.elevation) > 0.5) {
-    return { valid: false, reason: 'Elevasi titik awal & akhir harus sama' };
+  if (absDelta > 2) {
+    return { valid: false, reason: 'Perbedaan elevasi terlalu ekstrem (maks 2 tingkat)', startElev, endElev, deltaElev };
   }
 
   const chord = dist(a.rampX, a.rampY, b.rampX, b.rampY);
   if (chord < MIN_SLIP_LENGTH) {
-    return { valid: false, reason: `Jarak terlalu pendek (min ${MIN_SLIP_LENGTH}m)` };
+    return { valid: false, reason: `Jarak terlalu pendek (min ${MIN_SLIP_LENGTH}m)`, startElev, endElev, deltaElev };
   }
 
   if (a.segId === b.segId && a.dir === b.dir && Math.abs(a.t - b.t) * a.segLen < 24) {
-    return { valid: false, reason: 'Titik awal & akhir terlalu dekat di lajur yang sama' };
+    return { valid: false, reason: 'Titik awal & akhir terlalu dekat di lajur yang sama', startElev, endElev, deltaElev };
   }
 
   // Prevent reversing backward along the exact same direction of the same segment
   if (a.segId === b.segId && a.dir === b.dir) {
     const forwardOrder = a.dir === 1 ? b.t > a.t : b.t < a.t;
     if (!forwardOrder) {
-      return { valid: false, reason: 'Arah Slip Road melawan arus lajur' };
+      return { valid: false, reason: 'Arah Slip Road melawan arus lajur', startElev, endElev, deltaElev };
     }
   }
 
@@ -213,7 +229,7 @@ export function validateSlipRoadCandidate(roadGraph, startAnchor, endAnchor, ign
   const startAlign = a.tx * chordDirX + a.ty * chordDirY;
   const endAlign = b.tx * chordDirX + b.ty * chordDirY;
   if (startAlign < -0.35 || endAlign < -0.35) {
-    return { valid: false, reason: 'Sudut terlalu tajam / melawan arah arus lajur' };
+    return { valid: false, reason: 'Sudut terlalu tajam / melawan arah arus lajur', startElev, endElev, deltaElev };
   }
 
   // Check minimum spacing against ALL existing Slip Road anchors on the same host segment & side
@@ -224,34 +240,113 @@ export function validateSlipRoadCandidate(roadGraph, startAnchor, endAnchor, ign
         const ev = evaluateSlipAnchor(roadGraph, exAnc);
         if (!ev) continue;
         if (ev.segId === a.segId && ev.dir === a.dir && dist(ev.x, ev.y, a.x, a.y) < MIN_ANCHOR_SPACING) {
-          return { valid: false, reason: `Titik awal terlalu dekat dengan Slip Road lain (<${MIN_ANCHOR_SPACING}m)` };
+          return {
+            valid: false,
+            reason: `Titik awal terlalu dekat dengan Slip Road lain (<${MIN_ANCHOR_SPACING}m)`,
+            startElev,
+            endElev,
+            deltaElev,
+          };
         }
         if (ev.segId === b.segId && ev.dir === b.dir && dist(ev.x, ev.y, b.x, b.y) < MIN_ANCHOR_SPACING) {
-          return { valid: false, reason: `Titik akhir terlalu dekat dengan Slip Road lain (<${MIN_ANCHOR_SPACING}m)` };
+          return {
+            valid: false,
+            reason: `Titik akhir terlalu dekat dengan Slip Road lain (<${MIN_ANCHOR_SPACING}m)`,
+            startElev,
+            endElev,
+            deltaElev,
+          };
         }
       }
     }
   }
 
-  // Ensure the entire curved Slip Road stays strictly inside the selected region boundary
+  // Compute full 3D geometry to validate ramp length, grade %, turning radius, boundary & 3D clearances
+  const sg = computeIndependentSlipGeometry(roadGraph, { startAnchor: a, endAnchor: b });
+  if (!sg || !sg.rampPts || sg.rampPts.length < 2) {
+    return { valid: false, reason: 'Geometri Slip Road tidak valid', startElev, endElev, deltaElev };
+  }
+
+  const meta = {
+    startElev,
+    endElev,
+    deltaElev,
+    rampLength: sg.rampLength,
+    gradePct: sg.gradePct,
+    minRadius: sg.minRadius,
+  };
+
+  // Vertical Grade & Ramp Length Validation for Multi-Level Connections (-1 <-> 0, 0 <-> +1, -1 <-> +1)
+  if (absDelta > 0) {
+    const minReqLen = Math.round((absDelta * ELEV_LEVEL_METERS) / (MAX_RAMP_GRADE_PCT / 100));
+    if (sg.gradePct > MAX_RAMP_GRADE_PCT || sg.rampLength < minReqLen) {
+      return {
+        valid: false,
+        reason: `Ramp terlalu curam (${sg.gradePct.toFixed(1)}%, maks ${MAX_RAMP_GRADE_PCT}% · min ${minReqLen}m)`,
+        ...meta,
+      };
+    }
+  }
+
+  // Horizontal Curvature Validation (prevent tight un-drivable kinks on ramps)
+  if (absDelta > 0 && sg.minRadius < MIN_RAMP_TURN_RADIUS) {
+    return {
+      valid: false,
+      reason: `Radius tikungan ramp terlalu sempit (${sg.minRadius.toFixed(1)}m, min ${MIN_RAMP_TURN_RADIUS}m)`,
+      ...meta,
+    };
+  }
+
+  // Region Boundary Check along entire curved ramp
   if (terrain) {
-    const sg = computeIndependentSlipGeometry(roadGraph, { startAnchor: a, endAnchor: b });
-    if (sg && sg.rampPts) {
-      for (let i = 0; i < sg.rampPts.length; i += 2) {
-        if (!isPointInBoundary(sg.rampPts[i].x, sg.rampPts[i].y, terrain)) {
-          return { valid: false, reason: 'Slip Road keluar dari batas wilayah' };
+    for (let i = 0; i < sg.rampPts.length; i += 2) {
+      if (!isPointInBoundary(sg.rampPts[i].x, sg.rampPts[i].y, terrain)) {
+        return { valid: false, reason: 'Slip Road keluar dari batas wilayah', ...meta };
+      }
+    }
+  }
+
+  // 3D Vertical Clearance Check against other road segments:
+  // Allows visually crossing OVER/UNDER another road when |zRamp - zOther| >= 0.55 levels,
+  // but prevents colliding with another road at the same elevation!
+  if (absDelta > 0) {
+    const nPts = sg.rampPts.length;
+    const iStart = Math.max(2, Math.floor(nPts * 0.16));
+    const iEnd = Math.min(nPts - 3, Math.ceil(nPts * 0.84));
+    for (const other of roadGraph.segments.values()) {
+      if (other.id === a.segId || other.id === b.segId || other.isSlipRoad) continue;
+      const o0 = roadGraph.nodes.get(other.n0);
+      const o1 = roadGraph.nodes.get(other.n1);
+      if (!o0 || !o1) continue;
+      const oSpec = computeRoadGeometrySpec(other);
+      const hitThreshold = oSpec.pavedW * 0.5 + 1.5;
+
+      for (let i = iStart; i <= iEnd; i += 2) {
+        const pt = sg.rampPts[i];
+        const hit = closestPointOnQuad(o0, other.ctrl, o1, pt.x, pt.y, 12);
+        if (hit.dist < hitThreshold) {
+          const otherElev = roadGraph.getSegmentElevationAt
+            ? roadGraph.getSegmentElevationAt(other, hit.t)
+            : (other.elevation || 0);
+          if (Math.abs(pt.elev - otherElev) < 0.55) {
+            return {
+              valid: false,
+              reason: 'Konflik elevasi: ramp menabrak jalan lain pada level yang sama',
+              ...meta,
+            };
+          }
         }
       }
     }
   }
 
-  return { valid: true, reason: null };
+  return { valid: true, reason: null, ...meta };
 }
 
 /**
- * SINGLE SOURCE OF TRUTH for an Independent Graph-Based Slip Road:
- * Computes C1-continuous Cubic Bezier centerline, outer/inner curbs, gradual diverge/merge tapers,
- * dashed lane-edge guides, and exact lane-to-lane vehicle trajectory.
+ * SINGLE SOURCE OF TRUTH for an Independent Graph-Based Slip Road (Flat & Multi-Level Elevated):
+ * Computes C1-continuous Cubic Bezier centerline, continuous S-curve vertical elevation profile z(u),
+ * outer/inner curbs, gradual diverge/merge tapers, dashed lane-edge guides, and exact 3D trajectory.
  * NEVER modifies host segments — adding Slip Road #2, #3, #4... leaves all existing ones 100% intact!
  */
 export function computeIndependentSlipGeometry(roadGraph, slip) {
@@ -262,6 +357,11 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
     ? slip.endAnchor
     : evaluateSlipAnchor(roadGraph, slip.endAnchor);
   if (!a || !b) return null;
+
+  const startElev = a.elevation;
+  const endElev = b.elevation;
+  const deltaElev = endElev - startElev;
+  const isElevatedRamp = Math.abs(deltaElev) > 0.01;
 
   const dirA = { x: a.tx, y: a.ty };
   const dirB = { x: b.tx, y: b.ty };
@@ -276,8 +376,8 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
   const rDy = pRamp3.y - pRamp0.y;
   const rChord = Math.max(4, Math.hypot(rDx, rDy));
 
-  // Optimal C1-tangential Cubic Bezier control points (circular-arc kappa ~ 0.58)
-  let h0 = clamp(rChord * 0.36, 4, 28);
+  // Optimal C1-tangential Cubic Bezier control points (gentler sweep for multi-level elevated ramps!)
+  let h0 = clamp(rChord * (isElevatedRamp ? 0.38 : 0.36), isElevatedRamp ? 6 : 4, isElevatedRamp ? 38 : 28);
   let h1 = h0;
   const denom = dirA.x * (-dirB.y) - dirA.y * (-dirB.x);
   if (Math.abs(denom) > 0.12) {
@@ -291,20 +391,55 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
   const pRamp1 = { x: pRamp0.x + dirA.x * h0, y: pRamp0.y + dirA.y * h0 };
   const pRamp2 = { x: pRamp3.x - dirB.x * h1, y: pRamp3.y - dirB.y * h1 };
 
-  // Sample main curved 1-lane ramp centerline + left/right curb polylines
-  const rampSteps = 32;
+  // Sample main curved 1-lane ramp centerline + left/right curb polylines + continuous 3D elevation profile
+  const rampSteps = isElevatedRamp ? 40 : 32;
   const rampPts = [];
   const outerCurbPts = [];
   const innerCurbPts = [];
+  const cumLen = [0];
+  let totalLen = 0;
+
   for (let i = 0; i <= rampSteps; i++) {
     const t = i / rampSteps;
     const p = cubicPoint(pRamp0, pRamp1, pRamp2, pRamp3, t);
     const tan = cubicTangent(pRamp0, pRamp1, pRamp2, pRamp3, t);
     const lN = { x: tan.y, y: -tan.x };
-    rampPts.push({ x: p.x, y: p.y, tx: tan.x, ty: tan.y, lx: lN.x, ly: lN.y });
-    outerCurbPts.push({ x: p.x + lN.x * slipHalfC, y: p.y + lN.y * slipHalfC });
-    innerCurbPts.push({ x: p.x - lN.x * slipHalfC, y: p.y - lN.y * slipHalfC });
+    if (i > 0) {
+      totalLen += dist(rampPts[i - 1].x, rampPts[i - 1].y, p.x, p.y);
+      cumLen.push(totalLen);
+    }
+    rampPts.push({ x: p.x, y: p.y, tx: tan.x, ty: tan.y, lx: lN.x, ly: lN.y, elev: startElev, z: startElev * ELEV_LEVEL_METERS });
+    outerCurbPts.push({ x: p.x + lN.x * slipHalfC, y: p.y + lN.y * slipHalfC, elev: startElev });
+    innerCurbPts.push({ x: p.x - lN.x * slipHalfC, y: p.y - lN.y * slipHalfC, elev: startElev });
   }
+
+  // Assign smooth C1 Hermite S-curve elevation profile (zero vertical slope at both start & end anchors!)
+  // and compute minimum turning radius along the curve.
+  const rampLength = Math.max(1, totalLen);
+  let minRadius = Infinity;
+  for (let i = 0; i <= rampSteps; i++) {
+    const u = cumLen[i] / rampLength;
+    const smoothU = u * u * (3 - 2 * u);
+    const ptElev = startElev + deltaElev * smoothU;
+    rampPts[i].u = u;
+    rampPts[i].elev = ptElev;
+    rampPts[i].z = ptElev * ELEV_LEVEL_METERS;
+    outerCurbPts[i].elev = ptElev;
+    innerCurbPts[i].elev = ptElev;
+
+    if (i > 0 && i < rampSteps) {
+      const aPrev = Math.atan2(rampPts[i - 1].ty, rampPts[i - 1].tx);
+      const aNext = Math.atan2(rampPts[i + 1].ty, rampPts[i + 1].tx);
+      const dTheta = Math.abs(angleDiff(aPrev, aNext));
+      const ds = Math.max(0.1, cumLen[i + 1] - cumLen[i - 1]);
+      if (dTheta > 0.002) {
+        const r = ds / dTheta;
+        if (r < minRadius) minRadius = r;
+      }
+    }
+  }
+  const riseMeters = Math.abs(deltaElev) * ELEV_LEVEL_METERS;
+  const gradePct = (riseMeters / rampLength) * 100;
 
   // Dynamic gradual taper length (adapts to available host segment length so it never overshoots nodes!)
   const availA = (a.dir === 1 ? a.t : 1 - a.t) * a.segLen;
@@ -312,7 +447,7 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
   const taperLenA = clamp(Math.min(13, rChord * 0.25, availA * 0.72), 5.5, 13);
   const taperLenB = clamp(Math.min(13, rChord * 0.25, availB * 0.72), 5.5, 13);
 
-  // Diverge Taper (on Road A outer curb)
+  // Diverge Taper (on Road A outer curb at startElev)
   const divergeEdgeStart = {
     x: a.curbX - dirA.x * taperLenA,
     y: a.curbY - dirA.y * taperLenA,
@@ -325,18 +460,17 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
   const divergeOuterPts = [];
   for (let i = 0; i <= 10; i++) {
     const t = i / 10;
-    divergeOuterPts.push(
-      cubicPoint(
-        divergeEdgeStart,
-        { x: divergeEdgeStart.x + dirA.x * (taperLenA * 0.48), y: divergeEdgeStart.y + dirA.y * (taperLenA * 0.48) },
-        { x: divergeOuterEnd.x - dirA.x * (taperLenA * 0.48), y: divergeOuterEnd.y - dirA.y * (taperLenA * 0.48) },
-        divergeOuterEnd,
-        t
-      )
+    const pt = cubicPoint(
+      divergeEdgeStart,
+      { x: divergeEdgeStart.x + dirA.x * (taperLenA * 0.48), y: divergeEdgeStart.y + dirA.y * (taperLenA * 0.48) },
+      { x: divergeOuterEnd.x - dirA.x * (taperLenA * 0.48), y: divergeOuterEnd.y - dirA.y * (taperLenA * 0.48) },
+      divergeOuterEnd,
+      t
     );
+    divergeOuterPts.push({ ...pt, elev: startElev });
   }
 
-  // Merge Taper (on Road B outer curb)
+  // Merge Taper (on Road B outer curb at endElev)
   const mergeEdgeStart = { x: b.curbX, y: b.curbY };
   const mergeEdgeEnd = {
     x: b.curbX + dirB.x * taperLenB,
@@ -349,15 +483,14 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
   const mergeOuterPts = [];
   for (let i = 0; i <= 10; i++) {
     const t = i / 10;
-    mergeOuterPts.push(
-      cubicPoint(
-        mergeOuterStart,
-        { x: mergeOuterStart.x + dirB.x * (taperLenB * 0.48), y: mergeOuterStart.y + dirB.y * (taperLenB * 0.48) },
-        { x: mergeEdgeEnd.x - dirB.x * (taperLenB * 0.48), y: mergeEdgeEnd.y - dirB.y * (taperLenB * 0.48) },
-        mergeEdgeEnd,
-        t
-      )
+    const pt = cubicPoint(
+      mergeOuterStart,
+      { x: mergeOuterStart.x + dirB.x * (taperLenB * 0.48), y: mergeOuterStart.y + dirB.y * (taperLenB * 0.48) },
+      { x: mergeEdgeEnd.x - dirB.x * (taperLenB * 0.48), y: mergeEdgeEnd.y - dirB.y * (taperLenB * 0.48) },
+      mergeEdgeEnd,
+      t
     );
+    mergeOuterPts.push({ ...pt, elev: endElev });
   }
 
   // Exact leftmost-lane-to-ramp & ramp-to-leftmost-lane C1-continuous vehicle trajectories
@@ -397,6 +530,15 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
   return {
     startEval: a,
     endEval: b,
+    startElev,
+    endElev,
+    deltaElev,
+    minElev: Math.min(startElev, endElev),
+    maxElev: Math.max(startElev, endElev),
+    isElevatedRamp,
+    rampLength,
+    gradePct,
+    minRadius,
     dirA,
     dirB,
     leftA,
@@ -423,7 +565,7 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
     mergeEdgeEnd,
     divergePathPts,
     mergePathPts,
-    elevation: a.elevation,
+    elevation: startElev,
   };
 }
 

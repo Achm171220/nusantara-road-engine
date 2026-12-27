@@ -939,8 +939,9 @@ export class TrafficSimulation {
       const sFrac = v.lane.lut.length > 0.1 ? clamp(v.s / v.lane.lut.length, 0, 1) : 0;
       const eStart = v.lane.startElev ?? v.lane.elevation ?? 0;
       const eEnd = v.lane.endElev ?? v.lane.elevation ?? 0;
-      const targetElev = eStart + (eEnd - eStart) * sFrac;
-      v.elevation = lerp(v.elevation, targetElev, Math.min(1, dt * 12));
+      const elevFrac = v.lane.isElevatedRamp ? sFrac * sFrac * (3 - 2 * sFrac) : sFrac;
+      const targetElev = eStart + (eEnd - eStart) * elevFrac;
+      v.elevation = lerp(v.elevation, targetElev, Math.min(1, dt * 14));
 
       sumSpeed += v.speed;
     }

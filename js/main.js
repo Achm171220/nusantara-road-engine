@@ -2037,17 +2037,30 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       return;
     }
 
+    const sElev = uiState.slipStartAnchor.elevation ?? 0;
+    const eElev = anc.elevation ?? 0;
     const created = roadGraph.addSlipRoad(
       uiState.slipStartAnchor,
       anc,
-      { type: uiState.slipStartAnchor.type, elevation: uiState.slipStartAnchor.elevation },
+      {
+        type: uiState.slipStartAnchor.type,
+        startElev: sElev,
+        endElev: eElev,
+        elevation: Math.max(sElev, eElev),
+      },
       true
     );
     if (created) {
       rebuildLaneGraph();
       const fromName = ROAD_TYPES[uiState.slipStartAnchor.type]?.name || 'Jalan';
       const toName = ROAD_TYPES[anc.type]?.name || 'Jalan';
-      showToast(`Slip Road independen (${fromName} → ${toName}) terpasang!`);
+      const fmtE = (e) => (e > 0 ? `+${e}` : `${e}`);
+      if (sElev !== eElev) {
+        const gradeStr = val.gradePct ? ` · ${val.gradePct.toFixed(1)}%` : '';
+        showToast(`Elevated Slip Road (${fmtE(sElev)} → ${fmtE(eElev)}${gradeStr}) terpasang!`);
+      } else {
+        showToast(`Slip Road independen (${fromName} → ${toName}) terpasang!`);
+      }
     }
     finishRoadChain();
     return;

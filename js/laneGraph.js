@@ -598,7 +598,9 @@ export class LaneGraph {
         if (slipLut.length < 1.0) continue;
 
         const slipLaneId = `${slip.id}_L0_f`;
-        const elev = sg.elevation || 0;
+        const startElev = sg.startElev ?? sg.elevation ?? 0;
+        const endElev = sg.endElev ?? startElev;
+        const isElevatedRamp = Math.abs(endElev - startElev) > 0.01;
         const slipLane = {
           id: slipLaneId,
           isConnector: false,
@@ -607,10 +609,11 @@ export class LaneGraph {
           laneIndex: 0,
           dir: 1,
           busway: false,
-          startElev: elev,
-          endElev: elev,
-          elevation: elev,
-          renderLayer: elev,
+          startElev,
+          endElev,
+          elevation: (startElev + endElev) * 0.5,
+          renderLayer: isElevatedRamp ? Math.max(startElev, endElev) : startElev,
+          isElevatedRamp,
           speedLimitMS: (slip.speedLimit || 46) / 3.6,
           fromNode: slip.startAnchor.id,
           toNode: slip.endAnchor.id,
@@ -663,10 +666,10 @@ export class LaneGraph {
             outSegId: slip.id,
             fromLaneId: startLane.id,
             toLaneId: slipLaneId,
-            startElev: elev,
-            endElev: elev,
-            elevation: elev,
-            renderLayer: elev,
+            startElev,
+            endElev: startElev,
+            elevation: startElev,
+            renderLayer: startElev,
             speedLimitMS: Math.min(startLane.speedLimitMS, slipLane.speedLimitMS, 12.5),
             turnSignal: 'left',
             turnType: 'left',
@@ -702,10 +705,10 @@ export class LaneGraph {
             outSegId: endLane.segId,
             fromLaneId: slipLaneId,
             toLaneId: endLane.id,
-            startElev: elev,
-            endElev: elev,
-            elevation: elev,
-            renderLayer: elev,
+            startElev: endElev,
+            endElev,
+            elevation: endElev,
+            renderLayer: endElev,
             speedLimitMS: Math.min(slipLane.speedLimitMS, endLane.speedLimitMS, 12.5),
             turnSignal: 'right',
             turnType: 'straight',
