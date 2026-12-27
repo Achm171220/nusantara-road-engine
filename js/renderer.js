@@ -10,7 +10,7 @@
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
 import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon } from './geometry.js';
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry, computeBottleneckTransition } from './roadGraph.js';
-import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING } from './slipRoads.js';
+import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING, computeInterchangeBlueprint } from './slipRoads.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
 import { ZONE_TYPES, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
 
@@ -550,7 +550,8 @@ export class GameRenderer {
       this._drawAlignmentGrid(ctx, terrain, camera);
     }
 
-    // 2. Road layer: Underpass (-1)
+    // 2. Road layers: Deep Underpass (-2) & Underpass (-1)
+    this._drawRoadLayer(ctx, roadGraph, -2, uiState);
     this._drawRoadLayer(ctx, roadGraph, -1, uiState);
 
     // 3. Road layer: Ground (0)
@@ -569,7 +570,8 @@ export class GameRenderer {
     // 4. Roundabout central tropical islands (sit flush inside the circular ring)
     this._drawRoundaboutIslands(ctx, roadGraph);
 
-    // 5. Vehicles on underpass & ground + Animated 2D Citizens & Sudirman Bus Shelters
+    // 5. Vehicles on subterranean & ground + Animated 2D Citizens & Sudirman Bus Shelters
+    this._drawVehicles(ctx, sim.vehicles, -2, sim.time);
     this._drawVehicles(ctx, sim.vehicles, -1, sim.time);
     this._drawVehicles(ctx, sim.vehicles, 0, sim.time);
     if (zoneManager) {
@@ -580,13 +582,17 @@ export class GameRenderer {
     // 6. Traffic lights at ground junctions
     this._drawTrafficLights(ctx, roadGraph, 0);
 
-    // 7. Road layer: Flyover (+1) with soft grounded shadow underneath
+    // 7. Road layer: Flyover (+1) & Upper Stack Viaduct (+2) with grounded shadows underneath
     this._drawRoadLayer(ctx, roadGraph, 1, uiState);
     if (terrain) {
       this._drawBridgeStructures(ctx, 1);
     }
     this._drawVehicles(ctx, sim.vehicles, 1, sim.time);
     this._drawTrafficLights(ctx, roadGraph, 1);
+
+    this._drawRoadLayer(ctx, roadGraph, 2, uiState);
+    this._drawVehicles(ctx, sim.vehicles, 2, sim.time);
+    this._drawTrafficLights(ctx, roadGraph, 2);
 
     // 7b. Traffic Density Heatmap & Phase 4 Live Bottleneck Alerts!
     if (uiState.showHeatmap) {
@@ -3844,26 +3850,14 @@ export class GameRenderer {
         const minL = sg.minLayer ?? Math.min(sLayer, sg.endRenderLayer ?? sLayer);
         const maxL = sg.maxLayer ?? Math.max(sLayer, sg.endRenderLayer ?? sLayer);
         if (!sg.isElevatedRamp && minL === maxL) {
-          const matchesLayer =
-            elevation === 0
-              ? sLayer === 0
-              : elevation > 0
-                ? sLayer > 0
-                : sLayer < 0;
-          if (matchesLayer) {
+          if (sLayer === elevation) {
             this._drawEngineeredSlipRoadGeom(ctx, sg, slip.id, uiState, elevation, true);
           }
         } else {
-          // Multi-level Elevated Slip Road (-1 <-> 0, 0 <-> +1, -1 <-> +1, or Ground <-> Sloped Ramp):
+          // Multi-level Elevated Slip Road (-2..+2, e.g. -1<->0, 0<->+1, +1<->+2, -1<->+1):
           // Render each elevation band on its true Z-layer so underpasses sit UNDER ground roads
-          // and flyovers soar OVER ground roads with realistic shadows, piers, and flush host-level tapers!
-          const touchesLayer =
-            elevation < 0
-              ? minL < 0
-              : elevation > 0
-                ? maxL > 0
-                : minL <= 0 && maxL >= 0;
-          if (touchesLayer) {
+          // and flyovers/stack viaducts soar OVER lower levels with realistic shadows, piers, and flush tapers!
+          if (elevation >= minL && elevation <= maxL) {
             this._drawElevatedSlipRoadLayer(ctx, sg, slip.id, uiState, elevation);
           }
         }
@@ -3873,10 +3867,10 @@ export class GameRenderer {
   }
 
   /**
-   * Render one elevation layer (-1 Underpass, 0 Ground, or +1 Flyover) of a Multi-Level Elevated Slip Road.
+   * Render one elevation layer (-2, -1, 0, +1, or +2) of a Multi-Level Elevated Slip Road (1L or 2L).
    * Draws outer structural parapets FIRST (including smooth taper shoulders), then fills unified asphalt
    * extending slightly into host carriageway to cleanly erase host sidewalks/parapets at the mouth,
-   * followed by continuous white curbs and dashed diverge/merge guide lines.
+   * followed by continuous white curbs, 2-lane dashed center divider, and dashed diverge/merge guide lines.
    */
   _drawElevatedSlipRoadLayer(ctx, sg, id, uiState, layerElev) {
     const nPts = sg.rampPts.length;
@@ -3884,9 +3878,11 @@ export class GameRenderer {
 
     const getLZ = (p) => (p.layerZ !== undefined ? p.layerZ : p.elev);
     const inLayer = (lz) => {
-      if (layerElev < 0) return lz <= -0.02;
-      if (layerElev > 0) return lz >= 0.02;
-      return lz >= -0.22 && lz <= 0.22;
+      if (layerElev <= -2) return lz <= -1.02;
+      if (layerElev === -1) return lz > -1.18 && lz <= -0.02;
+      if (layerElev === 0) return lz >= -0.22 && lz <= 0.22;
+      if (layerElev === 1) return lz >= 0.02 && lz < 1.18;
+      return lz >= 1.02;
     };
 
     // Find contiguous index range [i0..i1] of rampPts belonging to this render layer
@@ -3901,14 +3897,8 @@ export class GameRenderer {
 
     const sRL = sg.startRenderLayer ?? Math.round(sg.startElev || 0);
     const eRL = sg.endRenderLayer ?? Math.round(sg.endElev || 0);
-    const drawStartTaper =
-      (layerElev < 0 && sRL < 0) ||
-      (layerElev === 0 && sRL === 0) ||
-      (layerElev > 0 && sRL > 0);
-    const drawEndTaper =
-      (layerElev < 0 && eRL < 0) ||
-      (layerElev === 0 && eRL === 0) ||
-      (layerElev > 0 && eRL > 0);
+    const drawStartTaper = sRL === layerElev;
+    const drawEndTaper = eRL === layerElev;
 
     // Extend by 1 sample on interior seams so adjacent layers overlap seamlessly with 0px gap
     if (i0 > 0) i0 = Math.max(0, i0 - 1);
@@ -4109,7 +4099,7 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // PASS 6: Crisp Continuous White Curbs, Dashed Diverge/Merge Guides & Flow Arrows
+    // PASS 6: Crisp Continuous White Curbs, 2-Lane Dashed Divider, Dashed Diverge/Merge Guides & Flow Arrows
     if (hasSlice) {
       ctx.strokeStyle = layerElev > 0 ? 'rgba(248, 250, 252, 0.95)' : 'rgba(240, 244, 241, 0.9)';
       ctx.lineWidth = 0.35;
@@ -4118,22 +4108,34 @@ export class GameRenderer {
       strokePoly(subOuter);
       strokePoly(subInner);
 
+      // 2-Lane Slip Road dashed white lane divider along ramp centerline
+      if (sg.lanes === 2) {
+        ctx.strokeStyle = 'rgba(244, 246, 244, 0.86)';
+        ctx.lineWidth = 0.24;
+        ctx.setLineDash([2.8, 3.0]);
+        strokePoly(subRamp);
+        ctx.setLineDash([]);
+      }
+
       ctx.fillStyle = layerElev < 0 ? 'rgba(203, 213, 225, 0.72)' : 'rgba(246, 249, 246, 0.82)';
       const arrowIndices = [Math.floor(subRamp.length * 0.33), Math.floor(subRamp.length * 0.67)];
+      const laneOffsets = sg.lanes === 2 ? [LANE_WIDTH * 0.5, -LANE_WIDTH * 0.5] : [0];
       for (const idx of arrowIndices) {
         if (idx <= 1 || idx >= subRamp.length - 2) continue;
         const pt = subRamp[idx];
-        ctx.save();
-        ctx.translate(pt.x, pt.y);
-        ctx.rotate(Math.atan2(pt.ty, pt.tx));
-        ctx.beginPath();
-        ctx.moveTo(1.7, 0);
-        ctx.lineTo(-0.9, -0.75);
-        ctx.lineTo(-0.4, 0);
-        ctx.lineTo(-0.9, 0.75);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+        for (const lo of laneOffsets) {
+          ctx.save();
+          ctx.translate(pt.x + pt.lx * lo, pt.y + pt.ly * lo);
+          ctx.rotate(Math.atan2(pt.ty, pt.tx));
+          ctx.beginPath();
+          ctx.moveTo(1.7, 0);
+          ctx.lineTo(-0.9, -0.75);
+          ctx.lineTo(-0.4, 0);
+          ctx.lineTo(-0.9, 0.75);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
       }
     }
     if (drawStartTaper) {
@@ -4265,6 +4267,14 @@ export class GameRenderer {
     ctx.lineJoin = 'round';
     strokePoly(sg.fullOuterCurb);
     strokePoly(sg.innerCurbPts);
+
+    if (sg.lanes === 2) {
+      ctx.strokeStyle = 'rgba(244, 246, 244, 0.86)';
+      ctx.lineWidth = 0.24;
+      ctx.setLineDash([2.8, 3.0]);
+      strokePoly(sg.rampPts);
+      ctx.setLineDash([]);
+    }
 
     // 5. Crisp One-Way Directional Arrows following the exact actual Cubic Bezier curvature
     ctx.fillStyle = 'rgba(246, 249, 246, 0.78)';
@@ -5379,7 +5389,11 @@ export class GameRenderer {
         const sFrac = v.lane.lut && v.lane.lut.length > 0.1 ? Math.max(0, Math.min(1, v.s / v.lane.lut.length)) : 0;
         const smoothU = sFrac * sFrac * (3 - 2 * sFrac);
         const lz = sRL + (eRL - sRL) * smoothU;
-        vLayer = lz > 0.08 ? 1 : lz < -0.08 ? -1 : 0;
+        if (lz > 1.08) vLayer = 2;
+        else if (lz > 0.08) vLayer = 1;
+        else if (lz < -1.08) vLayer = -2;
+        else if (lz < -0.08) vLayer = -1;
+        else vLayer = 0;
       } else {
         vLayer = v.lane && v.lane.renderLayer !== undefined ? v.lane.renderLayer : Math.round(v.elevation);
       }
@@ -5981,6 +5995,86 @@ export class GameRenderer {
         ctx.restore();
       };
 
+      // 0. Live Modular Interchange Blueprint Preview (Semanggi / Parclo / Trumpet / Stack 3L)
+      if (uiState.slipPreset && uiState.slipPreset !== 'free' && pointerWorld) {
+        const bp = computeInterchangeBlueprint(
+          uiState.slipPreset,
+          pointerWorld.x,
+          pointerWorld.y,
+          uiState.interchangeRot || 0,
+          terrain
+        );
+        if (bp) {
+          ctx.save();
+          const okColor = '#10b981';
+          const errColor = '#ef4444';
+          // Outer footprint ring
+          ctx.beginPath();
+          ctx.arc(bp.cx, bp.cy, bp.radius * 0.92, 0, Math.PI * 2);
+          ctx.fillStyle = bp.valid ? 'rgba(16, 185, 129, 0.08)' : 'rgba(239, 68, 68, 0.12)';
+          ctx.fill();
+          ctx.strokeStyle = bp.valid ? 'rgba(16, 185, 129, 0.5)' : 'rgba(239, 68, 68, 0.7)';
+          ctx.lineWidth = 1.4 * invScale;
+          ctx.setLineDash([6, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Draw highway axes colored by elevation (0 = emerald, +1 = sky, +2 = amber)
+          for (const ax of bp.axes) {
+            ctx.beginPath();
+            ctx.moveTo(ax.p0.x, ax.p0.y);
+            ctx.lineTo(ax.p1.x, ax.p1.y);
+            ctx.strokeStyle = !bp.valid
+              ? 'rgba(239, 68, 68, 0.65)'
+              : ax.elev >= 2
+                ? 'rgba(245, 158, 11, 0.85)'
+                : ax.elev >= 1
+                  ? 'rgba(14, 165, 233, 0.85)'
+                  : 'rgba(16, 185, 129, 0.85)';
+            ctx.lineWidth = ax.lanes * LANE_WIDTH;
+            ctx.lineCap = 'butt';
+            ctx.stroke();
+
+            // Center dashed line
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.lineWidth = 0.6;
+            ctx.setLineDash([4, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          // Stylized preview petals for loop & direct ramps
+          const cosR = Math.cos(bp.rotRad);
+          const sinR = Math.sin(bp.rotRad);
+          const toW = (lx, ly) => ({ x: bp.cx + lx * cosR - ly * sinR, y: bp.cy + lx * sinR + ly * cosR });
+          ctx.strokeStyle = bp.valid ? 'rgba(255, 255, 255, 0.82)' : 'rgba(254, 202, 202, 0.75)';
+          ctx.lineWidth = (uiState.slipLanes === 2 ? 6.2 : 3.6);
+          if (bp.presetKey === 'cloverleaf' || bp.presetKey === 'parclo') {
+            const loopQuads = bp.presetKey === 'cloverleaf'
+              ? [[42, 42], [-42, -42], [-42, 42], [42, -42]]
+              : [[42, 42], [-42, -42]];
+            for (const [qx, qy] of loopQuads) {
+              const c = toW(qx, qy);
+              ctx.beginPath();
+              ctx.arc(c.x, c.y, 26, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          } else if (bp.presetKey === 'trumpet') {
+            const c = toW(46, -48);
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, 26, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          const badgeTxt = bp.valid
+            ? `${bp.meta.name} · Klik pasang · R Putar`
+            : `⚠ ${bp.reason || 'Keluar batas wilayah'}`;
+          drawSlipCapsule(bp.cx, bp.cy - 12 * invScale, badgeTxt, bp.valid ? okColor : errColor);
+          ctx.restore();
+        }
+        return;
+      }
+
       // 1. Show subtle existing Slip Road Anchor Nodes so players see spacing clearances
       if (roadGraph.slipRoads && roadGraph.slipRoads.size > 0) {
         ctx.save();
@@ -6014,12 +6108,14 @@ export class GameRenderer {
       const hoverAnc = uiState.slipHoverAnchor;
       const val = uiState.slipValidation;
 
-      // 2. Live Preview of the curved 1-lane Slip Road + Diverge/Merge Tapers + Conflict Warning
+      // 2. Live Preview of the curved 1L/2L Direct or 270° Loop Slip Road + Diverge/Merge Tapers + Conflict Warning
       if (startAnc && hoverAnc) {
         const isValid = !val || val.valid;
         const previewSg = computeIndependentSlipGeometry(roadGraph, {
           startAnchor: startAnc,
           endAnchor: hoverAnc,
+          lanes: uiState.slipLanes || 1,
+          rampStyle: uiState.slipStyle || 'direct',
         });
 
         if (previewSg && previewSg.fullOuterCurb.length >= 2) {

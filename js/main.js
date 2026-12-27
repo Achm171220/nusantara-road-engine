@@ -9,7 +9,7 @@ import { GameRenderer } from './renderer.js';
 import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent } from './geometry.js';
-import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad } from './slipRoads.js';
+import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad, buildInterchangePreset } from './slipRoads.js';
 import { ZoneManager, ZONE_TYPES, getBuildingSpec } from './zoning.js';
 
 // ==================== App State ====================
@@ -60,6 +60,10 @@ const uiState = {
   slipStartAnchor: null,
   slipHoverAnchor: null,
   slipValidation: null,
+  slipLanes: 1,
+  slipStyle: 'direct', // 'direct' | 'loop'
+  slipPreset: 'free', // 'free' | 'cloverleaf' | 'parclo' | 'trumpet' | 'stack'
+  interchangeRot: 0,
   pointerWorld: null,
   snapPoint: null,
   selectedSegId: null,
@@ -163,6 +167,8 @@ const el = {
   modeTools: document.getElementById('mode-tools'),
   roadTypeStrip: document.getElementById('road-type-strip'),
   zoneBrushStrip: document.getElementById('zone-brush-strip'),
+  slipOptionsStrip: document.getElementById('slip-options-strip'),
+  btnRotateInterchange: document.getElementById('btn-rotate-interchange'),
   btnFinishRoad: document.getElementById('btn-finish-road'),
   btnToggleProps: document.getElementById('btn-toggle-props'),
   btnHeatmap: document.getElementById('btn-heatmap'),
@@ -919,6 +925,45 @@ function initGameUI() {
     });
     syncZoneBrushSubchips();
   }
+  if (el.slipOptionsStrip) {
+    el.slipOptionsStrip.querySelectorAll('.slip-lanes-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.slipLanes = Math.max(1, Math.min(2, Number(btn.dataset.sliplanes) || 1));
+        el.slipOptionsStrip.querySelectorAll('.slip-lanes-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        updateBuildHint();
+      });
+    });
+    el.slipOptionsStrip.querySelectorAll('.slip-style-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.slipStyle = btn.dataset.slipstyle === 'loop' ? 'loop' : 'direct';
+        el.slipOptionsStrip.querySelectorAll('.slip-style-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        updateBuildHint();
+      });
+    });
+    el.slipOptionsStrip.querySelectorAll('.slip-preset-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.slipPreset = btn.dataset.slippreset || 'free';
+        uiState.slipStartAnchor = null;
+        uiState.slipValidation = null;
+        el.slipOptionsStrip.querySelectorAll('.slip-preset-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        if (el.btnRotateInterchange) {
+          el.btnRotateInterchange.classList.toggle('hidden', uiState.slipPreset === 'free');
+        }
+        updateBuildHint();
+      });
+    });
+    if (el.btnRotateInterchange) {
+      el.btnRotateInterchange.addEventListener('click', () => {
+        uiState.interchangeRot = (uiState.interchangeRot + Math.PI / 4) % (Math.PI * 2);
+      });
+    }
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key.toLowerCase() === 'r' && uiState.tool === 'slip' && uiState.slipPreset !== 'free') {
+        if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
+        uiState.interchangeRot = (uiState.interchangeRot + Math.PI / 4) % (Math.PI * 2);
+      }
+    });
+  }
   if (el.propZoneTypeGroup) {
     el.propZoneTypeGroup.querySelectorAll('button').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1261,8 +1306,10 @@ function setTool(tool) {
   el.modeTools.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   if (el.zoneBrushStrip && el.roadTypeStrip) {
     const isZone = tool === 'zone';
+    const isSlip = tool === 'slip';
     el.zoneBrushStrip.classList.toggle('hidden', !isZone);
-    el.roadTypeStrip.classList.toggle('hidden', isZone);
+    if (el.slipOptionsStrip) el.slipOptionsStrip.classList.toggle('hidden', !isSlip);
+    el.roadTypeStrip.classList.toggle('hidden', isZone || isSlip);
   }
   canvas.style.cursor = tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : 'crosshair';
   syncPropsPanel();
@@ -1761,6 +1808,14 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   }
 
   if (uiState.tool === 'upgrade') {
+    const slipHit = findNearestSlipRoad(roadGraph, wx, wy, Math.max(9, 12 / camera.zoom));
+    if (slipHit) {
+      const nextLanes = (slipHit.slip.lanes || 1) === 1 ? 2 : 1;
+      roadGraph.updateSlipRoad(slipHit.slip.id, { lanes: nextLanes }, true);
+      rebuildLaneGraph();
+      showToast(`Slip Road di-upgrade → ${nextLanes} Lajur`, 1600);
+      return;
+    }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(12, 16 / camera.zoom));
     if (segHit && !segHit.seg.isRoundabout) {
       roadGraph.upgradeSegment(segHit.seg.id, { ...uiState.buildConfig });
@@ -2008,6 +2063,26 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   };
 
   if (uiState.tool === 'slip') {
+    // Modular Multi-Level Interchange Preset Mode (Semanggi / Parclo / Trumpet / Stack 3L)
+    if (uiState.slipPreset && uiState.slipPreset !== 'free') {
+      const res = buildInterchangePreset(
+        roadGraph,
+        uiState.slipPreset,
+        wx,
+        wy,
+        uiState.interchangeRot || 0,
+        { lanes: uiState.slipLanes || 1 },
+        currentTerrain
+      );
+      if (!res.ok) {
+        showToast(`⚠ ${res.reason || 'Tidak dapat memasang Interchange di sini'}`, 2000);
+        return;
+      }
+      rebuildLaneGraph();
+      showToast(`${res.name} terpasang (${res.segments.length} ruas + ${res.slips.length} ramp independen)!`, 2400);
+      return;
+    }
+
     const snapR = Math.max(24, 30 / camera.zoom);
     const anc = snapSlipAnchor(roadGraph, wx, wy, elev, snapR);
     if (!uiState.slipStartAnchor) {
@@ -2030,7 +2105,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       return;
     }
 
-    const val = validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc, null, currentTerrain);
+    const slipOpts = { lanes: uiState.slipLanes || 1, rampStyle: uiState.slipStyle || 'direct' };
+    const val = validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc, null, currentTerrain, slipOpts);
     if (!val.valid) {
       uiState.slipValidation = val;
       showToast(`⚠ ${val.reason}`, 2000);
@@ -2044,6 +2120,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       anc,
       {
         type: uiState.slipStartAnchor.type,
+        lanes: slipOpts.lanes,
+        rampStyle: slipOpts.rampStyle,
         startElev: sElev,
         endElev: eElev,
         elevation: Math.max(sElev, eElev),
@@ -2055,11 +2133,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       const fromName = ROAD_TYPES[uiState.slipStartAnchor.type]?.name || 'Jalan';
       const toName = ROAD_TYPES[anc.type]?.name || 'Jalan';
       const fmtE = (e) => (e > 0 ? `+${e}` : `${e}`);
+      const styleTag = slipOpts.rampStyle === 'loop' ? 'Loop 270° ' : '';
+      const laneTag = `${slipOpts.lanes}L`;
       if (sElev !== eElev) {
         const gradeStr = val.gradePct ? ` · ${val.gradePct.toFixed(1)}%` : '';
-        showToast(`Elevated Slip Road (${fmtE(sElev)} → ${fmtE(eElev)}${gradeStr}) terpasang!`);
+        showToast(`${styleTag}Elevated Slip Road ${laneTag} (${fmtE(sElev)} → ${fmtE(eElev)}${gradeStr}) terpasang!`);
       } else {
-        showToast(`Slip Road independen (${fromName} → ${toName}) terpasang!`);
+        showToast(`${styleTag}Slip Road ${laneTag} (${fromName} → ${toName}) terpasang!`);
       }
     }
     finishRoadChain();
@@ -2422,11 +2502,19 @@ function initInput() {
     }
 
     if (uiState.tool === 'slip') {
-      const anc = snapSlipAnchor(roadGraph, world.x, world.y, elev, Math.max(24, 30 / camera.zoom));
-      uiState.slipHoverAnchor = anc;
-      uiState.slipValidation = uiState.slipStartAnchor
-        ? validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc, null, currentTerrain)
-        : null;
+      if (uiState.slipPreset && uiState.slipPreset !== 'free') {
+        uiState.slipHoverAnchor = null;
+        uiState.slipValidation = null;
+      } else {
+        const anc = snapSlipAnchor(roadGraph, world.x, world.y, elev, Math.max(24, 30 / camera.zoom));
+        uiState.slipHoverAnchor = anc;
+        uiState.slipValidation = uiState.slipStartAnchor
+          ? validateSlipRoadCandidate(roadGraph, uiState.slipStartAnchor, anc, null, currentTerrain, {
+              lanes: uiState.slipLanes || 1,
+              rampStyle: uiState.slipStyle || 'direct',
+            })
+          : null;
+      }
       uiState.snapPoint = null;
     } else {
       uiState.slipHoverAnchor = null;

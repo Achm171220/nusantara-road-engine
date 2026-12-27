@@ -574,152 +574,171 @@ export class LaneGraph {
       }
     }
 
-    // 3. Build Independent Graph-Based Slip Road Lanes & Mid-Lane Diverge/Merge Connectors
+    // 3. Build Independent Graph-Based Slip Road Lanes (1L or 2L, Direct or 270° Loop, Flat or Multi-Level -2..+2)
     // (Never splits or mutates host segments — multiple Slip Roads coexist cleanly on any 1..12 lane road!)
     if (roadGraph.slipRoads && roadGraph.slipRoads.size > 0) {
       for (const slip of roadGraph.slipRoads.values()) {
         const sg = computeIndependentSlipGeometry(roadGraph, slip);
-        if (!sg || sg.rampPts.length < 2) continue;
+        if (!sg || !sg.laneCenterPts || sg.laneCenterPts.length === 0) continue;
 
-        const resolveHostLane = (anchor) => {
-          let lane = anchor.laneId ? this.lanes.get(anchor.laneId) : null;
-          if (lane) return lane;
+        const resolveHostDirLanes = (anchor) => {
           const group = this.segmentLanes.get(anchor.segId);
-          if (!group) return null;
+          if (!group) return [];
           const dirArr = anchor.dir >= 0 ? group.fwd : group.rev;
-          return dirArr[0] || group.fwd[0] || group.rev[0] || null;
+          return dirArr.length > 0 ? dirArr : group.fwd.length > 0 ? group.fwd : group.rev;
         };
 
-        const startLane = resolveHostLane(slip.startAnchor);
-        const endLane = resolveHostLane(slip.endAnchor);
-        if (!startLane || !endLane) continue;
+        const startDirLanes = resolveHostDirLanes(slip.startAnchor);
+        const endDirLanes = resolveHostDirLanes(slip.endAnchor);
+        if (startDirLanes.length === 0 || endDirLanes.length === 0) continue;
 
-        const slipLut = buildCurveLUT(sg.rampPts);
-        if (slipLut.length < 1.0) continue;
-
-        const slipLaneId = `${slip.id}_L0_f`;
+        const startBaseLane = startDirLanes[0];
+        const endBaseLane = endDirLanes[0];
         const startElev = sg.startExact ?? sg.startElev ?? sg.elevation ?? 0;
         const endElev = sg.endExact ?? sg.endElev ?? startElev;
-        const startRenderLayer = startLane.renderLayer ?? sg.startRenderLayer ?? Math.round(startElev);
-        const endRenderLayer = endLane.renderLayer ?? sg.endRenderLayer ?? Math.round(endElev);
+        const startRenderLayer = startBaseLane.renderLayer ?? sg.startRenderLayer ?? Math.round(startElev);
+        const endRenderLayer = endBaseLane.renderLayer ?? sg.endRenderLayer ?? Math.round(endElev);
         const isElevatedRamp = Math.abs(endElev - startElev) > 0.05 || startRenderLayer !== endRenderLayer;
-        const slipLane = {
-          id: slipLaneId,
-          isConnector: false,
-          segId: slip.id,
-          slipId: slip.id,
-          laneIndex: 0,
-          dir: 1,
-          busway: false,
-          startElev,
-          endElev,
-          elevation: (startElev + endElev) * 0.5,
-          startRenderLayer,
-          endRenderLayer,
-          renderLayer: isElevatedRamp ? Math.max(startRenderLayer, endRenderLayer) : startRenderLayer,
-          isElevatedRamp,
-          speedLimitMS: (slip.speedLimit || 46) / 3.6,
-          fromNode: slip.startAnchor.id,
-          toNode: slip.endAnchor.id,
-          lut: slipLut,
-          outgoingConnectors: [],
-          neighborLanes: [],
-          lanePos: 0,
-          laneCount: 1,
-          leftNeighbor: null,
-          rightNeighbor: null,
-          segTurnMap: new Map(),
-          isDedicatedLeft: false,
-          isSlipRoad: true,
-          slipGeom: sg,
-          isRoundabout: false,
-          roundaboutId: null,
-        };
+        const rampSpeedLimitMS = ((slip.rampStyle === 'loop' ? 38 : slip.speedLimit || 48)) / 3.6;
 
-        this.lanes.set(slipLaneId, slipLane);
-        this.segmentLanes.set(slip.id, { fwd: [slipLane], rev: [] });
-
-        // Exact arc-length projection of diverge start (pLaneA) on startLane and merge end (pLaneB) on endLane
-        const fromTriggerS = Math.max(
-          1.2,
-          Math.min(startLane.lut.length - 1.2, projectPointToLutS(startLane.lut, sg.pLaneA))
-        );
-        const toStartS = Math.max(
-          0.5,
-          Math.min(endLane.lut.length - 1.5, projectPointToLutS(endLane.lut, sg.pLaneB))
-        );
-
-        const divergeLut = buildCurveLUT(sg.divergePathPts);
-        const mergeLut = buildCurveLUT(sg.mergePathPts);
-
-        if (divergeLut.length >= 0.3) {
-          const divId = `c_slip_div_${slip.id}`;
-          const divConn = {
-            id: divId,
-            isConnector: true,
-            isRoundaboutLink: false,
-            isRoundaboutMerge: false,
-            isRoundaboutEntry: false,
-            isRoundaboutExit: false,
-            isSlipMerge: true,
-            isSlipDiverge: true,
-            fromTriggerS,
-            toStartS: 0,
-            nodeId: slip.startAnchor.id,
-            inSegId: startLane.segId,
-            outSegId: slip.id,
-            fromLaneId: startLane.id,
-            toLaneId: slipLaneId,
+        const createdSlipLanes = [];
+        for (let lIdx = 0; lIdx < sg.laneCenterPts.length; lIdx++) {
+          const slipLut = buildCurveLUT(sg.laneCenterPts[lIdx]);
+          if (slipLut.length < 1.0) continue;
+          const slipLaneId = `${slip.id}_L${lIdx}_f`;
+          const slipLane = {
+            id: slipLaneId,
+            isConnector: false,
+            segId: slip.id,
+            slipId: slip.id,
+            laneIndex: lIdx,
+            dir: 1,
+            busway: false,
             startElev,
-            endElev: startElev,
-            elevation: startElev,
-            renderLayer: startRenderLayer,
-            speedLimitMS: Math.min(startLane.speedLimitMS, slipLane.speedLimitMS, 12.5),
-            turnSignal: 'left',
-            turnType: 'left',
-            lut: divergeLut,
+            endElev,
+            elevation: (startElev + endElev) * 0.5,
+            startRenderLayer,
+            endRenderLayer,
+            renderLayer: isElevatedRamp ? Math.max(startRenderLayer, endRenderLayer) : startRenderLayer,
+            isElevatedRamp,
+            speedLimitMS: rampSpeedLimitMS,
+            fromNode: slip.startAnchor.id,
+            toNode: slip.endAnchor.id,
+            lut: slipLut,
+            outgoingConnectors: [],
+            neighborLanes: [],
+            lanePos: lIdx,
+            laneCount: sg.laneCenterPts.length,
+            leftNeighbor: null,
+            rightNeighbor: null,
+            segTurnMap: new Map(),
+            isDedicatedLeft: false,
+            isSlipRoad: true,
+            slipGeom: sg,
+            isRoundabout: false,
+            roundaboutId: null,
           };
-          this.connectors.set(divId, divConn);
-          startLane.outgoingConnectors.push(divConn);
+          this.lanes.set(slipLaneId, slipLane);
+          createdSlipLanes.push(slipLane);
+        }
 
-          // Notify all parallel lanes on startLane's segment so vehicles wanting this slip road
-          // proactively pre-position into the outermost left lane (lanePos === 0)!
-          const startGroup = this.segmentLanes.get(startLane.segId);
-          const parallelStart = startGroup ? (startLane.dir > 0 ? startGroup.fwd : startGroup.rev) : [startLane];
-          for (const pl of parallelStart) {
-            pl.segTurnMap.set(slip.id, 'left');
+        if (createdSlipLanes.length === 0) continue;
+        // Link parallel ramp lanes for smooth lane changing on 2-lane ramps!
+        if (createdSlipLanes.length === 2) {
+          createdSlipLanes[0].rightNeighbor = createdSlipLanes[1];
+          createdSlipLanes[0].neighborLanes = [createdSlipLanes[1]];
+          createdSlipLanes[1].leftNeighbor = createdSlipLanes[0];
+          createdSlipLanes[1].neighborLanes = [createdSlipLanes[0]];
+        }
+        this.segmentLanes.set(slip.id, { fwd: createdSlipLanes, rev: [] });
+
+        // Build per-lane diverge & merge connectors (handles 1->1, 2->2, 1->2 expansion, and 2->1 zipper merge!)
+        for (let lIdx = 0; lIdx < createdSlipLanes.length; lIdx++) {
+          const slipLane = createdSlipLanes[lIdx];
+          const dp = sg.divergePaths[lIdx] || sg.divergePaths[0];
+          const mp = sg.mergePaths[lIdx] || sg.mergePaths[0];
+          const hostStart = startDirLanes[Math.min(dp.hostLanePos || 0, startDirLanes.length - 1)];
+          const hostEnd = endDirLanes[Math.min(mp.hostLanePos || 0, endDirLanes.length - 1)];
+
+          const fromTriggerS = Math.max(
+            1.2,
+            Math.min(hostStart.lut.length - 1.2, projectPointToLutS(hostStart.lut, dp.pHost))
+          );
+          const toStartS = Math.max(
+            0.5,
+            Math.min(hostEnd.lut.length - 1.5, projectPointToLutS(hostEnd.lut, mp.pHost))
+          );
+
+          const divergeLut = buildCurveLUT(dp.pts);
+          const mergeLut = buildCurveLUT(mp.pts);
+
+          if (divergeLut.length >= 0.3) {
+            const divId = `c_slip_div_${slip.id}_L${lIdx}`;
+            const divConn = {
+              id: divId,
+              isConnector: true,
+              isRoundaboutLink: false,
+              isRoundaboutMerge: false,
+              isRoundaboutEntry: false,
+              isRoundaboutExit: false,
+              isSlipMerge: true,
+              isSlipDiverge: true,
+              fromTriggerS,
+              toStartS: 0,
+              nodeId: slip.startAnchor.id,
+              inSegId: hostStart.segId,
+              outSegId: slip.id,
+              fromLaneId: hostStart.id,
+              toLaneId: slipLane.id,
+              startElev,
+              endElev: startElev,
+              elevation: startElev,
+              renderLayer: startRenderLayer,
+              speedLimitMS: Math.min(hostStart.speedLimitMS, slipLane.speedLimitMS, 12.5),
+              turnSignal: 'left',
+              turnType: 'left',
+              lut: divergeLut,
+            };
+            this.connectors.set(divId, divConn);
+            hostStart.outgoingConnectors.push(divConn);
+          }
+
+          if (mergeLut.length >= 0.3) {
+            const mrgId = `c_slip_mrg_${slip.id}_L${lIdx}`;
+            const mrgConn = {
+              id: mrgId,
+              isConnector: true,
+              isRoundaboutLink: false,
+              isRoundaboutMerge: false,
+              isRoundaboutEntry: false,
+              isRoundaboutExit: false,
+              isSlipMerge: true,
+              isSlipDiverge: false,
+              fromTriggerS: slipLane.lut.length,
+              toStartS,
+              nodeId: slip.endAnchor.id,
+              inSegId: slip.id,
+              outSegId: hostEnd.segId,
+              fromLaneId: slipLane.id,
+              toLaneId: hostEnd.id,
+              startElev: endElev,
+              endElev,
+              elevation: endElev,
+              renderLayer: endRenderLayer,
+              speedLimitMS: Math.min(slipLane.speedLimitMS, hostEnd.speedLimitMS, 12.5),
+              turnSignal: 'right',
+              turnType: 'straight',
+              lut: mergeLut,
+            };
+            this.connectors.set(mrgId, mrgConn);
+            slipLane.outgoingConnectors.push(mrgConn);
           }
         }
 
-        if (mergeLut.length >= 0.3) {
-          const mrgId = `c_slip_mrg_${slip.id}`;
-          const mrgConn = {
-            id: mrgId,
-            isConnector: true,
-            isRoundaboutLink: false,
-            isRoundaboutMerge: false,
-            isRoundaboutEntry: false,
-            isRoundaboutExit: false,
-            isSlipMerge: true,
-            isSlipDiverge: false,
-            fromTriggerS: slipLane.lut.length,
-            toStartS,
-            nodeId: slip.endAnchor.id,
-            inSegId: slip.id,
-            outSegId: endLane.segId,
-            fromLaneId: slipLaneId,
-            toLaneId: endLane.id,
-            startElev: endElev,
-            endElev,
-            elevation: endElev,
-            renderLayer: endRenderLayer,
-            speedLimitMS: Math.min(slipLane.speedLimitMS, endLane.speedLimitMS, 12.5),
-            turnSignal: 'right',
-            turnType: 'straight',
-            lut: mergeLut,
-          };
-          this.connectors.set(mrgId, mrgConn);
-          slipLane.outgoingConnectors.push(mrgConn);
+        // Notify all parallel lanes on start segment so vehicles wanting this slip road
+        // proactively pre-position into the left lanes!
+        for (const pl of startDirLanes) {
+          pl.segTurnMap.set(slip.id, 'left');
         }
       }
     }

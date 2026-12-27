@@ -1089,8 +1089,10 @@ export class RoadGraph {
         elevation: endElev,
       },
       type: config.type || startAnchor.type || 'ramp',
-      lanes: 1,
-      speedLimit: config.speedLimit || Math.max(38, Math.min(55, startAnchor.speedLimit || 45)),
+      lanes: Math.max(1, Math.min(2, Math.round(config.lanes || 1))),
+      rampStyle: config.rampStyle === 'loop' ? 'loop' : 'direct',
+      loopRadius: config.loopRadius || null,
+      speedLimit: config.speedLimit || Math.max(38, Math.min(60, startAnchor.speedLimit || 45)),
       startElev,
       endElev,
       elevation: Math.max(startElev, endElev),
@@ -1098,6 +1100,17 @@ export class RoadGraph {
     this.slipRoads.set(slipId, slip);
     this.version++;
     return slip;
+  }
+
+  updateSlipRoad(slipId, patch = {}, recordHistory = true) {
+    const slip = this.slipRoads.get(slipId);
+    if (!slip) return false;
+    if (recordHistory) this.pushHistory();
+    if (patch.lanes !== undefined) slip.lanes = Math.max(1, Math.min(2, Math.round(patch.lanes)));
+    if (patch.rampStyle !== undefined) slip.rampStyle = patch.rampStyle === 'loop' ? 'loop' : 'direct';
+    if (patch.loopRadius !== undefined) slip.loopRadius = patch.loopRadius;
+    this.version++;
+    return true;
   }
 
   deleteSlipRoad(slipId, recordHistory = true) {

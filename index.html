@@ -558,6 +558,20 @@
         <button type="button" class="road-chip zone-shape-chip active hidden" data-zshape="rect" title="Tarik area taman persegi">Kotak</button>
         <button type="button" class="road-chip zone-shape-chip hidden" data-zshape="polygon" title="Klik titik bebas membentuk taman poligon">Poligon</button>
       </div>
+      <div class="road-type-strip slip-options-strip hidden" id="slip-options-strip" aria-label="Pengaturan Slip Road & Interchange">
+        <button type="button" class="road-chip slip-lanes-chip active" data-sliplanes="1" title="Slip Road 1 Lajur">1 Lajur</button>
+        <button type="button" class="road-chip slip-lanes-chip" data-sliplanes="2" title="Slip Road 2 Lajur">2 Lajur</button>
+        <span class="zone-strip-sep" aria-hidden="true"></span>
+        <button type="button" class="road-chip slip-style-chip active" data-slipstyle="direct" title="Direct Connector / On-Ramp / Off-Ramp">Direct</button>
+        <button type="button" class="road-chip slip-style-chip" data-slipstyle="loop" title="Loop Ramp 270° gaya Simpang Susun Semanggi">Loop 270°</button>
+        <span class="zone-strip-sep" aria-hidden="true"></span>
+        <button type="button" class="road-chip slip-preset-chip active" data-slippreset="free" title="Mode bebas Anchor ke Anchor">Bebas</button>
+        <button type="button" class="road-chip slip-preset-chip" data-slippreset="cloverleaf" title="Simpang Susun Semanggi (Cloverleaf 4 Loop + 4 Direct)">Semanggi</button>
+        <button type="button" class="road-chip slip-preset-chip" data-slippreset="parclo" title="Partial Cloverleaf (2 Loop + 2 Direct)">Parclo</button>
+        <button type="button" class="road-chip slip-preset-chip" data-slippreset="trumpet" title="Trumpet Interchange (Simpang T Bertingkat)">Trumpet</button>
+        <button type="button" class="road-chip slip-preset-chip" data-slippreset="stack" title="Directional Stack 3-Level (0 / +1 / +2)">Stack 3L</button>
+        <button type="button" class="road-chip hidden" id="btn-rotate-interchange" title="Putar Interchange 45° (Tombol R)">↻ Putar</button>
+      </div>
     </div>
   </nav>
 
