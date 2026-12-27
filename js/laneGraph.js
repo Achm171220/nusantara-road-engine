@@ -598,9 +598,11 @@ export class LaneGraph {
         if (slipLut.length < 1.0) continue;
 
         const slipLaneId = `${slip.id}_L0_f`;
-        const startElev = sg.startElev ?? sg.elevation ?? 0;
-        const endElev = sg.endElev ?? startElev;
-        const isElevatedRamp = Math.abs(endElev - startElev) > 0.01;
+        const startElev = sg.startExact ?? sg.startElev ?? sg.elevation ?? 0;
+        const endElev = sg.endExact ?? sg.endElev ?? startElev;
+        const startRenderLayer = startLane.renderLayer ?? sg.startRenderLayer ?? Math.round(startElev);
+        const endRenderLayer = endLane.renderLayer ?? sg.endRenderLayer ?? Math.round(endElev);
+        const isElevatedRamp = Math.abs(endElev - startElev) > 0.05 || startRenderLayer !== endRenderLayer;
         const slipLane = {
           id: slipLaneId,
           isConnector: false,
@@ -612,7 +614,9 @@ export class LaneGraph {
           startElev,
           endElev,
           elevation: (startElev + endElev) * 0.5,
-          renderLayer: isElevatedRamp ? Math.max(startElev, endElev) : startElev,
+          startRenderLayer,
+          endRenderLayer,
+          renderLayer: isElevatedRamp ? Math.max(startRenderLayer, endRenderLayer) : startRenderLayer,
           isElevatedRamp,
           speedLimitMS: (slip.speedLimit || 46) / 3.6,
           fromNode: slip.startAnchor.id,
@@ -669,7 +673,7 @@ export class LaneGraph {
             startElev,
             endElev: startElev,
             elevation: startElev,
-            renderLayer: startElev,
+            renderLayer: startRenderLayer,
             speedLimitMS: Math.min(startLane.speedLimitMS, slipLane.speedLimitMS, 12.5),
             turnSignal: 'left',
             turnType: 'left',
@@ -708,7 +712,7 @@ export class LaneGraph {
             startElev: endElev,
             endElev,
             elevation: endElev,
-            renderLayer: endElev,
+            renderLayer: endRenderLayer,
             speedLimitMS: Math.min(slipLane.speedLimitMS, endLane.speedLimitMS, 12.5),
             turnSignal: 'right',
             turnType: 'straight',

@@ -75,6 +75,9 @@ export function evaluateSlipAnchor(roadGraph, anchor) {
   const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.arterial;
   const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
   const exactElev = roadGraph.getSegmentElevationAt ? roadGraph.getSegmentElevationAt(seg, t) : (seg.elevation || 0);
+  const hostRenderLayer = roadGraph.getSegmentElevations
+    ? roadGraph.getSegmentElevations(seg).renderLayer
+    : Math.round(exactElev);
 
   return {
     seg,
@@ -103,6 +106,7 @@ export function evaluateSlipAnchor(roadGraph, anchor) {
     speedLimit: seg.speedLimit || preset.speedLimit || 45,
     elevation: Math.round(exactElev),
     exactElevation: exactElev,
+    hostRenderLayer,
   };
 }
 
@@ -360,8 +364,13 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
 
   const startElev = a.elevation;
   const endElev = b.elevation;
+  const startExact = a.exactElevation ?? startElev;
+  const endExact = b.exactElevation ?? endElev;
   const deltaElev = endElev - startElev;
-  const isElevatedRamp = Math.abs(deltaElev) > 0.01;
+  const startRenderLayer = a.hostRenderLayer ?? startElev;
+  const endRenderLayer = b.hostRenderLayer ?? endElev;
+  const deltaLayer = endRenderLayer - startRenderLayer;
+  const isElevatedRamp = Math.abs(endExact - startExact) > 0.05 || startRenderLayer !== endRenderLayer;
 
   const dirA = { x: a.tx, y: a.ty };
   const dirB = { x: b.tx, y: b.ty };
@@ -408,24 +417,37 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
       totalLen += dist(rampPts[i - 1].x, rampPts[i - 1].y, p.x, p.y);
       cumLen.push(totalLen);
     }
-    rampPts.push({ x: p.x, y: p.y, tx: tan.x, ty: tan.y, lx: lN.x, ly: lN.y, elev: startElev, z: startElev * ELEV_LEVEL_METERS });
-    outerCurbPts.push({ x: p.x + lN.x * slipHalfC, y: p.y + lN.y * slipHalfC, elev: startElev });
-    innerCurbPts.push({ x: p.x - lN.x * slipHalfC, y: p.y - lN.y * slipHalfC, elev: startElev });
+    rampPts.push({
+      x: p.x,
+      y: p.y,
+      tx: tan.x,
+      ty: tan.y,
+      lx: lN.x,
+      ly: lN.y,
+      elev: startExact,
+      layerZ: startRenderLayer,
+      z: startExact * ELEV_LEVEL_METERS,
+    });
+    outerCurbPts.push({ x: p.x + lN.x * slipHalfC, y: p.y + lN.y * slipHalfC, elev: startExact, layerZ: startRenderLayer });
+    innerCurbPts.push({ x: p.x - lN.x * slipHalfC, y: p.y - lN.y * slipHalfC, elev: startExact, layerZ: startRenderLayer });
   }
 
-  // Assign smooth C1 Hermite S-curve elevation profile (zero vertical slope at both start & end anchors!)
-  // and compute minimum turning radius along the curve.
+  // Assign smooth C1 Hermite S-curve elevation & render-layer profile (zero vertical slope at both ends!)
   const rampLength = Math.max(1, totalLen);
   let minRadius = Infinity;
   for (let i = 0; i <= rampSteps; i++) {
     const u = cumLen[i] / rampLength;
     const smoothU = u * u * (3 - 2 * u);
-    const ptElev = startElev + deltaElev * smoothU;
+    const ptElev = startExact + (endExact - startExact) * smoothU;
+    const ptLayerZ = startRenderLayer + deltaLayer * smoothU;
     rampPts[i].u = u;
     rampPts[i].elev = ptElev;
+    rampPts[i].layerZ = ptLayerZ;
     rampPts[i].z = ptElev * ELEV_LEVEL_METERS;
     outerCurbPts[i].elev = ptElev;
+    outerCurbPts[i].layerZ = ptLayerZ;
     innerCurbPts[i].elev = ptElev;
+    innerCurbPts[i].layerZ = ptLayerZ;
 
     if (i > 0 && i < rampSteps) {
       const aPrev = Math.atan2(rampPts[i - 1].ty, rampPts[i - 1].tx);
@@ -532,7 +554,13 @@ export function computeIndependentSlipGeometry(roadGraph, slip) {
     endEval: b,
     startElev,
     endElev,
+    startExact,
+    endExact,
     deltaElev,
+    startRenderLayer,
+    endRenderLayer,
+    minLayer: Math.min(startRenderLayer, endRenderLayer),
+    maxLayer: Math.max(startRenderLayer, endRenderLayer),
     minElev: Math.min(startElev, endElev),
     maxElev: Math.max(startElev, endElev),
     isElevatedRamp,

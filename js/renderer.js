@@ -3840,27 +3840,29 @@ export class GameRenderer {
       for (const slip of roadGraph.slipRoads.values()) {
         const sg = computeIndependentSlipGeometry(roadGraph, slip);
         if (!sg) continue;
-        if (!sg.isElevatedRamp) {
-          const slipElev = Math.round(sg.startElev || 0);
+        const sLayer = sg.startRenderLayer ?? Math.round(sg.startElev || 0);
+        const minL = sg.minLayer ?? Math.min(sLayer, sg.endRenderLayer ?? sLayer);
+        const maxL = sg.maxLayer ?? Math.max(sLayer, sg.endRenderLayer ?? sLayer);
+        if (!sg.isElevatedRamp && minL === maxL) {
           const matchesLayer =
             elevation === 0
-              ? slipElev === 0
+              ? sLayer === 0
               : elevation > 0
-                ? slipElev > 0
-                : slipElev < 0;
+                ? sLayer > 0
+                : sLayer < 0;
           if (matchesLayer) {
             this._drawEngineeredSlipRoadGeom(ctx, sg, slip.id, uiState, elevation, true);
           }
         } else {
-          // Multi-level Elevated Slip Road (-1 <-> 0, 0 <-> +1, -1 <-> +1):
+          // Multi-level Elevated Slip Road (-1 <-> 0, 0 <-> +1, -1 <-> +1, or Ground <-> Sloped Ramp):
           // Render each elevation band on its true Z-layer so underpasses sit UNDER ground roads
-          // and flyovers soar OVER ground roads with realistic shadows, piers, and tunnel portals!
+          // and flyovers soar OVER ground roads with realistic shadows, piers, and flush host-level tapers!
           const touchesLayer =
             elevation < 0
-              ? sg.minElev < 0
+              ? minL < 0
               : elevation > 0
-                ? sg.maxElev > 0
-                : sg.minElev <= 0 && sg.maxElev >= 0;
+                ? maxL > 0
+                : minL <= 0 && maxL >= 0;
           if (touchesLayer) {
             this._drawElevatedSlipRoadLayer(ctx, sg, slip.id, uiState, elevation);
           }
@@ -3872,43 +3874,49 @@ export class GameRenderer {
 
   /**
    * Render one elevation layer (-1 Underpass, 0 Ground, or +1 Flyover) of a Multi-Level Elevated Slip Road.
-   * Draws host-flush diverge/merge tapers on their exact host layer and slices the ramp deck by pt.elev
-   * with shadows, concrete viaduct parapets/piers (+1), and retaining walls/tunnel portals (-1).
+   * Draws outer structural parapets FIRST (including smooth taper shoulders), then fills unified asphalt
+   * extending slightly into host carriageway to cleanly erase host sidewalks/parapets at the mouth,
+   * followed by continuous white curbs and dashed diverge/merge guide lines.
    */
   _drawElevatedSlipRoadLayer(ctx, sg, id, uiState, layerElev) {
     const nPts = sg.rampPts.length;
     if (nPts < 2) return;
 
-    const inLayer = (e) => {
-      if (layerElev < 0) return e <= -0.02;
-      if (layerElev > 0) return e >= 0.02;
-      return e >= -0.22 && e <= 0.22;
+    const getLZ = (p) => (p.layerZ !== undefined ? p.layerZ : p.elev);
+    const inLayer = (lz) => {
+      if (layerElev < 0) return lz <= -0.02;
+      if (layerElev > 0) return lz >= 0.02;
+      return lz >= -0.22 && lz <= 0.22;
     };
 
     // Find contiguous index range [i0..i1] of rampPts belonging to this render layer
     let i0 = -1;
     let i1 = -1;
     for (let i = 0; i < nPts; i++) {
-      if (inLayer(sg.rampPts[i].elev)) {
+      if (inLayer(getLZ(sg.rampPts[i]))) {
         if (i0 === -1) i0 = i;
         i1 = i;
       }
     }
 
+    const sRL = sg.startRenderLayer ?? Math.round(sg.startElev || 0);
+    const eRL = sg.endRenderLayer ?? Math.round(sg.endElev || 0);
     const drawStartTaper =
-      (layerElev < 0 && sg.startElev < 0) ||
-      (layerElev === 0 && sg.startElev === 0) ||
-      (layerElev > 0 && sg.startElev > 0);
+      (layerElev < 0 && sRL < 0) ||
+      (layerElev === 0 && sRL === 0) ||
+      (layerElev > 0 && sRL > 0);
     const drawEndTaper =
-      (layerElev < 0 && sg.endElev < 0) ||
-      (layerElev === 0 && sg.endElev === 0) ||
-      (layerElev > 0 && sg.endElev > 0);
+      (layerElev < 0 && eRL < 0) ||
+      (layerElev === 0 && eRL === 0) ||
+      (layerElev > 0 && eRL > 0);
 
     // Extend by 1 sample on interior seams so adjacent layers overlap seamlessly with 0px gap
     if (i0 > 0) i0 = Math.max(0, i0 - 1);
     if (i1 >= 0 && i1 < nPts - 1) i1 = Math.min(nPts - 1, i1 + 1);
 
     const asphalt = layerElev < 0 ? '#2b3237' : sg.asphaltColor;
+    const parapetPad = layerElev > 0 ? 0.95 : layerElev < 0 ? 1.05 : 0.6;
+    const parapetColor = layerElev > 0 ? '#cbd5e1' : layerElev < 0 ? '#1b2226' : '#32383c';
     const isSelected = uiState.selectedSlipId === id;
     const isDeleteHover = uiState.tool === 'delete' && uiState.hoverSlipId === id;
 
@@ -3920,11 +3928,23 @@ export class GameRenderer {
       ctx.stroke();
     };
 
-    const drawTaperCap = (outerPts, edgeStart, edgeEnd, leftN, isDiverge) => {
-      ctx.save();
+    // Helper: offset a polyline outward by `pad` along its left normal (for smooth outer taper parapet)
+    const offsetOuterPts = (pts, pad) =>
+      pts.map((p, idx) => {
+        const prev = pts[Math.max(0, idx - 1)];
+        const next = pts[Math.min(pts.length - 1, idx + 1)];
+        const dx = next.x - prev.x;
+        const dy = next.y - prev.y;
+        const len = Math.hypot(dx, dy) || 1;
+        return { x: p.x + (dy / len) * pad, y: p.y - (dx / len) * pad };
+      });
+
+    // Helper: draw ONLY the outer parapet/shoulder rim of a taper (drawn BEFORE asphalt so it never cuts across!)
+    const drawTaperRim = (outerPts, edgeStart, edgeEnd, isDiverge) => {
+      const rimPts = offsetOuterPts(outerPts, parapetPad);
       ctx.beginPath();
-      ctx.moveTo(outerPts[0].x, outerPts[0].y);
-      for (let i = 1; i < outerPts.length; i++) ctx.lineTo(outerPts[i].x, outerPts[i].y);
+      ctx.moveTo(rimPts[0].x, rimPts[0].y);
+      for (let i = 1; i < rimPts.length; i++) ctx.lineTo(rimPts[i].x, rimPts[i].y);
       if (isDiverge) {
         ctx.lineTo(edgeEnd.x, edgeEnd.y);
         ctx.lineTo(edgeStart.x, edgeStart.y);
@@ -3933,26 +3953,37 @@ export class GameRenderer {
         ctx.lineTo(edgeStart.x, edgeStart.y);
       }
       ctx.closePath();
+      ctx.fillStyle = parapetColor;
+      ctx.fill();
+    };
+
+    // Helper: fill unified taper asphalt extending 0.9m into host carriageway (erasing host sidewalk/parapet/edge!)
+    const drawTaperAsphalt = (outerPts, edgeStart, edgeEnd, leftN, isDiverge) => {
+      const inX = -leftN.x * 0.9;
+      const inY = -leftN.y * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(outerPts[0].x, outerPts[0].y);
+      for (let i = 1; i < outerPts.length; i++) ctx.lineTo(outerPts[i].x, outerPts[i].y);
+      if (isDiverge) {
+        // outerPts goes from edgeStart -> pRamp0+outer; return via edgeEnd+in -> edgeStart+in
+        ctx.lineTo(edgeEnd.x + inX, edgeEnd.y + inY);
+        ctx.lineTo(edgeStart.x + inX, edgeStart.y + inY);
+      } else {
+        // outerPts goes from pRamp3+outer -> edgeEnd; return via edgeEnd+in -> edgeStart+in
+        ctx.lineTo(edgeEnd.x + inX, edgeEnd.y + inY);
+        ctx.lineTo(edgeStart.x + inX, edgeStart.y + inY);
+      }
+      ctx.closePath();
       ctx.fillStyle = asphalt;
       ctx.fill();
       if (this.asphaltPattern) {
         ctx.fillStyle = this.asphaltPattern;
         ctx.fill();
       }
+    };
 
-      // Erase host road solid outer edge line along diverge/merge opening
-      const inX = -leftN.x * 0.75;
-      const inY = -leftN.y * 0.75;
-      ctx.beginPath();
-      ctx.moveTo(edgeStart.x, edgeStart.y);
-      ctx.lineTo(edgeEnd.x, edgeEnd.y);
-      ctx.lineTo(edgeEnd.x + inX, edgeEnd.y + inY);
-      ctx.lineTo(edgeStart.x + inX, edgeStart.y + inY);
-      ctx.closePath();
-      ctx.fillStyle = asphalt;
-      ctx.fill();
-
-      // Dashed highway diverge / merge guide line
+    // Helper: draw crisp dashed highway diverge/merge guide line & outer white curb on taper
+    const drawTaperMarkings = (outerPts, edgeStart, edgeEnd, isDiverge) => {
       ctx.strokeStyle = 'rgba(248, 250, 248, 0.9)';
       ctx.lineWidth = 0.28;
       ctx.setLineDash(isDiverge ? [2.0, 1.8] : [1.2, 1.1]);
@@ -3962,65 +3993,75 @@ export class GameRenderer {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Continuous outer white curb on taper
-      ctx.strokeStyle = 'rgba(240, 244, 241, 0.92)';
+      ctx.strokeStyle = layerElev > 0 ? 'rgba(248, 250, 252, 0.95)' : 'rgba(240, 244, 241, 0.92)';
       ctx.lineWidth = 0.35;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       strokePoly(outerPts);
-      ctx.restore();
     };
 
     ctx.save();
 
-    if (i0 >= 0 && i1 > i0) {
-      const subRamp = sg.rampPts.slice(i0, i1 + 1);
-      const subOuter = sg.outerCurbPts.slice(i0, i1 + 1);
-      const subInner = sg.innerCurbPts.slice(i0, i1 + 1);
+    const hasSlice = i0 >= 0 && i1 > i0;
+    const subRamp = hasSlice ? sg.rampPts.slice(i0, i1 + 1) : null;
+    const subOuter = hasSlice ? sg.outerCurbPts.slice(i0, i1 + 1) : null;
+    const subInner = hasSlice ? sg.innerCurbPts.slice(i0, i1 + 1) : null;
 
-      const buildSlicePoly = (pad = 0, shadowScale = 0) => {
-        ctx.beginPath();
-        for (let i = 0; i < subRamp.length; i++) {
-          const p = subRamp[i];
-          const off = sg.slipHalfC + pad;
-          const sx = shadowScale ? Math.max(0, p.elev) * 3.0 * shadowScale : 0;
-          const sy = shadowScale ? Math.max(0, p.elev) * 4.0 * shadowScale : 0;
-          const x = p.x + p.lx * off + sx;
-          const y = p.y + p.ly * off + sy;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        for (let i = subRamp.length - 1; i >= 0; i--) {
-          const p = subRamp[i];
-          const off = sg.slipHalfC + pad;
-          const sx = shadowScale ? Math.max(0, p.elev) * 3.0 * shadowScale : 0;
-          const sy = shadowScale ? Math.max(0, p.elev) * 4.0 * shadowScale : 0;
-          ctx.lineTo(p.x - p.lx * off + sx, p.y - p.ly * off + sy);
-        }
-        ctx.closePath();
-      };
-
-      // 1. Flyover (+1) Ground Shadow & Concrete Support Piers
-      if (layerElev > 0) {
-        buildSlicePoly(0.85, 1.0);
-        ctx.fillStyle = 'rgba(10, 18, 22, 0.28)';
-        ctx.fill();
-
-        // Concrete bridge piers along elevated viaduct span
-        for (let i = 4; i < subRamp.length - 3; i += 7) {
-          const p = subRamp[i];
-          if (p.elev < 0.32) continue;
-          ctx.fillStyle = '#64748b';
-          ctx.beginPath();
-          ctx.arc(p.x + p.elev * 1.1, p.y + p.elev * 1.5, 1.05, 0, Math.PI * 2);
-          ctx.fill();
-        }
+    const buildSlicePoly = (pad = 0, shadowScale = 0) => {
+      ctx.beginPath();
+      for (let i = 0; i < subRamp.length; i++) {
+        const p = subRamp[i];
+        const off = sg.slipHalfC + pad;
+        const h = Math.max(0, getLZ(p));
+        const sx = shadowScale ? h * 3.0 * shadowScale : 0;
+        const sy = shadowScale ? h * 4.0 * shadowScale : 0;
+        const x = p.x + p.lx * off + sx;
+        const y = p.y + p.ly * off + sy;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
       }
+      for (let i = subRamp.length - 1; i >= 0; i--) {
+        const p = subRamp[i];
+        const off = sg.slipHalfC + pad;
+        const h = Math.max(0, getLZ(p));
+        const sx = shadowScale ? h * 3.0 * shadowScale : 0;
+        const sy = shadowScale ? h * 4.0 * shadowScale : 0;
+        ctx.lineTo(p.x - p.lx * off + sx, p.y - p.ly * off + sy);
+      }
+      ctx.closePath();
+    };
 
-      // 2. Structural Deck / Parapet / Retaining Wall Silhouette
-      buildSlicePoly(layerElev > 0 ? 0.95 : layerElev < 0 ? 1.05 : 0.6);
-      ctx.fillStyle = layerElev > 0 ? '#cbd5e1' : layerElev < 0 ? '#1b2226' : '#32383c';
+    // PASS 1: Flyover (+1) Ground Shadow & Concrete Support Piers (drawn underneath everything)
+    if (hasSlice && layerElev > 0) {
+      buildSlicePoly(0.85, 1.0);
+      ctx.fillStyle = 'rgba(10, 18, 22, 0.28)';
       ctx.fill();
 
-      // 3. Asphalt Surface
+      for (let i = 4; i < subRamp.length - 3; i += 7) {
+        const p = subRamp[i];
+        if (getLZ(p) < 0.32) continue;
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.arc(p.x + getLZ(p) * 1.1, p.y + getLZ(p) * 1.5, 1.05, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // PASS 2: Outer Structural Parapet / Shoulder Rims (both ramp slice AND tapers, BEFORE asphalt!)
+    if (hasSlice) {
+      buildSlicePoly(parapetPad);
+      ctx.fillStyle = parapetColor;
+      ctx.fill();
+    }
+    if (drawStartTaper) {
+      drawTaperRim(sg.divergeOuterPts, sg.divergeEdgeStart, sg.divergeEdgeEnd, true);
+    }
+    if (drawEndTaper) {
+      drawTaperRim(sg.mergeOuterPts, sg.mergeEdgeStart, sg.mergeEdgeEnd, false);
+    }
+
+    // PASS 3: Unified Flush Asphalt (ramp slice + host-merged tapers — ZERO parapet line cutting across!)
+    if (hasSlice) {
       buildSlicePoly(0);
       ctx.fillStyle = asphalt;
       ctx.fill();
@@ -4028,40 +4069,48 @@ export class GameRenderer {
         ctx.fillStyle = this.asphaltPattern;
         ctx.fill();
       }
+    }
+    if (drawStartTaper) {
+      drawTaperAsphalt(sg.divergeOuterPts, sg.divergeEdgeStart, sg.divergeEdgeEnd, sg.leftA, true);
+    }
+    if (drawEndTaper) {
+      drawTaperAsphalt(sg.mergeOuterPts, sg.mergeEdgeStart, sg.mergeEdgeEnd, sg.leftB, false);
+    }
 
-      // 4. Subtle Underpass Tunnel Shading & Concrete Portal Lintel at elev ≈ -0.35
-      if (layerElev < 0) {
-        for (let i = 0; i < subRamp.length - 1; i++) {
-          const pA = subRamp[i];
-          const pB = subRamp[i + 1];
-          if ((pA.elev > -0.36 && pB.elev <= -0.36) || (pA.elev <= -0.36 && pB.elev > -0.36)) {
-            const mx = (pA.x + pB.x) * 0.5;
-            const my = (pA.y + pB.y) * 0.5;
-            const w = sg.slipHalfC + 1.25;
-            ctx.save();
-            ctx.strokeStyle = '#94a3b8';
-            ctx.lineWidth = 1.4;
-            ctx.beginPath();
-            ctx.moveTo(mx - pA.lx * w, my - pA.ly * w);
-            ctx.lineTo(mx + pA.lx * w, my + pA.ly * w);
-            ctx.stroke();
-            ctx.strokeStyle = '#334155';
-            ctx.lineWidth = 0.5;
-            ctx.stroke();
-            ctx.restore();
-          }
+    // PASS 4: Underpass Tunnel Portal Lintel at elev ≈ -0.35
+    if (hasSlice && layerElev < 0) {
+      for (let i = 0; i < subRamp.length - 1; i++) {
+        const pA = subRamp[i];
+        const pB = subRamp[i + 1];
+        if ((pA.elev > -0.36 && pB.elev <= -0.36) || (pA.elev <= -0.36 && pB.elev > -0.36)) {
+          const mx = (pA.x + pB.x) * 0.5;
+          const my = (pA.y + pB.y) * 0.5;
+          const w = sg.slipHalfC + 1.25;
+          ctx.save();
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(mx - pA.lx * w, my - pA.ly * w);
+          ctx.lineTo(mx + pA.lx * w, my + pA.ly * w);
+          ctx.stroke();
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 0.5;
+          ctx.stroke();
+          ctx.restore();
         }
       }
+    }
 
-      // 5. Selection / Delete Hover Highlight
-      if (isSelected || isDeleteHover) {
-        buildSlicePoly(1.3);
-        ctx.strokeStyle = isDeleteHover ? 'rgba(220, 65, 55, 0.7)' : 'rgba(70, 204, 144, 0.65)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
+    // PASS 5: Selection / Delete Hover Highlight
+    if (hasSlice && (isSelected || isDeleteHover)) {
+      buildSlicePoly(1.3);
+      ctx.strokeStyle = isDeleteHover ? 'rgba(220, 65, 55, 0.7)' : 'rgba(70, 204, 144, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
 
-      // 6. Crisp Continuous Outer & Inner Curbs (+ Flyover Concrete Barrier Accent)
+    // PASS 6: Crisp Continuous White Curbs, Dashed Diverge/Merge Guides & Flow Arrows
+    if (hasSlice) {
       ctx.strokeStyle = layerElev > 0 ? 'rgba(248, 250, 252, 0.95)' : 'rgba(240, 244, 241, 0.9)';
       ctx.lineWidth = 0.35;
       ctx.lineCap = 'round';
@@ -4069,7 +4118,6 @@ export class GameRenderer {
       strokePoly(subOuter);
       strokePoly(subInner);
 
-      // 7. Directional Flow Arrows along this slice
       ctx.fillStyle = layerElev < 0 ? 'rgba(203, 213, 225, 0.72)' : 'rgba(246, 249, 246, 0.82)';
       const arrowIndices = [Math.floor(subRamp.length * 0.33), Math.floor(subRamp.length * 0.67)];
       for (const idx of arrowIndices) {
@@ -4088,13 +4136,11 @@ export class GameRenderer {
         ctx.restore();
       }
     }
-
-    // 8. Draw Flush Diverge & Merge Tapers on their respective host road elevation layer
     if (drawStartTaper) {
-      drawTaperCap(sg.divergeOuterPts, sg.divergeEdgeStart, sg.divergeEdgeEnd, sg.leftA, true);
+      drawTaperMarkings(sg.divergeOuterPts, sg.divergeEdgeStart, sg.divergeEdgeEnd, true);
     }
     if (drawEndTaper) {
-      drawTaperCap(sg.mergeOuterPts, sg.mergeEdgeStart, sg.mergeEdgeEnd, sg.leftB, false);
+      drawTaperMarkings(sg.mergeOuterPts, sg.mergeEdgeStart, sg.mergeEdgeEnd, false);
     }
 
     ctx.restore();
@@ -5326,16 +5372,17 @@ export class GameRenderer {
 
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
-      const vLayer =
-        v.lane && v.lane.isElevatedRamp
-          ? v.elevation > 0.14
-            ? 1
-            : v.elevation < -0.14
-              ? -1
-              : 0
-          : v.lane && v.lane.renderLayer !== undefined
-            ? v.lane.renderLayer
-            : Math.round(v.elevation);
+      let vLayer;
+      if (v.lane && v.lane.isElevatedRamp) {
+        const sRL = v.lane.startRenderLayer ?? Math.round(v.lane.startElev ?? 0);
+        const eRL = v.lane.endRenderLayer ?? Math.round(v.lane.endElev ?? 0);
+        const sFrac = v.lane.lut && v.lane.lut.length > 0.1 ? Math.max(0, Math.min(1, v.s / v.lane.lut.length)) : 0;
+        const smoothU = sFrac * sFrac * (3 - 2 * sFrac);
+        const lz = sRL + (eRL - sRL) * smoothU;
+        vLayer = lz > 0.08 ? 1 : lz < -0.08 ? -1 : 0;
+      } else {
+        vLayer = v.lane && v.lane.renderLayer !== undefined ? v.lane.renderLayer : Math.round(v.elevation);
+      }
       if (vLayer !== elevation) continue;
 
       const { length, width } = v.spec;
