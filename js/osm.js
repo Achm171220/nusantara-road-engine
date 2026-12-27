@@ -434,12 +434,13 @@ export async function loadRegionTerrain(region, onStatus) {
       relation["landuse"~"forest|farmland|paddy|orchard|meadow|reservoir|grass|village_green|residential"](${south},${west},${north},${east});
       way["leisure"~"park|garden|nature_reserve|golf_course|pitch|stadium"](${south},${west},${north},${east});
       relation["leisure"~"park|nature_reserve|golf_course"](${south},${west},${north},${east});
+      way["railway"~"^(rail|light_rail|narrow_gauge)$"]["tunnel"!="yes"]["service"!~"yard|siding|spur"](${south},${west},${north},${east});
       node["place"~"suburb|quarter|city_district|town|village"](${south},${west},${north},${east});
     );
     out geom;
   `;
 
-  // Lightweight water-only backup query in case full query times out on a dense metro area
+  // Lightweight backup query (water + railways) in case full query times out on a dense metro area
   const waterOnlyQuery = `
     [out:json][timeout:12][maxsize:8388608];
     (
@@ -448,6 +449,7 @@ export async function loadRegionTerrain(region, onStatus) {
       way["waterway"~"${waterwayRegex}"](${south},${west},${north},${east});
       relation["waterway"="riverbank"](${south},${west},${north},${east});
       way["landuse"~"reservoir|basin|pond"](${south},${west},${north},${east});
+      way["railway"~"^(rail|light_rail|narrow_gauge)$"]["tunnel"!="yes"]["service"!~"yard|siding|spur"](${south},${west},${north},${east});
     );
     out geom;
   `;
@@ -640,6 +642,7 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
     waterPolygons: [],
     wetlands: [],
     rivers: [],
+    railways: [],
     forests: [],
     orchards: [],
     farmlands: [],
@@ -653,11 +656,12 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
   };
 
   const rawLabels = [];
+  const rawRailWays = [];
 
   for (const el of osmData.elements || []) {
     const tags = el.tags || {};
-    // Extra safety guard: NEVER include any road, highway, path, railway, or route
-    if (tags.highway || tags.railway || tags.aeroway || tags.route) continue;
+    // Extra safety guard: NEVER include any road, highway, path, aeroway, or route
+    if (tags.highway || tags.aeroway || tags.route) continue;
 
     // Collect administrative sub-district / suburb labels inside the region boundary
     if (el.type === 'node' && tags.place && tags.name && typeof el.lat === 'number' && typeof el.lon === 'number') {
@@ -687,6 +691,15 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
     const isClosed =
       pts.length >= 4 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 18;
 
+    // Real OSM surface railway lines (KRL Commuter Line / KAI) — clipped to region!
+    if (tags.railway && ['rail', 'light_rail', 'narrow_gauge'].includes(tags.railway)) {
+      if (tags.tunnel === 'yes' || tags.covered === 'yes') continue;
+      if (tags.service && ['yard', 'siding', 'spur', 'crossover'].includes(tags.service)) continue;
+      if (!pts.some((p) => isPointInBoundary(p.x, p.y, terrain))) continue;
+      rawRailWays.push({ points: pts, name: tags.name || 'Rel KRL', kind: tags.railway });
+      continue;
+    }
+
     if (tags.waterway && ['river', 'stream', 'canal'].includes(tags.waterway)) {
       if (tags.tunnel === 'yes' || tags.covered === 'yes' || tags.culvert === 'yes') continue;
       if (!pts.some((p) => isPointInBoundary(p.x, p.y, terrain))) continue;
@@ -706,6 +719,74 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
     } else if (isClosed) {
       if (pts.some((p) => isPointInBoundary(p.x, p.y, terrain))) {
         classifyPolygon(terrain, tags, pts);
+      }
+    }
+  }
+
+  // Stitch contiguous OSM railway segments into continuous smooth KRL corridors
+  if (rawRailWays.length > 0) {
+    const used = new Array(rawRailWays.length).fill(false);
+    const stitched = [];
+    for (let i = 0; i < rawRailWays.length; i++) {
+      if (used[i]) continue;
+      used[i] = true;
+      let chain = [...rawRailWays[i].points];
+      const trackName = rawRailWays[i].name;
+      let extended = true;
+      while (extended) {
+        extended = false;
+        const head = chain[0];
+        const tail = chain[chain.length - 1];
+        for (let j = 0; j < rawRailWays.length; j++) {
+          if (used[j]) continue;
+          const w = rawRailWays[j].points;
+          const ws = w[0];
+          const we = w[w.length - 1];
+          if (Math.hypot(tail.x - ws.x, tail.y - ws.y) < 12) {
+            chain = chain.concat(w.slice(1));
+            used[j] = true;
+            extended = true;
+            break;
+          }
+          if (Math.hypot(tail.x - we.x, tail.y - we.y) < 12) {
+            chain = chain.concat([...w].reverse().slice(1));
+            used[j] = true;
+            extended = true;
+            break;
+          }
+          if (Math.hypot(head.x - we.x, head.y - we.y) < 12) {
+            chain = w.slice(0, -1).concat(chain);
+            used[j] = true;
+            extended = true;
+            break;
+          }
+          if (Math.hypot(head.x - ws.x, head.y - ws.y) < 12) {
+            chain = [...w].reverse().slice(0, -1).concat(chain);
+            used[j] = true;
+            extended = true;
+            break;
+          }
+        }
+      }
+      // Compute total length & skip tiny isolated fragments (< 65m)
+      let len = 0;
+      for (let k = 1; k < chain.length; k++) {
+        len += Math.hypot(chain[k].x - chain[k - 1].x, chain[k].y - chain[k - 1].y);
+      }
+      if (len >= 65) {
+        stitched.push({ points: smoothPolyline(chain, 1), name: trackName, length: len });
+      }
+    }
+    // Sort longest corridors first & deduplicate closely parallel double-tracks (< 14m midpoint distance)
+    stitched.sort((a, b) => b.length - a.length);
+    for (const tr of stitched) {
+      if (terrain.railways.length >= 10) break;
+      const mid = tr.points[Math.floor(tr.points.length * 0.5)];
+      const isParallelDup = terrain.railways.some((ex) =>
+        ex.points.some((ep) => Math.hypot(ep.x - mid.x, ep.y - mid.y) < 14)
+      );
+      if (!isParallelDup) {
+        terrain.railways.push(tr);
       }
     }
   }

@@ -4,7 +4,8 @@
 // and STRICT open-endpoint spawn/despawn rules.
 
 import { VEHICLE_TYPES } from './constants.js';
-import { sampleLUT, angleDiff, clamp, lerp, SpatialHashGrid } from './geometry.js';
+import { sampleLUT, buildCurveLUT, angleDiff, clamp, lerp, SpatialHashGrid, quadPoint, quadTangent, dist } from './geometry.js';
+import { computeRoadGeometrySpec } from './roadGraph.js';
 
 const MAX_VEHICLES_CAP = 180;
 
@@ -13,6 +14,7 @@ export class TrafficSimulation {
     this.roadGraph = roadGraph;
     this.laneGraph = laneGraph;
     this.zoneManager = zoneManager;
+    this.terrain = null;
 
     this.vehicles = [];
     this.pool = [];
@@ -21,6 +23,12 @@ export class TrafficSimulation {
     this.time = 0;
     this.simSpeed = 1; // 0 = paused, 1, 2, 4
     this.spatialGrid = new SpatialHashGrid(28);
+
+    // Fase C: Real OSM Railway Tracks, Periodic KRL Commuter Line Trains & Auto Level Crossings
+    this.railTracks = []; // { id, name, lut, nextTrainTimer, nextDir }
+    this.trains = []; // { id, trackIdx, s, dir, speed, carCount, carLen, carGap }
+    this.railCrossings = []; // { id, segId, segT, x, y, roadAngle, railAngle, trackIdx, railS, roadHalfP, gateClosed, flashing }
+    this._nextTrainId = 1;
 
     // Pre-allocated weighted list for natural Indonesian traffic mix
     this._weightedTypes = [];
@@ -35,6 +43,181 @@ export class TrafficSimulation {
       congestionPct: 0,
     };
     this.congestionBySeg = new Map();
+  }
+
+  /**
+   * Bind real OSM terrain railways to the simulation and build smooth KRL track LUTs.
+   */
+  setTerrain(terrain) {
+    this.terrain = terrain || null;
+    this.railTracks = [];
+    this.trains = [];
+    this.railCrossings = [];
+    if (!terrain || !Array.isArray(terrain.railways) || terrain.railways.length === 0) return;
+
+    for (let i = 0; i < terrain.railways.length; i++) {
+      const rw = terrain.railways[i];
+      if (!rw || !Array.isArray(rw.points) || rw.points.length < 2) continue;
+      const lut = buildCurveLUT(rw.points);
+      if (lut.length < 65) continue;
+      this.railTracks.push({
+        id: `rail_${i}`,
+        name: rw.name || 'Rel KRL',
+        lut,
+        // Stagger initial train arrival (8s..22s) so players see periodic KRL trains naturally!
+        nextTrainTimer: 8 + (i * 7) % 15,
+        nextDir: i % 2 === 0 ? 1 : -1,
+      });
+    }
+    this.rebuildRailCrossings();
+  }
+
+  /**
+   * Automatically detect all Ground-Level (Elev 0) road-railway level crossings (Perlintasan Sebidang).
+   * Flyovers (+1/+2) and Underpasses (-1/-2) are excluded -> zero barrier stops for grade-separated roads!
+   */
+  rebuildRailCrossings() {
+    const prevState = new Map();
+    for (const c of this.railCrossings) {
+      prevState.set(`${c.segId}_${c.trackIdx}`, { gateClosed: c.gateClosed, flashing: c.flashing });
+    }
+    this.railCrossings = [];
+    if (!this.roadGraph || this.railTracks.length === 0) return;
+
+    const segIntersect = (ax, ay, bx, by, cx, cy, dx, dy) => {
+      const rX = bx - ax, rY = by - ay;
+      const sX = dx - cx, sY = dy - cy;
+      const denom = rX * sY - rY * sX;
+      if (Math.abs(denom) < 1e-6) return null;
+      const qpX = cx - ax, qpY = cy - ay;
+      const u = (qpX * sY - qpY * sX) / denom;
+      const v = (qpX * rY - qpY * rX) / denom;
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+        return { x: ax + u * rX, y: ay + u * rY, u, v };
+      }
+      return null;
+    };
+
+    for (const seg of this.roadGraph.segments.values()) {
+      if (seg.isSlipRoad || seg.isRoundabout) continue;
+      const n0 = this.roadGraph.nodes.get(seg.n0);
+      const n1 = this.roadGraph.nodes.get(seg.n1);
+      if (!n0 || !n1) continue;
+      const spec = computeRoadGeometrySpec(seg);
+      const steps = 16;
+      const roadPts = [];
+      for (let i = 0; i <= steps; i++) {
+        roadPts.push(quadPoint(n0, seg.ctrl, n1, i / steps));
+      }
+
+      for (let tIdx = 0; tIdx < this.railTracks.length; tIdx++) {
+        const track = this.railTracks[tIdx];
+        const rPts = track.lut.points;
+        const rCum = track.lut.cumLen;
+        let foundOnTrack = false;
+
+        for (let i = 0; i < steps && !foundOnTrack; i++) {
+          const pA = roadPts[i];
+          const pB = roadPts[i + 1];
+          for (let j = 0; j < rPts.length - 1; j++) {
+            const hit = segIntersect(pA.x, pA.y, pB.x, pB.y, rPts[j].x, rPts[j].y, rPts[j + 1].x, rPts[j + 1].y);
+            if (!hit) continue;
+            const segT = (i + hit.u) / steps;
+            const elevAt = this.roadGraph.getSegmentElevationAt
+              ? this.roadGraph.getSegmentElevationAt(seg, segT)
+              : (seg.elevation || 0);
+            // ONLY ground-level roads (Elev 0) create level crossings! Flyovers/Underpasses pass freely!
+            if (Math.abs(elevAt) >= 0.45) continue;
+
+            const rTan = quadTangent(n0, seg.ctrl, n1, segT);
+            const railS = rCum[j] + (rCum[j + 1] - rCum[j]) * hit.v;
+            const railPose = sampleLUT(track.lut, railS);
+            const key = `${seg.id}_${tIdx}`;
+            const prev = prevState.get(key);
+            this.railCrossings.push({
+              id: `rc_${key}`,
+              segId: seg.id,
+              segT,
+              x: hit.x,
+              y: hit.y,
+              roadAngle: Math.atan2(rTan.y, rTan.x),
+              railAngle: railPose.angle,
+              trackIdx: tIdx,
+              railS,
+              roadHalfP: spec.pavedW * 0.5,
+              gateClosed: prev ? prev.gateClosed : 0,
+              flashing: prev ? prev.flashing : false,
+            });
+            foundOnTrack = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  _updateTrainsAndCrossings(dt) {
+    if (this.railTracks.length === 0) return;
+
+    // 1. Periodic KRL Commuter Line spawning (every ~28..40s per track)
+    for (let i = 0; i < this.railTracks.length; i++) {
+      const tr = this.railTracks[i];
+      const hasActive = this.trains.some((t) => t.trackIdx === i);
+      if (!hasActive) {
+        tr.nextTrainTimer -= dt;
+        if (tr.nextTrainTimer <= 0) {
+          const dir = tr.nextDir;
+          tr.nextDir *= -1;
+          tr.nextTrainTimer = 28 + Math.random() * 14;
+          this.trains.push({
+            id: this._nextTrainId++,
+            trackIdx: i,
+            s: dir === 1 ? -10 : tr.lut.length + 10,
+            dir,
+            speed: 19.5, // ~70 km/h KRL Commuter Line cruising speed
+            carCount: 4,
+            carLen: 15.0,
+            carGap: 1.2,
+          });
+        }
+      }
+    }
+
+    // 2. Advance active KRL trains along real OSM tracks
+    const aliveTrains = [];
+    for (let i = 0; i < this.trains.length; i++) {
+      const t = this.trains[i];
+      const tr = this.railTracks[t.trackIdx];
+      if (!tr) continue;
+      t.s += t.dir * t.speed * dt;
+      const totalLen = t.carCount * (t.carLen + t.carGap);
+      if (t.dir === 1 && t.s - totalLen > tr.lut.length + 18) continue;
+      if (t.dir === -1 && t.s + totalLen < -18) continue;
+      aliveTrains.push(t);
+    }
+    this.trains = aliveTrains;
+
+    // 3. Automatic Crossing Barrier Control & Flashing Red Beacons
+    for (let i = 0; i < this.railCrossings.length; i++) {
+      const c = this.railCrossings[i];
+      let trainNear = false;
+      for (let j = 0; j < this.trains.length; j++) {
+        const t = this.trains[j];
+        if (t.trackIdx !== c.trackIdx) continue;
+        const totalLen = t.carCount * (t.carLen + t.carGap);
+        const headS = t.s;
+        const tailS = t.s - t.dir * totalLen;
+        const minS = Math.min(headS, tailS) - (t.dir === -1 ? 115 : 22);
+        const maxS = Math.max(headS, tailS) + (t.dir === 1 ? 115 : 22);
+        if (c.railS >= minS && c.railS <= maxS) {
+          trainNear = true;
+          break;
+        }
+      }
+      c.flashing = trainNear;
+      const targetGate = trainNear ? 1 : 0;
+      c.gateClosed = clamp(c.gateClosed + (targetGate > c.gateClosed ? 1 : -1) * dt * 2.4, 0, 1);
+    }
   }
 
   _acquireVehicle() {
@@ -290,6 +473,7 @@ export class TrafficSimulation {
     if (this.simSpeed <= 0) return;
     const dt = rawDt * this.simSpeed;
     this.time += dt;
+    this._updateTrainsAndCrossings(dt);
 
     // Spawn vehicles strictly from open dead-end endpoints
     const spawns = this.laneGraph.spawnLanes;
@@ -361,7 +545,7 @@ export class TrafficSimulation {
       // Polantas adaptive boost: intersections inside a Pos Polisi radius react faster to queues
       for (const [nodeId, d] of demandByNode.entries()) {
         const nd = this.roadGraph.nodes.get(nodeId);
-        if (nd && nd.trafficLight && this.zoneManager.isCoveredByPolantas(nd.x, nd.y)) {
+        if (nd && nd.signalMode !== 'priority' && !nd.roundaboutId && this.zoneManager.isCoveredByPolantas(nd.x, nd.y)) {
           for (const [sid, cnt] of d.bySeg.entries()) {
             d.bySeg.set(sid, Math.ceil(cnt * 1.45));
           }
@@ -664,7 +848,7 @@ export class TrafficSimulation {
       // 1. Pak Ogah: regulates unsignalized intersections by smoothly alternating arm priority every 5.0s!
       if (!lane.isConnector && v.nextConnector && !v.nextConnector.isSlipMerge && !v.nextConnector.isRoundaboutLink && pakOgahByNode.size > 0) {
         const toNodeObj = this.roadGraph.nodes.get(lane.toNode);
-        const pakOgah = toNodeObj && !toNodeObj.trafficLight ? pakOgahByNode.get(toNodeObj.id) : null;
+        const pakOgah = toNodeObj && toNodeObj.signalMode === 'priority' ? pakOgahByNode.get(toNodeObj.id) : null;
         if (pakOgah) {
           const distToStop = lane.lut.length - v.s;
           const isLeftFree = v.nextConnector.turnType === 'left';
@@ -809,6 +993,28 @@ export class TrafficSimulation {
                 }
               }
             }
+          }
+        }
+      }
+
+      // 4. Railway Level Crossing (Perlintasan Sebidang KRL) Automatic Barrier Compliance:
+      // Ground vehicles brake smoothly before closed/flashing railway barriers and resume once KRL clears!
+      if (!lane.isConnector && this.railCrossings.length > 0 && Math.abs(v.elevation || 0) < 0.45) {
+        for (let ci = 0; ci < this.railCrossings.length; ci++) {
+          const rc = this.railCrossings[ci];
+          if (rc.segId !== lane.segId) continue;
+          if (!rc.flashing && rc.gateClosed < 0.25) continue;
+          const crossStopS = Math.max(1.5, this._projectPointOntoLUT(lane.lut, rc.x, rc.y) - 5.2);
+          const distToBar = crossStopS - v.s;
+          if (distToBar >= -0.8 && distToBar < 46) {
+            const barGap = Math.max(0.05, distToBar - 0.25);
+            if (barGap < gap) {
+              gap = barGap;
+              leaderSpeed = 0;
+              mustStopForSignal = true;
+              if (distToBar <= 0.35) hardStop = true;
+            }
+            break;
           }
         }
       }

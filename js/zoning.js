@@ -452,8 +452,8 @@ export class ZoneManager {
       if (!bestNode) {
         return { ok: false, reason: 'Arahkan ke pertigaan / perempatan tanpa lampu lalin' };
       }
-      if (bestNode.trafficLight) {
-        return { ok: false, reason: 'Simpang ini sudah memiliki Lampu Lalin — pilih simpang tanpa lampu' };
+      if (bestNode.signalMode !== 'priority') {
+        return { ok: false, reason: 'Simpang ini memiliki Lampu Lalin — nonaktifkan Lampu Lalin di Properti Simpang dulu' };
       }
       for (const p of this.streetProps.values()) {
         if (p.type === 'pakogah' && p.nodeId === bestNode.id) {
@@ -1697,7 +1697,7 @@ export class ZoneManager {
       const node = roadGraph.nodes.get(prop.nodeId);
       if (!node) return false;
       const segs = roadGraph.getNodeSegments ? roadGraph.getNodeSegments(node.id) : [];
-      if (segs.length < 3 || node.trafficLight) return false;
+      if (segs.length < 3 || node.signalMode !== 'priority') return false;
       prop.nodeX = node.x;
       prop.nodeY = node.y;
       return true;

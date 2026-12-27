@@ -8,7 +8,7 @@
 // - Detailed Indonesian vehicles with shadows, windshields, brake lights, and blinking turn signals
 
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
-import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon } from './geometry.js';
+import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon, sampleLUT } from './geometry.js';
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry, computeBottleneckTransition } from './roadGraph.js';
 import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING, computeInterchangeBlueprint } from './slipRoads.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
@@ -554,6 +554,11 @@ export class GameRenderer {
     this._drawRoadLayer(ctx, roadGraph, -2, uiState);
     this._drawRoadLayer(ctx, roadGraph, -1, uiState);
 
+    // 2b. Real OSM Surface Railway Tracks (KRL / KAI ballast, sleepers & steel rails)
+    if (terrain && terrain.railways && terrain.railways.length > 0) {
+      this._drawRailways(ctx, terrain, camera);
+    }
+
     // 3. Road layer: Ground (0)
     this._drawRoadLayer(ctx, roadGraph, 0, uiState);
 
@@ -571,14 +576,18 @@ export class GameRenderer {
     // 4. Roundabout central tropical islands (sit flush inside the circular ring)
     this._drawRoundaboutIslands(ctx, roadGraph);
 
-    // 5. Vehicles on subterranean & ground + Animated 2D Citizens, Bus Shelters & Street Facilities (GTO / Ojol / Pak Ogah / Polantas)
+    // 5. Vehicles on subterranean & ground + Animated 2D Citizens, Bus Shelters, Street Facilities, PKL/Warung Tenda & KRL Trains!
     this._drawVehicles(ctx, sim.vehicles, -2, sim.time);
     this._drawVehicles(ctx, sim.vehicles, -1, sim.time);
     this._drawVehicles(ctx, sim.vehicles, 0, sim.time);
+    if (sim && (sim.railCrossings?.length > 0 || sim.trains?.length > 0)) {
+      this._drawRailCrossingsAndTrains(ctx, sim, camera);
+    }
     if (zoneManager) {
       this._drawCitizens(ctx, zoneManager, camera);
       this._drawBusStopShelters(ctx, zoneManager, camera, sim ? sim.time : 0);
       this._drawStreetPropStructures(ctx, zoneManager, camera, sim ? sim.time : 0);
+      this._drawIndonesianStreetAtmosphere(ctx, zoneManager, roadGraph, camera, sim ? sim.time : 0);
     }
 
     // 6. Traffic lights at ground junctions
@@ -2644,6 +2653,305 @@ export class GameRenderer {
   }
 
   /**
+   * Fase C: Render Real OpenStreetMap Railway Corridors (ballast bed, concrete sleepers/bantalan, dual metallic rails).
+   */
+  _drawRailways(ctx, terrain, camera) {
+    if (!terrain || !Array.isArray(terrain.railways) || terrain.railways.length === 0) return;
+    ctx.save();
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'round';
+    for (const rw of terrain.railways) {
+      const pts = rw.points;
+      if (!pts || pts.length < 2) continue;
+
+      const traceTrack = () => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      };
+
+      // 1. Crushed stone ballast bed
+      traceTrack();
+      ctx.strokeStyle = '#9ca39c';
+      ctx.lineWidth = 4.6;
+      ctx.stroke();
+
+      // 2. Concrete/wooden railway sleepers (bantalan rel)
+      traceTrack();
+      ctx.strokeStyle = '#57534e';
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([0.75, 1.45]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 3. Dual parallel metallic steel rails
+      const railGap = 0.95;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const prev = pts[Math.max(0, i - 1)];
+          const next = pts[Math.min(pts.length - 1, i + 1)];
+          const dx = next.x - prev.x;
+          const dy = next.y - prev.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = (-dy / len) * railGap * side;
+          const ny = (dx / len) * railGap * side;
+          if (i === 0) ctx.moveTo(pts[i].x + nx, pts[i].y + ny);
+          else ctx.lineTo(pts[i].x + nx, pts[i].y + ny);
+        }
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 0.36;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Fase C: Render Automatic Railway Level Crossings (Perlintasan Sebidang KRL) with animated
+   * yellow-black striped barrier arms, alternating flashing red sirens, and the iconic
+   * Indonesian KRL Commuter Line Merah-Putih 4-car articulated train!
+   */
+  _drawRailCrossingsAndTrains(ctx, sim, camera) {
+    const bounds = camera.getVisibleBounds();
+    const pad = 42;
+    const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
+    const flashA = Math.floor((sim.time || 0) * 5.0) % 2 === 0;
+
+    // 1. Level Crossing Planks, Automated Yellow-Black Barrier Arms & Flashing Red Beacons
+    if (sim.railCrossings && sim.railCrossings.length > 0) {
+      ctx.save();
+      for (const rc of sim.railCrossings) {
+        if (rc.x < bounds.minX - pad || rc.x > bounds.maxX + pad || rc.y < bounds.minY - pad || rc.y > bounds.maxY + pad) {
+          continue;
+        }
+        const halfP = Math.max(4.5, rc.roadHalfP || 6.5);
+        ctx.save();
+        ctx.translate(rc.x, rc.y);
+        ctx.rotate(rc.roadAngle || 0);
+
+        // Timber/concrete crossing deck planks across road
+        ctx.fillStyle = 'rgba(71, 85, 105, 0.55)';
+        ctx.fillRect(-2.4, -halfP, 4.8, halfP * 2);
+
+        // Draw automated barrier gates on BOTH sides of the railway track
+        const closed = rc.gateClosed || 0;
+        const armLen = Math.min(halfP * 1.15, 8.5);
+        for (const side of [-1, 1]) {
+          const postX = side * 4.2;
+          const postY = side * (halfP + 1.1);
+          // Yellow-black barrier base post
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath();
+          ctx.arc(postX, postY, 0.72, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 0.24;
+          ctx.stroke();
+
+          // Animated striped barrier arm: swings from parallel-to-road (open) to across-road (closed)
+          ctx.save();
+          ctx.translate(postX, postY);
+          const openAng = side > 0 ? 0 : Math.PI;
+          const closedAng = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+          ctx.rotate(openAng + (closedAng - openAng) * closed);
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 0.45;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(armLen, 0);
+          ctx.stroke();
+          ctx.strokeStyle = '#0f172a';
+          ctx.setLineDash([0.85, 0.85]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+
+          // Alternating Flashing Red Crossing Siren Beacon
+          if (rc.flashing) {
+            const on = side > 0 ? flashA : !flashA;
+            if (on) {
+              const grad = ctx.createRadialGradient(postX, postY, 0.3, postX, postY, 5.2);
+              grad.addColorStop(0, 'rgba(239, 68, 68, 0.88)');
+              grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+              ctx.fillStyle = grad;
+              ctx.beginPath();
+              ctx.arc(postX, postY, 5.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = on ? '#ff2d20' : '#7f1d1d';
+            ctx.beginPath();
+            ctx.arc(postX, postY, 0.55, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 2. Iconic Indonesian KRL Commuter Line Merah-Putih (4-Car Articulated Train)
+    if (sim.trains && sim.trains.length > 0) {
+      ctx.save();
+      for (const train of sim.trains) {
+        const track = sim.railTracks[train.trackIdx];
+        if (!track || !track.lut) continue;
+        const stepS = train.carLen + train.carGap;
+        for (let c = 0; c < train.carCount; c++) {
+          const carS = train.s - train.dir * (c * stepS + train.carLen * 0.5);
+          if (carS < -8 || carS > track.lut.length + 8) continue;
+          const pose = sampleLUT(track.lut, Math.max(0, Math.min(track.lut.length, carS)));
+          if (pose.x < bounds.minX - pad || pose.x > bounds.maxX + pad || pose.y < bounds.minY - pad || pose.y > bounds.maxY + pad) {
+            continue;
+          }
+          const heading = train.dir === 1 ? pose.angle : pose.angle + Math.PI;
+          const isHead = c === 0;
+          const isTail = c === train.carCount - 1;
+          const L = train.carLen;
+          const W = 3.1;
+
+          ctx.save();
+          ctx.translate(pose.x, pose.y);
+          ctx.rotate(heading);
+
+          // Headlight beam on lead car
+          if (isHead && (isLit || true)) {
+            ctx.fillStyle = isLit ? 'rgba(255, 250, 210, 0.42)' : 'rgba(255, 250, 210, 0.16)';
+            ctx.beginPath();
+            ctx.moveTo(L * 0.5, -W * 0.3);
+            ctx.lineTo(L * 0.5 + (isLit ? 18 : 9), -W * 1.15);
+            ctx.lineTo(L * 0.5 + (isLit ? 18 : 9), W * 1.15);
+            ctx.lineTo(L * 0.5, W * 0.3);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Train ground shadow
+          ctx.fillStyle = 'rgba(10, 18, 22, 0.34)';
+          this._roundRect(ctx, -L * 0.5 + 0.6, -W * 0.5 + 0.8, L, W, 0.65);
+          ctx.fill();
+
+          // Metallic silver-white KRL body
+          ctx.fillStyle = '#e2e8f0';
+          this._roundRect(ctx, -L * 0.5, -W * 0.5, L, W, 0.65);
+          ctx.fill();
+
+          // Signature KAI Commuter Crimson-Red side stripes!
+          ctx.fillStyle = '#dc2626';
+          ctx.fillRect(-L * 0.48, -W * 0.5, L * 0.96, 0.52);
+          ctx.fillRect(-L * 0.48, W * 0.5 - 0.52, L * 0.96, 0.52);
+
+          // Yellow-red safety front cab on lead & tail cars
+          if (isHead) {
+            ctx.fillStyle = '#dc2626';
+            this._roundRect(ctx, L * 0.32, -W * 0.48, L * 0.18, W * 0.96, 0.45);
+            ctx.fill();
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(L * 0.42, -W * 0.36, 0.55, W * 0.72);
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(L * 0.31, -W * 0.36, 0.85, W * 0.72);
+          } else if (isTail) {
+            ctx.fillStyle = '#dc2626';
+            this._roundRect(ctx, -L * 0.5, -W * 0.48, L * 0.16, W * 0.96, 0.45);
+            ctx.fill();
+          }
+
+          // Rooftop AC units
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(-L * 0.25, -W * 0.24, 3.2, W * 0.48);
+          ctx.fillRect(L * 0.06, -W * 0.24, 3.2, W * 0.48);
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Fase C: Indonesian Street Atmosphere — PKL Gerobak Bakso/Kopi (Daytime) & Warung Tenda Pecel Lele/Angkringan (Dusk/Night)
+   * Deterministically placed on the sidewalk apron near built Commercial & Residential buildings (never on roofs!).
+   */
+  _drawIndonesianStreetAtmosphere(ctx, zoneManager, roadGraph, camera, simTime = 0) {
+    if (!zoneManager || !roadGraph || camera.zoom < 0.48) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 20;
+    const isNightish = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
+
+    ctx.save();
+    for (const z of zoneManager.zones.values()) {
+      if (z.kind !== 'building' || z.hasRoadAccess === false) continue;
+      if (z.type !== 'commercial' && z.type !== 'residential') continue;
+      if (!z.driveway || !z.driveway.roadX) continue;
+      // Deterministically populate ~45% of commercial & ~25% of residential front sidewalk corners
+      const seed = z.seed || 0.5;
+      if (z.type === 'commercial' && seed > 0.48) continue;
+      if (z.type === 'residential' && seed > 0.26) continue;
+
+      const fx = z.driveway.roadX;
+      const fy = z.driveway.roadY;
+      if (fx < bounds.minX - pad || fx > bounds.maxX + pad || fy < bounds.minY - pad || fy > bounds.maxY + pad) {
+        continue;
+      }
+      const ang = z.angle || 0;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      // Place neatly along the sidewalk beside the driveway (outside the building roof!)
+      const sideShift = (seed > 0.18 ? 1 : -1) * Math.min(6.2, (z.width || 18) * 0.28);
+      const px = fx + cosA * sideShift;
+      const py = fy + sinA * sideShift;
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(ang);
+
+      if (isNightish) {
+        // Warung Tenda Pecel Lele / Angkringan Malam with warm lantern glow pool!
+        const glowR = this._timeOfDay === 'night' ? 7.8 : 5.4;
+        const grad = ctx.createRadialGradient(0, 0, 0.4, 0, 0, glowR);
+        grad.addColorStop(0, this._timeOfDay === 'night' ? 'rgba(255, 200, 90, 0.48)' : 'rgba(255, 210, 110, 0.26)');
+        grad.addColorStop(1, 'rgba(255, 200, 90, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Iconic blue or orange tarpaulin tent roof
+        ctx.fillStyle = seed < 0.22 ? '#f97316' : '#2563eb';
+        this._roundRect(ctx, -2.2, -1.3, 4.4, 2.6, 0.4);
+        ctx.fill();
+        ctx.strokeStyle = '#fef3c7';
+        ctx.lineWidth = 0.22;
+        ctx.stroke();
+        // Warm glowing bulb spot in center
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.32, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Daytime PKL Gerobak Bakso / Kopi Keliling with colorful umbrella!
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.beginPath();
+        ctx.arc(0.25, 0.3, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        // Cart body
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(-1.1, -0.65, 2.2, 1.3);
+        // Colorful striped PKL umbrella
+        ctx.fillStyle = seed < 0.2 ? '#ef4444' : '#eab308';
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /**
    * Render Animated 2D Indonesian Citizens / Pedestrians spawned from built Residential zones.
    * Lightweight, viewport-culled, and visible when zoomed in (>= 0.42) for 60 FPS performance!
    */
@@ -4146,12 +4454,16 @@ export class GameRenderer {
         continue;
       }
 
-      if (jInfo.isSignalized && elevation >= 0) {
+      const wantYellowBox =
+        jInfo.node.showYellowBox !== undefined ? Boolean(jInfo.node.showYellowBox) : jInfo.isSignalized;
+      if (wantYellowBox && elevation >= 0) {
         this._drawYellowBoxJunction(ctx, jInfo.node, jInfo.arms, jInfo.maxCarriage);
       }
 
-      for (const arm of jInfo.arms) {
-        this._drawZebraAtNode(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 1.8, jInfo.isSignalized);
+      if (jInfo.node.showZebraCross !== false) {
+        for (const arm of jInfo.arms) {
+          this._drawZebraAtNode(ctx, roadGraph, arm.seg, jInfo.node, arm.setback + 1.8, jInfo.isSignalized);
+        }
       }
     }
 

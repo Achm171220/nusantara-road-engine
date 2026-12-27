@@ -219,6 +219,9 @@ const el = {
   manualPhaseRow: document.getElementById('manual-phase-row'),
   manualPhaseChips: document.getElementById('manual-phase-chips'),
   btnNextPhase: document.getElementById('btn-next-phase'),
+  propNodeSignalToggle: document.getElementById('prop-node-signal-toggle'),
+  propNodeYellowBox: document.getElementById('prop-node-yellowbox'),
+  propNodeZebra: document.getElementById('prop-node-zebra'),
   propNodeLtor: document.getElementById('prop-node-ltor'),
   propNodeTurns: document.getElementById('prop-node-turns'),
   propNodeElev: document.getElementById('prop-node-elev'),
@@ -241,6 +244,7 @@ function showToast(msg, ms = 2200) {
 function rebuildLaneGraph() {
   laneGraph.rebuild(roadGraph);
   sim.syncWithLaneGraph();
+  sim.rebuildRailCrossings();
   zoneManager.syncWithRoads(roadGraph, currentTerrain);
   updateHistoryButtons();
 }
@@ -665,6 +669,7 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   updateSplash(95, 'Membangun kontur medan & vegetasi Nusantara...');
 
   currentTerrain = terrain;
+  sim.setTerrain(terrain);
   renderer.invalidateTerrain();
   camera.setWorldSize(terrain.size, terrain.size);
 
@@ -1218,6 +1223,34 @@ function initGameUI() {
       showToast(uiState.parallelMode ? 'Mode Jalan Kembar / Paralel ×2 aktif' : 'Mode Jalan Tunggal');
     });
   }
+  if (el.propNodeSignalToggle) {
+    el.propNodeSignalToggle.addEventListener('change', () => {
+      const node = roadGraph.nodes.get(uiState.selectedNodeId);
+      if (!node) return;
+      node.signalMode = el.propNodeSignalToggle.checked ? 'auto' : 'priority';
+      node.pendingPhase = null;
+      node.signalTimer = 0;
+      if (node.signalMode !== 'auto') node.signalState = 'green';
+      syncPropsPanel();
+      showToast(el.propNodeSignalToggle.checked ? 'Lampu Lalu Lintas diaktifkan' : 'Lampu Lalu Lintas dinonaktifkan (Prioritas Bebas)');
+    });
+  }
+  if (el.propNodeYellowBox) {
+    el.propNodeYellowBox.addEventListener('change', () => {
+      const node = roadGraph.nodes.get(uiState.selectedNodeId);
+      if (!node) return;
+      node.showYellowBox = el.propNodeYellowBox.checked;
+      showToast(node.showYellowBox ? 'Yellow Box diaktifkan' : 'Yellow Box disembunyikan');
+    });
+  }
+  if (el.propNodeZebra) {
+    el.propNodeZebra.addEventListener('change', () => {
+      const node = roadGraph.nodes.get(uiState.selectedNodeId);
+      if (!node) return;
+      node.showZebraCross = el.propNodeZebra.checked;
+      showToast(node.showZebraCross ? 'Zebra Cross diaktifkan' : 'Zebra Cross disembunyikan');
+    });
+  }
   if (el.propNodeLtor) {
     el.propNodeLtor.addEventListener('change', () => {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
@@ -1476,6 +1509,15 @@ function syncPropsPanel() {
       });
     }
 
+    if (el.propNodeSignalToggle) {
+      el.propNodeSignalToggle.checked = mode !== 'priority';
+    }
+    if (el.propNodeYellowBox) {
+      el.propNodeYellowBox.checked = node.showYellowBox !== undefined ? Boolean(node.showYellowBox) : mode !== 'priority';
+    }
+    if (el.propNodeZebra) {
+      el.propNodeZebra.checked = node.showZebraCross !== false;
+    }
     if (el.propNodeLtor) {
       el.propNodeLtor.checked = node.leftTurnOnRed !== false;
     }
