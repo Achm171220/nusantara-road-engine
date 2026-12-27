@@ -2735,7 +2735,7 @@ export class GameRenderer {
     const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
     const flashA = Math.floor((sim.time || 0) * 5.0) % 2 === 0;
 
-    // 1. Level Crossing Planks, Automated Yellow-Black Barrier Arms & Flashing Red Beacons
+    // 1. Authentic Indonesian Railway Level Crossing (Marka X KA, Garis Henti, Palang Naik-Turun Merah-Putih & Lampu Kedip Ganda)
     if (sim.railCrossings && sim.railCrossings.length > 0) {
       ctx.save();
       for (const rc of sim.railCrossings) {
@@ -2743,63 +2743,176 @@ export class GameRenderer {
           continue;
         }
         const halfP = Math.max(4.5, rc.roadHalfP || 6.5);
+        const halfC = Math.max(3.4, halfP - 0.8);
         ctx.save();
         ctx.translate(rc.x, rc.y);
         ctx.rotate(rc.roadAngle || 0);
 
-        // Timber/concrete crossing deck planks across road
-        ctx.fillStyle = 'rgba(71, 85, 105, 0.55)';
-        ctx.fillRect(-2.4, -halfP, 4.8, halfP * 2);
+        // 1a. Concrete/timber level crossing deck planks with yellow-black hazard borders
+        ctx.fillStyle = 'rgba(71, 85, 105, 0.62)';
+        ctx.fillRect(-2.5, -halfP, 5.0, halfP * 2);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 0.34;
+        ctx.setLineDash([0.9, 0.9]);
+        ctx.beginPath();
+        ctx.moveTo(-2.55, -halfC);
+        ctx.lineTo(-2.55, halfC);
+        ctx.moveTo(2.55, -halfC);
+        ctx.lineTo(2.55, halfC);
+        ctx.stroke();
+        ctx.setLineDash([]);
 
-        // Draw automated barrier gates on BOTH sides of the railway track
-        const closed = rc.gateClosed || 0;
-        const armLen = Math.min(halfP * 1.15, 8.5);
+        // 1b. Authentic Indonesian Railway Crossing Asphalt Markings (Garis Henti + Marka X KA) on BOTH approaches
         for (const side of [-1, 1]) {
-          const postX = side * 4.2;
-          const postY = side * (halfP + 1.1);
-          // Yellow-black barrier base post
-          ctx.fillStyle = '#1e293b';
+          // Solid white Stop Line (Garis Henti) before barrier gate
+          const stopX = side * 5.2;
+          ctx.strokeStyle = 'rgba(248, 250, 248, 0.94)';
+          ctx.lineWidth = 0.52;
           ctx.beginPath();
-          ctx.arc(postX, postY, 0.72, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#facc15';
-          ctx.lineWidth = 0.24;
+          ctx.moveTo(stopX, -halfC + 0.25);
+          ctx.lineTo(stopX, halfC - 0.25);
           ctx.stroke();
 
-          // Animated striped barrier arm: swings from parallel-to-road (open) to across-road (closed)
-          ctx.save();
-          ctx.translate(postX, postY);
-          const openAng = side > 0 ? 0 : Math.PI;
-          const closedAng = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
-          ctx.rotate(openAng + (closedAng - openAng) * closed);
-          ctx.strokeStyle = '#facc15';
-          ctx.lineWidth = 0.45;
+          // Large white "X" + "KA" asphalt warning marking ~10.8m before crossing
+          const markX = side * 10.6;
+          const xHalfW = Math.min(2.3, halfC * 0.56);
+          const xHalfL = 2.1;
+          ctx.strokeStyle = 'rgba(248, 250, 248, 0.84)';
+          ctx.lineWidth = 0.44;
           ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(armLen, 0);
+          ctx.moveTo(markX - xHalfL, -xHalfW);
+          ctx.lineTo(markX + xHalfL, xHalfW);
+          ctx.moveTo(markX - xHalfL, xHalfW);
+          ctx.lineTo(markX + xHalfL, -xHalfW);
           ctx.stroke();
-          ctx.strokeStyle = '#0f172a';
-          ctx.setLineDash([0.85, 0.85]);
+
+          // "K" and "A" flanking the X (standard Indonesian Dishub/KAI pavement marking!)
+          ctx.save();
+          ctx.translate(markX, 0);
+          ctx.rotate(side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+          ctx.fillStyle = 'rgba(248, 250, 248, 0.86)';
+          ctx.font = '800 1.85px "Plus Jakarta Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('K', -xHalfW * 0.72, 0);
+          ctx.fillText('A', xHalfW * 0.72, 0);
+          ctx.restore();
+        }
+
+        // 1c. Indonesian Vertical Boom Gates (Palang Naik-Turun Merah-Putih) + Twin Flashing Red Lights + Rambu Silang X
+        const closed = rc.gateClosed || 0;
+        // Vertical pitch angle: 0 = nearly upright (open), PI/2 = fully lowered across road (closed)
+        const pitchRad = 0.14 + closed * (Math.PI * 0.5 - 0.14);
+        const fullArmLen = Math.min(halfP * 1.45, halfP + 2.4);
+        const projArmLen = fullArmLen * Math.sin(pitchRad); // Top-down foreshortening as boom rises/lowers!
+        const liftHeight = fullArmLen * Math.cos(pitchRad); // Height above asphalt -> casts realistic shadow!
+
+        for (const side of [-1, 1]) {
+          const postX = side * 4.1;
+          const postY = side * (halfP + 1.15);
+          const acrossDir = -side; // Boom extends from sidewalk post across the road (-y or +y)
+
+          // Dynamic ground shadow of the rising/lowering boom arm
+          ctx.save();
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.30)';
+          ctx.lineWidth = 0.56;
+          ctx.beginPath();
+          ctx.moveTo(postX + 0.25, postY + 0.25);
+          ctx.lineTo(
+            postX + 0.25 + liftHeight * 0.16,
+            postY + acrossDir * projArmLen + 0.25 + liftHeight * 0.14
+          );
           ctx.stroke();
-          ctx.setLineDash([]);
           ctx.restore();
 
-          // Alternating Flashing Red Crossing Siren Beacon
-          if (rc.flashing) {
-            const on = side > 0 ? flashA : !flashA;
-            if (on) {
-              const grad = ctx.createRadialGradient(postX, postY, 0.3, postX, postY, 5.2);
-              grad.addColorStop(0, 'rgba(239, 68, 68, 0.88)');
+          // Yellow-black KAI motor housing box at base of boom post
+          ctx.fillStyle = '#facc15';
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 0.22;
+          ctx.fillRect(postX - 0.8, postY - 0.8, 1.6, 1.6);
+          ctx.strokeRect(postX - 0.8, postY - 0.8, 1.6, 1.6);
+
+          // Boom gate arm extending vertically down across the road (iconic Indonesian Merah-Putih stripes!)
+          ctx.save();
+          ctx.translate(postX, postY);
+          // Counterweight stub behind pivot
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 0.62;
+          ctx.beginPath();
+          ctx.moveTo(0, -acrossDir * 0.9);
+          ctx.lineTo(0, 0);
+          ctx.stroke();
+
+          // Main red-and-white striped boom arm (foreshortened cleanly as it raises/lowers!)
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 0.56;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, acrossDir * projArmLen);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#dc2626';
+          ctx.lineWidth = 0.56;
+          ctx.setLineDash([0.95, 0.95]);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, acrossDir * projArmLen);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Mid-boom blinking red warning LED when closing/closed
+          if (rc.flashing && projArmLen > 2.2) {
+            const ledY = acrossDir * (projArmLen * 0.58);
+            ctx.fillStyle = flashA ? '#ff2d20' : '#7f1d1d';
+            ctx.beginPath();
+            ctx.arc(0, ledY, 0.34, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          // St. Andrew's Cross (Rambu Silang Datar Merah-Putih KAI) mounted beside post
+          const signX = postX + side * 1.15;
+          const signY = postY;
+          ctx.save();
+          ctx.translate(signX, signY);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 0.44;
+          ctx.beginPath();
+          ctx.moveTo(-0.75, -0.75);
+          ctx.lineTo(0.75, 0.75);
+          ctx.moveTo(-0.75, 0.75);
+          ctx.lineTo(0.75, -0.75);
+          ctx.stroke();
+          ctx.strokeStyle = '#dc2626';
+          ctx.lineWidth = 0.22;
+          ctx.stroke();
+          ctx.restore();
+
+          // Twin Alternating Flashing Red Crossing Siren Lamps (Lampu Kedip Ganda KAI)
+          const lampBarX = postX - side * 0.15;
+          const lampA_Y = postY - 0.55;
+          const lampB_Y = postY + 0.55;
+          const aOn = rc.flashing && flashA;
+          const bOn = rc.flashing && !flashA;
+
+          for (const [ly, isOn] of [[lampA_Y, aOn], [lampB_Y, bOn]]) {
+            if (isOn) {
+              const grad = ctx.createRadialGradient(lampBarX, ly, 0.2, lampBarX, ly, 4.8);
+              grad.addColorStop(0, 'rgba(239, 68, 68, 0.92)');
               grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
               ctx.fillStyle = grad;
               ctx.beginPath();
-              ctx.arc(postX, postY, 5.2, 0, Math.PI * 2);
+              ctx.arc(lampBarX, ly, 4.8, 0, Math.PI * 2);
               ctx.fill();
             }
-            ctx.fillStyle = on ? '#ff2d20' : '#7f1d1d';
+            ctx.fillStyle = isOn ? '#ff2d20' : '#450a0a';
             ctx.beginPath();
-            ctx.arc(postX, postY, 0.55, 0, Math.PI * 2);
+            ctx.arc(lampBarX, ly, 0.42, 0, Math.PI * 2);
             ctx.fill();
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 0.14;
+            ctx.stroke();
           }
         }
         ctx.restore();
@@ -3614,9 +3727,84 @@ export class GameRenderer {
     ctx.closePath();
   }
 
-  _drawJunctionEdgeCurves(ctx, jInfo) {
+  _drawJunctionEdgeCurves(ctx, jInfo, roadGraph = null) {
     const { node, arms } = jInfo;
     ctx.save();
+
+    // Precision tangent-matched Cubic Bezier bell-mouth flare for Roundabout approach mouths!
+    if (jInfo.isRoundaboutNode && roadGraph) {
+      const rb = roadGraph.roundabouts.find((r) => r.id === node.roundaboutId);
+      if (rb) {
+        const rbSpec = computeRoundaboutSpec(rb);
+        const outerKerbColor = rbSpec.kerbStyle === 'concrete' ? '#b8c2be' : rbSpec.kerbStyle === 'garden' ? '#c6c2bc' : '#d8deda';
+        const baseTheta = worldToRoundaboutTheta(rbSpec, node.x, node.y);
+        const effR = Math.max(12, Math.hypot(
+          Math.cos(baseTheta) * (rbSpec.rx + rbSpec.halfC),
+          Math.sin(baseTheta) * (rbSpec.ry + rbSpec.halfC)
+        ));
+
+        for (const arm of arms) {
+          if (arm.isRoundabout) continue;
+          const halfGapRad = Math.min(0.48, (arm.halfC + 4.4) / effR);
+
+          // Determine which side of the approach (+norm vs -norm) corresponds to +theta vs -theta on the ring
+          const pPos = evalRoundaboutParam(rbSpec, baseTheta + halfGapRad, rbSpec.outerOffset);
+          const pNeg = evalRoundaboutParam(rbSpec, baseTheta - halfGapRad, rbSpec.outerOffset);
+          const appPos = {
+            x: node.x + arm.dir.x * arm.setback + arm.norm.x * arm.halfC,
+            y: node.y + arm.dir.y * arm.setback + arm.norm.y * arm.halfC,
+          };
+          const appNeg = {
+            x: node.x + arm.dir.x * arm.setback - arm.norm.x * arm.halfC,
+            y: node.y + arm.dir.y * arm.setback - arm.norm.y * arm.halfC,
+          };
+
+          // Match closest side pairs cleanly (works for any arm angle, 1-way or 2-way, circular or oval!)
+          const dDirect = Math.hypot(appPos.x - pPos.x, appPos.y - pPos.y) + Math.hypot(appNeg.x - pNeg.x, appNeg.y - pNeg.y);
+          const dCross = Math.hypot(appPos.x - pNeg.x, appPos.y - pNeg.y) + Math.hypot(appNeg.x - pPos.x, appNeg.y - pPos.y);
+          const pairs = dDirect <= dCross
+            ? [
+                { app: appPos, ring: pPos, thSign: 1, normSign: 1 },
+                { app: appNeg, ring: pNeg, thSign: -1, normSign: -1 },
+              ]
+            : [
+                { app: appPos, ring: pNeg, thSign: -1, normSign: 1 },
+                { app: appNeg, ring: pPos, thSign: 1, normSign: -1 },
+              ];
+
+          for (const pr of pairs) {
+            const drawSmoothFlare = (appPt, ringPt, strokeColor, lineW) => {
+              const chord = Math.hypot(ringPt.x - appPt.x, ringPt.y - appPt.y);
+              const hLen = Math.min(chord * 0.44, 6.2);
+              // Approach tangent points inward toward roundabout (-arm.dir)
+              const c1 = { x: appPt.x - arm.dir.x * hLen, y: appPt.y - arm.dir.y * hLen };
+              // Ring tangent points back toward mouth (-thSign * ring.t)
+              const c2 = { x: ringPt.x - pr.thSign * ringPt.tx * hLen, y: ringPt.y - pr.thSign * ringPt.ty * hLen };
+              ctx.beginPath();
+              ctx.moveTo(appPt.x, appPt.y);
+              ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, ringPt.x, ringPt.y);
+              ctx.strokeStyle = strokeColor;
+              ctx.lineWidth = lineW;
+              ctx.stroke();
+            };
+
+            // 1. Outer kerb rim flare
+            const ringKerb = evalRoundaboutParam(rbSpec, baseTheta + pr.thSign * halfGapRad, rbSpec.kerbOuterOffset);
+            const appKerb = {
+              x: node.x + arm.dir.x * arm.setback + arm.norm.x * (arm.halfP + 0.15) * pr.normSign,
+              y: node.y + arm.dir.y * arm.setback + arm.norm.y * (arm.halfP + 0.15) * pr.normSign,
+            };
+            drawSmoothFlare(appKerb, ringKerb, outerKerbColor, 0.62);
+
+            // 2. Crisp white road outer edge flare (joins seamlessly with _drawJakartaRoundaboutMarkings!)
+            drawSmoothFlare(pr.app, pr.ring, 'rgba(244, 247, 245, 0.92)', 0.36);
+          }
+        }
+        ctx.restore();
+        return;
+      }
+    }
+
     ctx.strokeStyle = 'rgba(236, 240, 237, 0.90)';
     ctx.lineWidth = 0.35;
     for (let i = 0; i < arms.length; i++) {
@@ -4554,7 +4742,7 @@ export class GameRenderer {
     for (const jInfo of junctions) {
       if (jInfo.isSlipJunction) continue;
       // Crisp curved white outer edge lines seamlessly connecting approach edges around every corner
-      this._drawJunctionEdgeCurves(ctx, jInfo);
+      this._drawJunctionEdgeCurves(ctx, jInfo, roadGraph);
 
       if (jInfo.isRoundaboutNode) {
         // Jakarta-style dotted lane-guiding arcs smoothly stitching approach lanes into 1/2/3-lane ring
@@ -5071,8 +5259,8 @@ export class GameRenderer {
           Math.cos(a.theta) * (spec.rx + spec.halfC),
           Math.sin(a.theta) * (spec.ry + spec.halfC)
         ));
-        // Exact angular half-span matching the approach carriageway + smooth flare fillet
-        const halfGapRad = Math.min(0.46, (armSpec.carriagewayW * 0.5 + 2.8) / effR);
+        // Exact angular half-span matching _drawJunctionEdgeCurves Cubic Bezier bell-mouth flare endpoints!
+        const halfGapRad = Math.min(0.48, (armSpec.carriagewayW * 0.5 + 4.4) / effR);
         armMouths.push({ theta: a.theta, halfGapRad });
       }
       const outerIntervals = computeRoundaboutOuterArcIntervals(spec, armMouths);

@@ -163,9 +163,9 @@ export function computeJunctionArmSetbacks(roadGraph, node, connected) {
     }
     for (const a of arms) {
       if (a.isRoundabout) {
-        a.setback = Math.min(Math.max(6.8, maxApproachHalfC * 0.92 + 3.2), a.segLen * 0.42);
+        a.setback = Math.min(Math.max(8.4, maxApproachHalfC + 4.6), a.segLen * 0.44);
       } else {
-        a.setback = Math.min(rbHalfP + 3.0 + Math.min(6.2, a.halfC * 0.36), a.segLen * 0.40);
+        a.setback = Math.min(rbHalfP + 4.4 + Math.min(6.8, a.halfC * 0.44), a.segLen * 0.42);
       }
     }
   } else if (isSlipJunction) {

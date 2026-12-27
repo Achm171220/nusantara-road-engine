@@ -666,29 +666,38 @@ export class TrafficSimulation {
             }
           }
 
-          // 2. Roundabout ENTRY yield: yield smoothly to circulating ring vehicles & active merges at this node
+          // 2. Roundabout ENTRY yield: lane-aware priority yield with natural Indonesian zipper-merge patience
           if (!boxConflict && v.nextConnector.isRoundaboutEntry) {
+            const targetRbLane = this.laneGraph.lanes.get(v.nextConnector.toLaneId);
+            const targetPos = targetRbLane ? targetRbLane.lanePos : 0;
+            // Patience factor: after waiting >1.5s, drivers smoothly accept tighter gaps so queues never stall!
+            const patience = clamp((v.waitTime - 1.2) / 2.5, 0, 1);
+            const yieldDist = 12.0 - patience * 6.0; // 12m -> 6m
             const incomingAtNode = this.laneGraph.nodeIncoming.get(lane.toNode) || [];
             for (const incL of incomingAtNode) {
               if (!incL.isRoundabout) continue;
+              // Only yield to circulating vehicles in the EXACT target lane (or adjacent if very close)
+              const laneDiff = Math.abs((incL.lanePos || 0) - targetPos);
+              if (laneDiff > 1) continue;
+              const laneYieldDist = laneDiff === 0 ? yieldDist : yieldDist * 0.45;
               const incArr = laneMap.get(incL.id);
               if (incArr && incArr.length > 0) {
                 const closestRbVeh = incArr[incArr.length - 1];
-                if (incL.lut.length - closestRbVeh.s < 20) {
+                if (incL.lut.length - closestRbVeh.s < laneYieldDist && closestRbVeh.speed > 0.6) {
                   boxConflict = true;
                   break;
                 }
               }
             }
-            // Also check vehicles already inside any connector at this roundabout node
-            if (!boxConflict) {
+            // Also check vehicles already inside the exact same target entry connector at this node
+            if (!boxConflict && patience < 0.85) {
               const nodeDemand = demandByNode.get(lane.toNode);
               if (nodeDemand && nodeDemand.boxOccupied) {
-                const nearbyNode = this.spatialGrid.queryRadius(v.x, v.y, 18);
+                const nearbyNode = this.spatialGrid.queryRadius(v.x, v.y, 12);
                 for (let k = 0; k < nearbyNode.length; k++) {
                   const o = nearbyNode[k];
                   if (o === v || o.dead || !o.lane || !o.lane.isConnector) continue;
-                  if (o.lane.nodeId === lane.toNode && o.lane.toLaneId === v.nextConnector.toLaneId) {
+                  if (o.lane.nodeId === lane.toNode && o.lane.toLaneId === v.nextConnector.toLaneId && o.s < o.lane.lut.length * 0.55) {
                     boxConflict = true;
                     break;
                   }
@@ -732,10 +741,13 @@ export class TrafficSimulation {
               const outArr = laneMap.get(outLane.id);
               const mergeS = v.nextConnector.toStartS || 0;
               if (outArr && outArr.length > 0) {
+                const rbPatience = v.nextConnector.isRoundaboutMerge ? clamp((v.waitTime - 1.5) / 2.5, 0, 1) : 0;
                 for (let k = 0; k < outArr.length; k++) {
                   const o = outArr[k];
-                  const clearBack = o.spec.length * 0.5 + spec.length * 0.5 + 4.0;
-                  const clearFwd = o.spec.length * 0.5 + spec.length * 0.5 + 5.5;
+                  const extraBack = v.nextConnector.isRoundaboutMerge ? (2.2 - rbPatience * 1.1) : 4.0;
+                  const extraFwd = v.nextConnector.isRoundaboutMerge ? (2.8 - rbPatience * 1.2) : 5.5;
+                  const clearBack = o.spec.length * 0.5 + spec.length * 0.5 + extraBack;
+                  const clearFwd = o.spec.length * 0.5 + spec.length * 0.5 + extraFwd;
                   if (v.nextConnector.isRoundaboutMerge || (isSlipConn && !v.nextConnector.isSlipDiverge)) {
                     if (o.s >= mergeS - clearBack && o.s <= mergeS + clearFwd) {
                       exitBlocked = true;

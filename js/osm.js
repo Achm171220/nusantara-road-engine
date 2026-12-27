@@ -753,25 +753,25 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
           const w = rawRailWays[j].points;
           const ws = w[0];
           const we = w[w.length - 1];
-          if (Math.hypot(tail.x - ws.x, tail.y - ws.y) < 12) {
+          if (Math.hypot(tail.x - ws.x, tail.y - ws.y) < 28) {
             chain = chain.concat(w.slice(1));
             used[j] = true;
             extended = true;
             break;
           }
-          if (Math.hypot(tail.x - we.x, tail.y - we.y) < 12) {
+          if (Math.hypot(tail.x - we.x, tail.y - we.y) < 28) {
             chain = chain.concat([...w].reverse().slice(1));
             used[j] = true;
             extended = true;
             break;
           }
-          if (Math.hypot(head.x - we.x, head.y - we.y) < 12) {
+          if (Math.hypot(head.x - we.x, head.y - we.y) < 28) {
             chain = w.slice(0, -1).concat(chain);
             used[j] = true;
             extended = true;
             break;
           }
-          if (Math.hypot(head.x - ws.x, head.y - ws.y) < 12) {
+          if (Math.hypot(head.x - ws.x, head.y - ws.y) < 28) {
             chain = [...w].reverse().slice(0, -1).concat(chain);
             used[j] = true;
             extended = true;
@@ -779,12 +779,12 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
           }
         }
       }
-      // Compute total length & skip tiny isolated fragments (< 65m)
+      // Compute total length & skip tiny isolated fragments (< 35m)
       let len = 0;
       for (let k = 1; k < chain.length; k++) {
         len += Math.hypot(chain[k].x - chain[k - 1].x, chain[k].y - chain[k - 1].y);
       }
-      if (len >= 65) {
+      if (len >= 35) {
         stitched.push({ points: smoothPolyline(chain, 1), name: trackName, length: len });
       }
     }
@@ -797,7 +797,12 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
         ex.points.some((ep) => Math.hypot(ep.x - mid.x, ep.y - mid.y) < 14)
       );
       if (!isParallelDup) {
-        terrain.railways.push(tr);
+        const fullPts = extendTrackToBoundary(tr.points, terrain);
+        let fullLen = 0;
+        for (let k = 1; k < fullPts.length; k++) {
+          fullLen += Math.hypot(fullPts[k].x - fullPts[k - 1].x, fullPts[k].y - fullPts[k - 1].y);
+        }
+        terrain.railways.push({ points: fullPts, name: tr.name, length: fullLen });
       }
     }
   }
@@ -812,6 +817,79 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
   }
 
   return terrain;
+}
+
+/**
+ * Extend both ends of a railway polyline smoothly along its end tangents until it reaches
+ * the region's outer boundary polygon, preventing abrupt mid-map cutoffs on wide areas.
+ */
+function extendTrackToBoundary(points, terrain) {
+  if (!points || points.length < 2 || !terrain) return points;
+  const pts = points.map((p) => ({ x: p.x, y: p.y }));
+  const step = 18;
+  const maxSteps = Math.ceil((terrain.size || 3400) / step) + 6;
+
+  // Extend start backward if still inside region boundary
+  if (isPointInBoundary(pts[0].x, pts[0].y, terrain)) {
+    const refIdx = Math.min(pts.length - 1, 3);
+    const dx = pts[0].x - pts[refIdx].x;
+    const dy = pts[0].y - pts[refIdx].y;
+    const dLen = Math.hypot(dx, dy) || 1;
+    const ux = dx / dLen;
+    const uy = dy / dLen;
+    let cx = pts[0].x;
+    let cy = pts[0].y;
+    for (let s = 0; s < maxSteps; s++) {
+      const nx = cx + ux * step;
+      const ny = cy + uy * step;
+      if (!isPointInBoundary(nx, ny, terrain)) {
+        // Binary refine to land cleanly on the boundary edge
+        let lo = 0, hi = 1;
+        for (let b = 0; b < 5; b++) {
+          const mid = (lo + hi) * 0.5;
+          if (isPointInBoundary(cx + ux * step * mid, cy + uy * step * mid, terrain)) lo = mid;
+          else hi = mid;
+        }
+        pts.unshift({ x: cx + ux * step * lo, y: cy + uy * step * lo });
+        break;
+      }
+      pts.unshift({ x: nx, y: ny });
+      cx = nx;
+      cy = ny;
+    }
+  }
+
+  // Extend tail forward if still inside region boundary
+  const last = pts.length - 1;
+  if (isPointInBoundary(pts[last].x, pts[last].y, terrain)) {
+    const refIdx = Math.max(0, last - 3);
+    const dx = pts[last].x - pts[refIdx].x;
+    const dy = pts[last].y - pts[refIdx].y;
+    const dLen = Math.hypot(dx, dy) || 1;
+    const ux = dx / dLen;
+    const uy = dy / dLen;
+    let cx = pts[last].x;
+    let cy = pts[last].y;
+    for (let s = 0; s < maxSteps; s++) {
+      const nx = cx + ux * step;
+      const ny = cy + uy * step;
+      if (!isPointInBoundary(nx, ny, terrain)) {
+        let lo = 0, hi = 1;
+        for (let b = 0; b < 5; b++) {
+          const mid = (lo + hi) * 0.5;
+          if (isPointInBoundary(cx + ux * step * mid, cy + uy * step * mid, terrain)) lo = mid;
+          else hi = mid;
+        }
+        pts.push({ x: cx + ux * step * lo, y: cy + uy * step * lo });
+        break;
+      }
+      pts.push({ x: nx, y: ny });
+      cx = nx;
+      cy = ny;
+    }
+  }
+
+  return pts;
 }
 
 /**
@@ -961,12 +1039,13 @@ export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFro
         }
       }
       if (clipped.length >= 2) {
+        const fullPts = extendTrackToBoundary(smoothPolyline(clipped, 1), terrain);
         let len = 0;
-        for (let k = 1; k < clipped.length; k++) {
-          len += Math.hypot(clipped[k].x - clipped[k - 1].x, clipped[k].y - clipped[k - 1].y);
+        for (let k = 1; k < fullPts.length; k++) {
+          len += Math.hypot(fullPts[k].x - fullPts[k - 1].x, fullPts[k].y - fullPts[k - 1].y);
         }
         if (len >= 35) {
-          terrain.railways.push({ points: smoothPolyline(clipped, 1), name: cor.name, length: len });
+          terrain.railways.push({ points: fullPts, name: cor.name, length: len });
         }
       }
     }
