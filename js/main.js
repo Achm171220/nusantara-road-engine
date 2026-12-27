@@ -707,6 +707,9 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   isInGame = true;
   syncPropsPanel();
   updateBuildHint();
+  if (terrain.railways && terrain.railways.length > 0) {
+    showToast(`🚂 ${terrain.railways.length} jalur rel kereta asli dimuat — jalan sebidang otomatis berpalang KRL`, 3600);
+  }
 
   setTimeout(() => {
     el.regionOverlay.classList.add('hidden');
@@ -1231,6 +1234,7 @@ function initGameUI() {
       node.pendingPhase = null;
       node.signalTimer = 0;
       if (node.signalMode !== 'auto') node.signalState = 'green';
+      roadGraph.version++;
       syncPropsPanel();
       showToast(el.propNodeSignalToggle.checked ? 'Lampu Lalu Lintas diaktifkan' : 'Lampu Lalu Lintas dinonaktifkan (Prioritas Bebas)');
     });
@@ -1240,6 +1244,7 @@ function initGameUI() {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
       if (!node) return;
       node.showYellowBox = el.propNodeYellowBox.checked;
+      roadGraph.version++;
       showToast(node.showYellowBox ? 'Yellow Box diaktifkan' : 'Yellow Box disembunyikan');
     });
   }
@@ -1248,6 +1253,7 @@ function initGameUI() {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
       if (!node) return;
       node.showZebraCross = el.propNodeZebra.checked;
+      roadGraph.version++;
       showToast(node.showZebraCross ? 'Zebra Cross diaktifkan' : 'Zebra Cross disembunyikan');
     });
   }
@@ -1752,7 +1758,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       }
     }
 
-    const nodeHit = roadGraph.findNearestNode(wx, wy, Math.max(10, 14 / camera.zoom));
+    const nodeHit = roadGraph.findNearestNode(wx, wy, Math.max(16, 22 / camera.zoom));
     if (nodeHit) {
       uiState.selectedNodeId = nodeHit.id;
       uiState.selectedSegId = null;

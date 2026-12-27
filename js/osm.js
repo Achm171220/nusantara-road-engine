@@ -695,7 +695,18 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
     if (tags.railway && ['rail', 'light_rail', 'narrow_gauge'].includes(tags.railway)) {
       if (tags.tunnel === 'yes' || tags.covered === 'yes') continue;
       if (tags.service && ['yard', 'siding', 'spur', 'crossover'].includes(tags.service)) continue;
-      if (!pts.some((p) => isPointInBoundary(p.x, p.y, terrain))) continue;
+      let insideRegion = pts.some((p) => isPointInBoundary(p.x, p.y, terrain));
+      if (!insideRegion) {
+        for (let k = 0; k < pts.length - 1; k++) {
+          const mx = (pts[k].x + pts[k + 1].x) * 0.5;
+          const my = (pts[k].y + pts[k + 1].y) * 0.5;
+          if (isPointInBoundary(mx, my, terrain)) {
+            insideRegion = true;
+            break;
+          }
+        }
+      }
+      if (!insideRegion) continue;
       rawRailWays.push({ points: pts, name: tags.name || 'Rel KRL', kind: tags.railway });
       continue;
     }
@@ -807,7 +818,7 @@ function parseOverpassTerrain(osmData, region, proj, boundaryFromOSM) {
  * Generates realistic, road-free Indonesian geographic terrain clipped to the chosen region's
  * administrative boundary polygon when Overpass API is unreachable.
  */
-export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFromOSM = false) {
+export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFromOSM = false, useOfflineRailFallback = true) {
   let proj = projOrSize;
   if (typeof projOrSize === 'number') {
     const fallbackRings = (region.id && PRESET_BOUNDARY_FALLBACKS[region.id])
@@ -849,6 +860,7 @@ export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFro
     waterPolygons: [],
     wetlands: [],
     rivers: [],
+    railways: [],
     forests: [],
     orchards: [],
     farmlands: [],
@@ -881,6 +893,83 @@ export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFro
       if (isPointInBoundary(x, y, terrain)) return { x, y };
     }
     return { x: 0, y: 0 };
+  }
+
+  // Real geographic Indonesian KRL / KAI surface railway corridors (used ONLY if Overpass is unreachable)
+  if (useOfflineRailFallback) {
+    const REAL_ID_RAIL_CORRIDORS = [
+      {
+        name: 'KRL Commuter Line Bogor (Manggarai – Pasar Minggu – Lenteng Agung)',
+        coords: [
+          [-6.2099, 106.8502], [-6.2261, 106.8582], [-6.2428, 106.8594], [-6.2554, 106.8548],
+          [-6.2651, 106.8502], [-6.2845, 106.8442], [-6.3078, 106.8390], [-6.3309, 106.8350],
+          [-6.3484, 106.8330], [-6.3608, 106.8317], [-6.4046, 106.8172], [-6.5956, 106.7905],
+        ],
+      },
+      {
+        name: 'KRL Commuter Line Rangkasbitung (Palmerah – Kebayoran – Pondok Ranji)',
+        coords: [
+          [-6.2072, 106.7975], [-6.2248, 106.7876], [-6.2372, 106.7824], [-6.2528, 106.7685],
+          [-6.2682, 106.7534], [-6.2775, 106.7438], [-6.2925, 106.7254],
+        ],
+      },
+      {
+        name: 'KAI Lintas Bandung (Cimahi – Bandung – Kiaracondong)',
+        coords: [
+          [-6.8857, 107.5367], [-6.9125, 107.5842], [-6.9142, 107.6024],
+          [-6.9212, 107.6288], [-6.9250, 107.6464], [-6.9372, 107.6845],
+        ],
+      },
+      {
+        name: 'KAI Lintas Surabaya (Pasar Turi – Gubeng – Wonokromo)',
+        coords: [
+          [-7.2484, 112.7311], [-7.2653, 112.7520], [-7.2896, 112.7426], [-7.3059, 112.7376],
+        ],
+      },
+      {
+        name: 'KAI Lintas Yogyakarta (Tugu – Lempuyangan – Maguwo)',
+        coords: [
+          [-7.7892, 110.3350], [-7.7892, 110.3635], [-7.7904, 110.3755], [-7.7848, 110.4285],
+        ],
+      },
+      {
+        name: 'KAI Lintas Semarang (Poncol – Tawang)',
+        coords: [
+          [-6.9735, 110.3910], [-6.9728, 110.4144], [-6.9645, 110.4278], [-6.9625, 110.4550],
+        ],
+      },
+    ];
+    for (const cor of REAL_ID_RAIL_CORRIDORS) {
+      const localPts = cor.coords.map(([la, lo]) =>
+        latLonToLocal(la, lo, proj.centerLat, proj.centerLon, proj.geoScale)
+      );
+      // Clip corridor smoothly to points within or crossing the region boundary
+      const clipped = [];
+      for (let i = 0; i < localPts.length - 1; i++) {
+        const a = localPts[i];
+        const b = localPts[i + 1];
+        const segSteps = Math.max(4, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 28));
+        for (let s = 0; s <= segSteps; s++) {
+          const t = s / segSteps;
+          const px = a.x + (b.x - a.x) * t;
+          const py = a.y + (b.y - a.y) * t;
+          if (isPointInBoundary(px, py, terrain)) {
+            if (clipped.length === 0 || Math.hypot(px - clipped[clipped.length - 1].x, py - clipped[clipped.length - 1].y) > 4) {
+              clipped.push({ x: px, y: py });
+            }
+          }
+        }
+      }
+      if (clipped.length >= 2) {
+        let len = 0;
+        for (let k = 1; k < clipped.length; k++) {
+          len += Math.hypot(clipped[k].x - clipped[k - 1].x, clipped[k].y - clipped[k - 1].y);
+        }
+        if (len >= 35) {
+          terrain.railways.push({ points: smoothPolyline(clipped, 1), name: cor.name, length: len });
+        }
+      }
+    }
   }
 
   // Offline greenery only — NEVER invent fake rivers or situ!

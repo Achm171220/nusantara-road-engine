@@ -2657,6 +2657,7 @@ export class GameRenderer {
    */
   _drawRailways(ctx, terrain, camera) {
     if (!terrain || !Array.isArray(terrain.railways) || terrain.railways.length === 0) return;
+    const invZ = camera && camera.zoom ? Math.min(2.6, Math.max(1, 0.7 / camera.zoom)) : 1;
     ctx.save();
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'round';
@@ -2670,22 +2671,27 @@ export class GameRenderer {
         for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       };
 
-      // 1. Crushed stone ballast bed
+      // 1. Crushed granite ballast bed with subtle embankment shoulder
       traceTrack();
-      ctx.strokeStyle = '#9ca39c';
-      ctx.lineWidth = 4.6;
+      ctx.strokeStyle = 'rgba(87, 83, 78, 0.55)';
+      ctx.lineWidth = 6.8 * invZ;
+      ctx.stroke();
+
+      traceTrack();
+      ctx.strokeStyle = '#a8a29e';
+      ctx.lineWidth = 5.4 * invZ;
       ctx.stroke();
 
       // 2. Concrete/wooden railway sleepers (bantalan rel)
       traceTrack();
-      ctx.strokeStyle = '#57534e';
-      ctx.lineWidth = 3.2;
-      ctx.setLineDash([0.75, 1.45]);
+      ctx.strokeStyle = '#44403c';
+      ctx.lineWidth = 3.9 * invZ;
+      ctx.setLineDash([0.9 * invZ, 1.45 * invZ]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 3. Dual parallel metallic steel rails
-      const railGap = 0.95;
+      // 3. Dual parallel metallic steel rails (high-contrast dark steel + bright top edge)
+      const railGap = 1.05 * invZ;
       for (const side of [-1, 1]) {
         ctx.beginPath();
         for (let i = 0; i < pts.length; i++) {
@@ -2699,8 +2705,11 @@ export class GameRenderer {
           if (i === 0) ctx.moveTo(pts[i].x + nx, pts[i].y + ny);
           else ctx.lineTo(pts[i].x + nx, pts[i].y + ny);
         }
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 0.36;
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 0.72 * invZ;
+        ctx.stroke();
+        ctx.strokeStyle = '#f1f5f9';
+        ctx.lineWidth = 0.36 * invZ;
         ctx.stroke();
       }
     }

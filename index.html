@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=20261227c" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -740,6 +740,18 @@
           <span id="node-degree-val" class="mono-tag">4 ruas · 4 fase</span>
         </div>
         <div class="prop-row">
+          <span class="prop-label">Lampu Lalin</span>
+          <label class="toggle-chip"><input type="checkbox" id="prop-node-signal-toggle" checked /> Aktif</label>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Yellow Box</span>
+          <label class="toggle-chip"><input type="checkbox" id="prop-node-yellowbox" checked /> Aktif</label>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Zebra Cross</span>
+          <label class="toggle-chip"><input type="checkbox" id="prop-node-zebra" checked /> Aktif</label>
+        </div>
+        <div class="prop-row">
           <span class="prop-label">Mode Lampu</span>
           <div class="segmented" id="prop-signal-mode-group">
             <button type="button" class="seg-btn active" data-mode="auto">Otomatis</button>
@@ -761,18 +773,6 @@
             <button id="btn-next-phase" class="btn btn-secondary btn-sm" type="button">Putar Fase ↻</button>
           </div>
           <div id="manual-phase-chips" class="lane-quick-chips"></div>
-        </div>
-        <div class="prop-row">
-          <span class="prop-label">Lampu Lalin</span>
-          <label class="toggle-chip"><input type="checkbox" id="prop-node-signal-toggle" checked /> Aktif</label>
-        </div>
-        <div class="prop-row">
-          <span class="prop-label">Yellow Box</span>
-          <label class="toggle-chip"><input type="checkbox" id="prop-node-yellowbox" checked /> Aktif</label>
-        </div>
-        <div class="prop-row">
-          <span class="prop-label">Zebra Cross</span>
-          <label class="toggle-chip"><input type="checkbox" id="prop-node-zebra" checked /> Aktif</label>
         </div>
         <div class="prop-row">
           <span class="prop-label">Belok Kiri Jalan Terus</span>
@@ -819,6 +819,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=20261227c"></script>
 </body>
 </html>

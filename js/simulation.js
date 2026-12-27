@@ -59,13 +59,13 @@ export class TrafficSimulation {
       const rw = terrain.railways[i];
       if (!rw || !Array.isArray(rw.points) || rw.points.length < 2) continue;
       const lut = buildCurveLUT(rw.points);
-      if (lut.length < 65) continue;
+      if (lut.length < 35) continue;
       this.railTracks.push({
         id: `rail_${i}`,
         name: rw.name || 'Rel KRL',
         lut,
-        // Stagger initial train arrival (8s..22s) so players see periodic KRL trains naturally!
-        nextTrainTimer: 8 + (i * 7) % 15,
+        // Stagger initial train arrival (5s..12s) so players see periodic KRL trains naturally!
+        nextTrainTimer: 5 + (i * 4) % 8,
         nextDir: i % 2 === 0 ? 1 : -1,
       });
     }
