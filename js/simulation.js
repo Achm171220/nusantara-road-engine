@@ -265,6 +265,12 @@ export class TrafficSimulation {
       v.laneChangeCooldown = 2 + Math.random() * 3;
       v.waitTime = 0;
       v.dead = false;
+      v.busDwellTimer = 0;
+      v.servedBusStopId = null;
+      v.streetDwellTimer = 0;
+      v.servedOjolId = null;
+      v.servedTollId = null;
+      v.angkotNgetemDone = null;
 
       const pose = sampleLUT(lane.lut, v.s);
       v.x = pose.x;
@@ -338,6 +344,29 @@ export class TrafficSimulation {
     }
     for (const arr of laneMap.values()) {
       if (arr.length > 1) arr.sort((a, b) => a.s - b.s);
+    }
+
+    // Tick Gerbang Tol Otomatis (GTO) animated barrier arms & Polantas adaptive queue boost
+    const pakOgahByNode = new Map();
+    if (this.zoneManager && this.zoneManager.streetProps && this.zoneManager.streetProps.size > 0) {
+      for (const sp of this.zoneManager.streetProps.values()) {
+        if (sp.type === 'pakogah' && sp.nodeId) {
+          pakOgahByNode.set(sp.nodeId, sp);
+        } else if (sp.type === 'tollgate' && sp.gateTimers) {
+          for (const k of Object.keys(sp.gateTimers)) {
+            sp.gateTimers[k] = Math.max(0, sp.gateTimers[k] - dt);
+          }
+        }
+      }
+      // Polantas adaptive boost: intersections inside a Pos Polisi radius react faster to queues
+      for (const [nodeId, d] of demandByNode.entries()) {
+        const nd = this.roadGraph.nodes.get(nodeId);
+        if (nd && nd.trafficLight && this.zoneManager.isCoveredByPolantas(nd.x, nd.y)) {
+          for (const [sid, cnt] of d.bySeg.entries()) {
+            d.bySeg.set(sid, Math.ceil(cnt * 1.45));
+          }
+        }
+      }
     }
 
     // Update smart demand-adaptive traffic lights
@@ -627,6 +656,159 @@ export class TrafficSimulation {
               }
             }
             break;
+          }
+        }
+      }
+
+      // Indonesian Street Life Behaviors (Fase 1 & Fase 2):
+      // 1. Pak Ogah: regulates unsignalized intersections by smoothly alternating arm priority every 5.0s!
+      if (!lane.isConnector && v.nextConnector && !v.nextConnector.isSlipMerge && !v.nextConnector.isRoundaboutLink && pakOgahByNode.size > 0) {
+        const toNodeObj = this.roadGraph.nodes.get(lane.toNode);
+        const pakOgah = toNodeObj && !toNodeObj.trafficLight ? pakOgahByNode.get(toNodeObj.id) : null;
+        if (pakOgah) {
+          const distToStop = lane.lut.length - v.s;
+          const isLeftFree = v.nextConnector.turnType === 'left';
+          if (!isLeftFree && distToStop >= -0.8 && distToStop < 36) {
+            const nodeSegs = this.roadGraph.getNodeSegments(toNodeObj.id).filter((s) => !s.isSlipRoad && !s.isRoundabout);
+            if (nodeSegs.length >= 3) {
+              const cycleLen = 5.0;
+              const phasePos = this.time % cycleLen;
+              const activeIdx = Math.floor(this.time / cycleLen) % nodeSegs.length;
+              const isAllClear = phasePos > cycleLen - 0.85;
+              const activeSegId = nodeSegs[activeIdx].id;
+              pakOgah.activeSegId = activeSegId;
+              pakOgah.allClear = isAllClear;
+              if (isAllClear || lane.segId !== activeSegId) {
+                const poGap = Math.max(0.05, distToStop - 0.35);
+                if (poGap < gap) {
+                  gap = poGap;
+                  leaderSpeed = 0;
+                  mustStopForSignal = true;
+                  if (distToStop <= 0.3) hardStop = true;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Pangkalan Ojol (Ojol pick-up dwell) & Gerbang Tol Otomatis (GTO e-Toll tap dwell)
+      if (!lane.isConnector && this.zoneManager && this.zoneManager.streetProps && this.zoneManager.streetProps.size > 0) {
+        for (const sp of this.zoneManager.streetProps.values()) {
+          // 2a. Pangkalan Ojol: passing 'ojol' bikes pull into green OJOL bay for ~2.0s to pick up passengers/orders
+          if (
+            sp.type === 'ojol' &&
+            v.type === 'ojol' &&
+            sp.segId === lane.segId &&
+            sp.dir === lane.dir &&
+            v.servedOjolId !== sp.id
+          ) {
+            const onBayLane = lane.laneCount <= 1 || lane.laneIndex === sp.laneIndex;
+            if (onBayLane) {
+              const stopS = this._projectPointOntoLUT(lane.lut, sp.bayCenter.x, sp.bayCenter.y);
+              const distToBay = stopS - v.s;
+              if (distToBay >= -1.8 && distToBay < 34) {
+                v.signal = 'left';
+                if (distToBay >= -1.5 && distToBay <= 1.25 && v.speed < 0.95) {
+                  v.streetDwellTimer = (v.streetDwellTimer || 0) + dt;
+                  if (v.streetDwellTimer >= 2.0) {
+                    v.servedOjolId = sp.id;
+                    v.streetDwellTimer = 0;
+                    sp.waitingCount = 2 + Math.floor(Math.random() * 3);
+                  } else {
+                    gap = 0;
+                    leaderSpeed = 0;
+                    hardStop = true;
+                    mustStopForSignal = true;
+                  }
+                } else if (distToBay > -0.8) {
+                  const bayGap = Math.max(0.05, distToBay + spec.minGap * 0.96);
+                  if (bayGap < gap) {
+                    gap = bayGap;
+                    leaderSpeed = 0;
+                    mustStopForSignal = true;
+                    if (distToBay <= 0.35) hardStop = true;
+                  }
+                }
+                break;
+              }
+            }
+          }
+
+          // 2b. Gerbang Tol Otomatis (GTO / e-Toll): all vehicles slow down, tap e-Toll (~1.25s), raise barrier & proceed!
+          if (sp.type === 'tollgate' && sp.segId === lane.segId && v.servedTollId !== sp.id) {
+            const gateS = Math.max(2, this._projectPointOntoLUT(lane.lut, sp.x, sp.y) - 2.2);
+            const distToGate = gateS - v.s;
+            if (distToGate >= -2.0 && distToGate < 42) {
+              if (distToGate >= -1.8 && distToGate <= 1.35 && v.speed < 1.15) {
+                v.streetDwellTimer = (v.streetDwellTimer || 0) + dt;
+                if (v.streetDwellTimer >= 1.25) {
+                  v.servedTollId = sp.id;
+                  v.streetDwellTimer = 0;
+                  if (!sp.gateTimers) sp.gateTimers = {};
+                  sp.gateTimers[lane.laneIndex] = 1.8; // Raise animated barrier arm for this lane!
+                } else {
+                  gap = 0;
+                  leaderSpeed = 0;
+                  hardStop = true;
+                  mustStopForSignal = true;
+                }
+              } else if (distToGate > -0.8) {
+                const gGap = Math.max(0.05, distToGate + spec.minGap * 0.96);
+                if (gGap < gap) {
+                  gap = gGap;
+                  leaderSpeed = 0;
+                  mustStopForSignal = true;
+                  if (distToGate <= 0.35) hardStop = true;
+                }
+              }
+              break;
+            }
+          }
+        }
+      }
+
+      // 3. Angkot Ngetem near Commercial zones (strictly prevented inside a Polantas Pos Polisi 75m patrol radius!)
+      if (
+        v.type === 'angkot' &&
+        !lane.isConnector &&
+        !lane.isRoundabout &&
+        lane.lanePos === 0 &&
+        v.angkotNgetemDone !== lane.segId &&
+        this.zoneManager &&
+        this.zoneManager.segActivity
+      ) {
+        const act = this.zoneManager.segActivity.get(lane.segId);
+        if (act && act.C > 0 && lane.lut.length > 36) {
+          const stopS = lane.lut.length * 0.56;
+          const distToNgetem = stopS - v.s;
+          if (distToNgetem >= -1.2 && distToNgetem < 24) {
+            // If a Polantas Pos Polisi is guarding within 75m, Angkot stays disciplined and does NOT ngetem!
+            if (this.zoneManager.isCoveredByPolantas(v.x, v.y)) {
+              v.angkotNgetemDone = lane.segId;
+            } else {
+              v.signal = 'left';
+              if (distToNgetem <= 1.4 && v.speed < 0.95) {
+                v.streetDwellTimer = (v.streetDwellTimer || 0) + dt;
+                if (v.streetDwellTimer >= 2.0) {
+                  v.angkotNgetemDone = lane.segId;
+                  v.streetDwellTimer = 0;
+                } else {
+                  gap = 0;
+                  leaderSpeed = 0;
+                  hardStop = true;
+                  mustStopForSignal = true;
+                }
+              } else if (distToNgetem > 0) {
+                const nGap = Math.max(0.05, distToNgetem + spec.minGap * 0.92);
+                if (nGap < gap) {
+                  gap = nGap;
+                  leaderSpeed = 0;
+                  mustStopForSignal = true;
+                  if (distToNgetem <= 0.35) hardStop = true;
+                }
+              }
+            }
           }
         }
       }

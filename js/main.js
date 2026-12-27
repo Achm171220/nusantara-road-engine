@@ -323,6 +323,10 @@ function updateBuildHint() {
     zone: (() => {
       if (uiState.zoneBrush === 'erase') return 'Klik bangunan, taman, atau halte yang ingin dihapus';
       if (uiState.zoneBrush === 'busstop') return 'Halte Bus Sudirman (TransJabodetabek): Klik tepi jalan untuk pasang Halte & marka merah BUS STOP';
+      if (uiState.zoneBrush === 'ojol') return 'Pangkalan Ojol: Klik tepi jalan untuk pasang Shelter & zona drop-off Ojek Online';
+      if (uiState.zoneBrush === 'pakogah') return 'Pak Ogah: Klik pertigaan/perempatan tanpa lampu lalin untuk menugaskan pengatur simpang';
+      if (uiState.zoneBrush === 'tollgate') return 'Gerbang Tol Otomatis (GTO): Klik pada ruas Jalan Tol (Elevasi 0) untuk pasang gerbang e-Toll';
+      if (uiState.zoneBrush === 'polantas') return 'Pos Polantas: Klik tepi jalan (radius 75m menertibkan Angkot ngetem & optimalkan lampu lalin)';
       if (uiState.zoneBrush === 'park') {
         return uiState.zoneShape === 'polygon'
           ? uiState.zonePolyPoints.length >= 3
@@ -1741,6 +1745,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
 
   if (uiState.tool === 'zone') {
     if (uiState.zoneBrush === 'erase') {
+      const hitSp = zoneManager.findStreetPropAt(wx, wy, Math.max(14, 18 / camera.zoom));
+      if (hitSp) {
+        const names = { ojol: 'Pangkalan Ojol', pakogah: 'Pak Ogah', tollgate: 'Gerbang Tol GTO', polantas: 'Pos Polantas' };
+        zoneManager.deleteStreetProp(hitSp.id);
+        showToast(`${names[hitSp.type] || 'Fasilitas'} dihapus`, 1300);
+        return;
+      }
       const hitBs = zoneManager.findBusStopAt(wx, wy, Math.max(14, 18 / camera.zoom));
       if (hitBs) {
         zoneManager.deleteBusStop(hitBs.id);
@@ -1760,6 +1771,27 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       const res = zoneManager.addBusStop(wx, wy, roadGraph, currentTerrain);
       if (res.ok) {
         showToast('Halte Bus Sudirman (TransJabodetabek) + Marka Merah BUS STOP terpasang!', 2000);
+      } else if (res.reason) {
+        showToast(`⚠ ${res.reason}`, 1800);
+      }
+      return;
+    }
+
+    if (
+      uiState.zoneBrush === 'ojol' ||
+      uiState.zoneBrush === 'pakogah' ||
+      uiState.zoneBrush === 'tollgate' ||
+      uiState.zoneBrush === 'polantas'
+    ) {
+      const res = zoneManager.addStreetProp(uiState.zoneBrush, wx, wy, roadGraph, currentTerrain);
+      if (res.ok) {
+        const msgs = {
+          ojol: 'Pangkalan Ojol + Zona Drop-Off hijau terpasang!',
+          pakogah: 'Pak Ogah bertugas mengatur lalu lintas simpang ini!',
+          tollgate: `Gerbang Tol Otomatis (GTO ${res.prop.lanes}L e-Toll) terpasang!`,
+          polantas: 'Pos Polantas aktif (Radius 75m tertibkan Angkot & bantu Lampu Lalin)!',
+        };
+        showToast(msgs[uiState.zoneBrush] || 'Fasilitas jalan terpasang!', 2100);
       } else if (res.reason) {
         showToast(`⚠ ${res.reason}`, 1800);
       }

@@ -557,9 +557,10 @@ export class GameRenderer {
     // 3. Road layer: Ground (0)
     this._drawRoadLayer(ctx, roadGraph, 0, uiState);
 
-    // 3a. Red "BUS STOP" asphalt markings on ground roads (sit flush under buses!)
+    // 3a. Red "BUS STOP" & Indonesian Street Facility (Ojol / GTO) asphalt markings (sit flush under vehicles!)
     if (zoneManager) {
       this._drawBusStopMarkings(ctx, zoneManager, camera);
+      this._drawStreetPropMarkings(ctx, zoneManager, camera);
     }
 
     // 3b. Bridge concrete abutments, side decks & metallic railings where roads cross rivers/situ
@@ -570,13 +571,14 @@ export class GameRenderer {
     // 4. Roundabout central tropical islands (sit flush inside the circular ring)
     this._drawRoundaboutIslands(ctx, roadGraph);
 
-    // 5. Vehicles on subterranean & ground + Animated 2D Citizens & Sudirman Bus Shelters
+    // 5. Vehicles on subterranean & ground + Animated 2D Citizens, Bus Shelters & Street Facilities (GTO / Ojol / Pak Ogah / Polantas)
     this._drawVehicles(ctx, sim.vehicles, -2, sim.time);
     this._drawVehicles(ctx, sim.vehicles, -1, sim.time);
     this._drawVehicles(ctx, sim.vehicles, 0, sim.time);
     if (zoneManager) {
       this._drawCitizens(ctx, zoneManager, camera);
       this._drawBusStopShelters(ctx, zoneManager, camera, sim ? sim.time : 0);
+      this._drawStreetPropStructures(ctx, zoneManager, camera, sim ? sim.time : 0);
     }
 
     // 6. Traffic lights at ground junctions
@@ -2323,6 +2325,320 @@ export class GameRenderer {
       ctx.restore();
 
       ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draw Road Markings under vehicles for Indonesian Street Facilities:
+   * - Pangkalan Ojol: Emerald-green "OJOL" kerbside pick-up bay with yellow edge & upright text
+   * - Gerbang Tol Otomatis (GTO): Jasa Marga blue-yellow e-Toll approach strips & concrete toll islands
+   */
+  _drawStreetPropMarkings(ctx, zoneManager, camera) {
+    if (!zoneManager || !zoneManager.streetProps || zoneManager.streetProps.size === 0) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 26;
+
+    ctx.save();
+    for (const sp of zoneManager.streetProps.values()) {
+      if (sp.x < bounds.minX - pad || sp.x > bounds.maxX + pad || sp.y < bounds.minY - pad || sp.y > bounds.maxY + pad) {
+        continue;
+      }
+
+      if (sp.type === 'ojol' && sp.bayCenter) {
+        const angle = sp.bayAngle || 0;
+        ctx.save();
+        ctx.translate(sp.bayCenter.x, sp.bayCenter.y);
+        ctx.rotate(angle);
+        // Green Ojol drop-off / pick-up bay (10.5m x 2.7m)
+        ctx.fillStyle = 'rgba(22, 163, 74, 0.85)';
+        ctx.fillRect(-5.25, -1.35, 10.5, 2.7);
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.94)';
+        ctx.lineWidth = 0.25;
+        ctx.strokeRect(-5.25, -1.35, 10.5, 2.7);
+        ctx.save();
+        if (Math.cos(angle) < 0) ctx.rotate(Math.PI);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 1.48px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('OJOL', 0, 0.05);
+        ctx.restore();
+        ctx.restore();
+      } else if (sp.type === 'tollgate') {
+        const angle = sp.angle || 0;
+        const halfC = sp.roadHalfC || 7;
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(angle);
+        // Subtle e-Toll approach warning stripes before & after gantry
+        ctx.fillStyle = 'rgba(29, 78, 216, 0.26)';
+        ctx.fillRect(-7.5, -halfC, 15.0, halfC * 2);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.85)';
+        ctx.fillRect(-5.2, -halfC, 0.45, halfC * 2);
+        ctx.fillRect(4.75, -halfC, 0.45, halfC * 2);
+        // Concrete toll booth islands between lanes
+        if (Array.isArray(sp.laneOffsets)) {
+          ctx.fillStyle = '#cbd5e1';
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 0.18;
+          for (let i = 0; i < sp.laneOffsets.length - 1; i++) {
+            const midOff = (sp.laneOffsets[i].offset + sp.laneOffsets[i + 1].offset) * 0.5;
+            this._roundRect(ctx, -3.4, midOff - 0.36, 6.8, 0.72, 0.3);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draw Above-Vehicle Structures for Indonesian Street Facilities:
+   * - Pangkalan Ojol: Green-white shelter canopy, waiting green-jacketed drivers, upright OJOL badge
+   * - Pak Ogah: Animated marshal in neon-orange safety vest waving arms at unsignalized intersections
+   * - Gerbang Tol Otomatis (GTO): Jasa Marga blue-yellow overhead gantry, animated barrier arms & LEDs
+   * - Pos Polisi (Polantas): Iconic blue-white police booth with blinking red-blue rotator beacon
+   */
+  _drawStreetPropStructures(ctx, zoneManager, camera, simTime = 0) {
+    if (!zoneManager || !zoneManager.streetProps || zoneManager.streetProps.size === 0) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 28;
+    const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
+
+    ctx.save();
+    for (const sp of zoneManager.streetProps.values()) {
+      if (sp.x < bounds.minX - pad || sp.x > bounds.maxX + pad || sp.y < bounds.minY - pad || sp.y > bounds.maxY + pad) {
+        continue;
+      }
+
+      if (sp.type === 'ojol') {
+        const angle = sp.bayAngle || 0;
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+        const toRoadY = sp.bayCenter ? (sp.bayCenter.x - sp.x) * -sinA + (sp.bayCenter.y - sp.y) * cosA : 1;
+        const faceSign = toRoadY >= 0 ? 1 : -1;
+
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(angle);
+        ctx.save();
+        ctx.scale(1, faceSign);
+        // Sidewalk base
+        ctx.fillStyle = '#dce2de';
+        this._roundRect(ctx, -4.6, -1.5, 9.2, 3.0, 0.6);
+        ctx.fill();
+        // Waiting Ojol drivers in neon-green jackets
+        const cnt = Math.min(4, Math.max(2, sp.waitingCount || 3));
+        for (let i = 0; i < cnt; i++) {
+          const px = -2.6 + (i / Math.max(1, cnt - 1)) * 5.2;
+          const py = 0.45 + Math.sin(simTime * 2.4 + i * 1.9) * 0.12;
+          ctx.fillStyle = '#16a34a';
+          ctx.beginPath();
+          ctx.arc(px, py, 0.56, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#22c55e';
+          ctx.beginPath();
+          ctx.arc(px, py, 0.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Translucent green Ojol canopy
+        ctx.fillStyle = 'rgba(22, 163, 74, 0.84)';
+        this._roundRect(ctx, -4.1, -1.3, 8.2, 2.2, 0.55);
+        ctx.fill();
+        ctx.fillStyle = '#dcfce7';
+        ctx.fillRect(-4.1, -0.35, 8.2, 0.3);
+        ctx.restore();
+
+        // Always-upright OJOL badge
+        ctx.save();
+        ctx.translate(4.6, 0);
+        ctx.rotate(-angle);
+        ctx.fillStyle = '#15803d';
+        this._roundRect(ctx, -1.5, -1.0, 3.0, 2.0, 0.5);
+        ctx.fill();
+        ctx.strokeStyle = '#86efac';
+        ctx.lineWidth = 0.2;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 0.85px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('OJOL', 0, 0.05);
+        ctx.restore();
+        ctx.restore();
+      } else if (sp.type === 'pakogah') {
+        const wave = Math.sin(simTime * 5.5 + (sp.seed || 0) * 6);
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        // Subtle regulating aura pulse
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.3 + Math.abs(wave) * 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = sp.allClear ? 'rgba(239, 68, 68, 0.18)' : 'rgba(249, 115, 22, 0.2)';
+        ctx.fill();
+        // Ground shadow
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(0.3, 0.35, 0.9, 1.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Animated waving arm
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 0.55;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(wave * 0.8) * 1.65, Math.sin(wave * 0.8) * 1.65 - 0.3);
+        ctx.stroke();
+        // Neon-orange safety vest torso & head
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 0.22;
+        ctx.stroke();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (sp.type === 'tollgate') {
+        const angle = sp.angle || 0;
+        const halfP = (sp.roadHalfP || 7.5) + 1.4;
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(angle);
+
+        // Animated red-white barrier arms per lane (just ahead of gantry center)
+        if (Array.isArray(sp.laneOffsets)) {
+          for (const l of sp.laneOffsets) {
+            const openTimer = sp.gateTimers ? sp.gateTimers[l.index] || 0 : 0;
+            const isOpen = openTimer > 0.05;
+            const barX = l.dir >= 0 ? 1.8 : -1.8;
+            ctx.save();
+            ctx.translate(barX, l.offset - 1.35);
+            // When open, barrier swings parallel to road; when closed, blocks lane with red-white bar
+            ctx.rotate(isOpen ? 0 : Math.PI * 0.5);
+            ctx.strokeStyle = isOpen ? '#22c55e' : '#ef4444';
+            ctx.lineWidth = 0.35;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(2.4, 0);
+            ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.setLineDash([0.55, 0.55]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+          }
+        }
+
+        // Gantry shadow
+        ctx.fillStyle = 'rgba(10, 18, 28, 0.28)';
+        this._roundRect(ctx, -2.2 + 0.9, -halfP + 1.1, 4.4, halfP * 2, 0.7);
+        ctx.fill();
+
+        // Iconic Jasa Marga Blue-Yellow GTO Overhead Canopy
+        ctx.fillStyle = '#1e3a8a';
+        this._roundRect(ctx, -2.4, -halfP, 4.8, halfP * 2, 0.75);
+        ctx.fill();
+        // Signature bright yellow-gold toll stripe along both eaves
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-2.4, -halfP + 0.3, 0.65, halfP * 2 - 0.6);
+        ctx.fillRect(1.75, -halfP + 0.3, 0.65, halfP * 2 - 0.6);
+        // Central white roof ribs
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+        ctx.fillRect(-1.1, -halfP + 0.8, 2.2, halfP * 2 - 1.6);
+
+        // Per-lane glowing green e-Toll LED dots on gantry
+        if (Array.isArray(sp.laneOffsets)) {
+          for (const l of sp.laneOffsets) {
+            const isOpen = sp.gateTimers && (sp.gateTimers[l.index] || 0) > 0.05;
+            ctx.fillStyle = isOpen ? '#4ade80' : '#38bdf8';
+            ctx.beginPath();
+            ctx.arc(l.dir >= 0 ? -2.05 : 2.05, l.offset, 0.42, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Always-upright "GTO" sign badge at center of canopy
+        ctx.save();
+        ctx.rotate(-angle);
+        ctx.fillStyle = '#1d4ed8';
+        this._roundRect(ctx, -2.5, -1.15, 5.0, 2.3, 0.55);
+        ctx.fill();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 0.25;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 1.05px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('GTO', 0, 0.05);
+        ctx.restore();
+
+        ctx.restore();
+      } else if (sp.type === 'polantas') {
+        const angle = sp.bayAngle || 0;
+        const flashBlue = Math.floor(simTime * 6.0) % 2 === 0;
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(angle);
+
+        // Night/Dusk blue-red rotator glow
+        if (isLit) {
+          const grad = ctx.createRadialGradient(0, 0, 0.5, 0, 0, 9.5);
+          grad.addColorStop(0, flashBlue ? 'rgba(59, 130, 246, 0.45)' : 'rgba(239, 68, 68, 0.38)');
+          grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Pos Polisi shadow & concrete plinth
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+        this._roundRect(ctx, -2.6 + 0.6, -2.2 + 0.7, 5.2, 4.4, 0.8);
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        this._roundRect(ctx, -2.6, -2.2, 5.2, 4.4, 0.8);
+        ctx.fill();
+        // Signature Korlantas Polri deep blue roof & sky-blue trim
+        ctx.fillStyle = '#1e40af';
+        this._roundRect(ctx, -2.15, -1.75, 4.3, 3.5, 0.65);
+        ctx.fill();
+        ctx.strokeStyle = '#60a5fa';
+        ctx.lineWidth = 0.25;
+        ctx.stroke();
+
+        // Blinking Red-Blue Rotator Light Bar on roof
+        ctx.fillStyle = flashBlue ? '#38bdf8' : '#1e3a8a';
+        ctx.beginPath();
+        ctx.arc(-0.75, 0, 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = !flashBlue ? '#ef4444' : '#7f1d1d';
+        ctx.beginPath();
+        ctx.arc(0.75, 0, 0.45, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Always-upright "POLISI" mini badge
+        ctx.save();
+        ctx.translate(0, -2.9);
+        ctx.rotate(-angle);
+        ctx.fillStyle = '#1e3a8a';
+        this._roundRect(ctx, -2.2, -0.8, 4.4, 1.6, 0.45);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 0.78px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('POLISI', 0, 0.05);
+        ctx.restore();
+
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
@@ -5413,10 +5729,11 @@ export class GameRenderer {
       ctx.translate(v.x, v.y);
       ctx.rotate(v.angle);
 
+      const isBike = v.type === 'motorcycle' || v.type === 'ojol';
       // 2D Headlight beams at Sore (dusk) & Malam (night)
       if (headlightsOn) {
-        const beamLen = v.type === 'motorcycle' ? 5.5 : 8.5;
-        const beamSpread = v.type === 'motorcycle' ? 1.5 : width * 0.95;
+        const beamLen = isBike ? 5.5 : 8.5;
+        const beamSpread = isBike ? 1.5 : width * 0.95;
         ctx.fillStyle = isNight ? 'rgba(255, 246, 200, 0.34)' : 'rgba(255, 246, 200, 0.18)';
         ctx.beginPath();
         ctx.moveTo(length * 0.45, -width * 0.32);
@@ -5429,16 +5746,30 @@ export class GameRenderer {
 
       // Soft grounded shadow
       ctx.fillStyle = 'rgba(10, 18, 14, 0.28)';
-      this._roundRect(ctx, -length * 0.5 + 0.35, -width * 0.5 + 0.45, length, width, v.type === 'motorcycle' ? 0.35 : 0.65);
+      this._roundRect(ctx, -length * 0.5 + 0.35, -width * 0.5 + 0.45, length, width, isBike ? 0.35 : 0.65);
       ctx.fill();
 
       // Main body
-      ctx.fillStyle = v.color;
-      this._roundRect(ctx, -length * 0.5, -width * 0.5, length, width, v.type === 'motorcycle' ? 0.4 : 0.65);
+      ctx.fillStyle = v.type === 'ojol' ? '#1e293b' : v.color;
+      this._roundRect(ctx, -length * 0.5, -width * 0.5, length, width, isBike ? 0.4 : 0.65);
       ctx.fill();
 
       // Subtle vehicle details
-      if (v.type === 'motorcycle') {
+      if (v.type === 'ojol') {
+        // Iconic Indonesian Ojol neon-green jacket shoulders + matching green helmet!
+        ctx.fillStyle = '#22c55e';
+        ctx.beginPath();
+        ctx.ellipse(-0.08, 0, length * 0.24, width * 0.58, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#15803d';
+        ctx.beginPath();
+        ctx.arc(0.05, 0, width * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#86efac';
+        ctx.beginPath();
+        ctx.arc(0.18, 0, width * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (v.type === 'motorcycle') {
         ctx.fillStyle = '#1c2024';
         ctx.beginPath();
         ctx.arc(0, 0, width * 0.42, 0, Math.PI * 2);
@@ -5622,6 +5953,76 @@ export class GameRenderer {
           ctx.lineWidth = 1.6 * invScale;
           ctx.stroke();
           drawPinLabel(pointerWorld.x, pointerWorld.y - 9 * invScale, `⚠ ${snap.reason || 'ARAHKAN KE TEPI JALAN'}`, '#c93338');
+        }
+        ctx.restore();
+        return;
+      }
+
+      // Live Preview for Indonesian Street Facilities: Pangkalan Ojol, Pak Ogah, Gerbang Tol GTO, Pos Polantas
+      if (
+        (uiState.zoneBrush === 'ojol' ||
+          uiState.zoneBrush === 'pakogah' ||
+          uiState.zoneBrush === 'tollgate' ||
+          uiState.zoneBrush === 'polantas') &&
+        zoneManager
+      ) {
+        const snap = zoneManager.computeStreetPropPlacement(uiState.zoneBrush, pointerWorld.x, pointerWorld.y, roadGraph, terrain);
+        if (snap.ok) {
+          ctx.save();
+          if (uiState.zoneBrush === 'polantas') {
+            ctx.beginPath();
+            ctx.arc(snap.x, snap.y, snap.patrolRadius || 75, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(37, 99, 235, 0.08)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(37, 99, 235, 0.48)';
+            ctx.lineWidth = 1.4 * invScale;
+            ctx.setLineDash([5, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            drawPinLabel(snap.x, snap.y - 5 * invScale, 'POS POLANTAS · RADIUS 75m', '#1d4ed8');
+          } else if (uiState.zoneBrush === 'tollgate') {
+            const halfP = (snap.roadHalfP || 7.5) + 1.4;
+            ctx.save();
+            ctx.translate(snap.x, snap.y);
+            ctx.rotate(snap.angle || 0);
+            ctx.fillStyle = 'rgba(30, 58, 138, 0.78)';
+            this._roundRect(ctx, -2.4, -halfP, 4.8, halfP * 2, 0.75);
+            ctx.fill();
+            ctx.strokeStyle = '#facc15';
+            ctx.lineWidth = 0.55;
+            ctx.stroke();
+            ctx.restore();
+            drawPinLabel(snap.x, snap.y - 5 * invScale, `GERBANG TOL GTO (${snap.lanes}L e-TOLL)`, '#1d4ed8');
+          } else if (uiState.zoneBrush === 'pakogah') {
+            ctx.beginPath();
+            ctx.arc(snap.nodeX, snap.nodeY, 10, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(249, 115, 22, 0.72)';
+            ctx.lineWidth = 1.6 * invScale;
+            ctx.setLineDash([4, 3]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(snap.x, snap.y, 1.4, 0, Math.PI * 2);
+            ctx.fillStyle = '#f97316';
+            ctx.fill();
+            drawPinLabel(snap.x, snap.y - 5 * invScale, 'PAK OGAH · ATUR SIMPANG', '#ea580c');
+          } else {
+            ctx.save();
+            ctx.translate(snap.bayCenter.x, snap.bayCenter.y);
+            ctx.rotate(snap.bayAngle || 0);
+            ctx.fillStyle = 'rgba(22, 163, 74, 0.78)';
+            ctx.fillRect(-5.25, -1.35, 10.5, 2.7);
+            ctx.restore();
+            drawPinLabel(snap.x, snap.y - 5 * invScale, 'PANGKALAN OJOL', '#15803d');
+          }
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.arc(pointerWorld.x, pointerWorld.y, 9 * invScale, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+          ctx.lineWidth = 1.6 * invScale;
+          ctx.stroke();
+          drawPinLabel(pointerWorld.x, pointerWorld.y - 9 * invScale, `⚠ ${snap.reason || 'LOKASI TIDAK VALID'}`, '#c93338');
         }
         ctx.restore();
         return;

@@ -241,6 +241,7 @@ export class ZoneManager {
   constructor() {
     this.zones = new Map(); // zoneId -> Zone
     this.busStops = new Map(); // stopId -> Sudirman Roadside Bus Stop
+    this.streetProps = new Map(); // propId -> Indonesian Street Facility (ojol | pakogah | tollgate | polantas)
     this.citizens = []; // Active animated 2D pedestrians spawned from Residential buildings
     this._nextId = 1;
     this.version = 1;
@@ -250,6 +251,7 @@ export class ZoneManager {
       jobs: 0,
       parks: 0,
       busStops: 0,
+      streetProps: 0,
       totalZones: 0,
       rZones: 0,
       cZones: 0,
@@ -275,6 +277,7 @@ export class ZoneManager {
   clear() {
     this.zones.clear();
     this.busStops.clear();
+    this.streetProps.clear();
     this.citizens = [];
     this.segActivity.clear();
     this.recentPops = [];
@@ -422,6 +425,246 @@ export class ZoneManager {
     this._recomputeStats();
     this.version++;
     return true;
+  }
+
+  // ==================== Indonesian Street Facilities (Pangkalan Ojol, Pak Ogah, Gerbang Tol GTO, Pos Polantas) ====================
+
+  computeStreetPropPlacement(propType, wx, wy, roadGraph, terrain) {
+    if (!roadGraph || roadGraph.segments.size === 0) {
+      return { ok: false, reason: 'Bangun jalan terlebih dahulu' };
+    }
+
+    // 1. PAK OGAH — Snaps to unsignalized ground-level intersections (deg >= 3, no traffic light)
+    if (propType === 'pakogah') {
+      let bestNode = null;
+      let bestD = 36;
+      for (const node of roadGraph.nodes.values()) {
+        if (Math.abs(node.elevation || 0) >= 0.45) continue;
+        const segs = roadGraph.getNodeSegments ? roadGraph.getNodeSegments(node.id) : [];
+        const groundSegs = segs.filter((s) => !s.isSlipRoad && !s.isRoundabout);
+        if (groundSegs.length < 3) continue;
+        const d = dist(wx, wy, node.x, node.y);
+        if (d < bestD) {
+          bestD = d;
+          bestNode = node;
+        }
+      }
+      if (!bestNode) {
+        return { ok: false, reason: 'Arahkan ke pertigaan / perempatan tanpa lampu lalin' };
+      }
+      if (bestNode.trafficLight) {
+        return { ok: false, reason: 'Simpang ini sudah memiliki Lampu Lalin — pilih simpang tanpa lampu' };
+      }
+      for (const p of this.streetProps.values()) {
+        if (p.type === 'pakogah' && p.nodeId === bestNode.id) {
+          return { ok: false, reason: 'Pak Ogah sudah bertugas di simpang ini' };
+        }
+      }
+      // Position Pak Ogah safely at the intersection corner (offset slightly toward cursor)
+      const ang = Math.atan2(wy - bestNode.y, wx - bestNode.x);
+      const pos = { x: bestNode.x + Math.cos(ang) * 7.5, y: bestNode.y + Math.sin(ang) * 7.5 };
+      if (terrain && !isPointInBoundary(pos.x, pos.y, terrain)) {
+        return { ok: false, reason: 'Di luar batas wilayah peta' };
+      }
+      return {
+        ok: true,
+        type: 'pakogah',
+        nodeId: bestNode.id,
+        x: pos.x,
+        y: pos.y,
+        nodeX: bestNode.x,
+        nodeY: bestNode.y,
+        angle: ang,
+      };
+    }
+
+    // 2. GERBANG TOL OTOMATIS (GTO / e-Toll) — Spans across any ground-level Jalan Tol (highway)
+    if (propType === 'tollgate') {
+      const hit = roadGraph.findNearestSegment(wx, wy, 42, 0);
+      if (!hit || hit.seg.isSlipRoad || hit.seg.isRoundabout) {
+        return { ok: false, reason: 'Arahkan ke ruas Jalan Tol (Elevasi 0)' };
+      }
+      if (hit.seg.type !== 'toll' && hit.seg.type !== 'highway') {
+        return { ok: false, reason: 'Gerbang Tol GTO hanya dapat dipasang di Jalan Tol' };
+      }
+      const elev = roadGraph.getSegmentElevationAt
+        ? roadGraph.getSegmentElevationAt(hit.seg, hit.t)
+        : (hit.seg.elevation || 0);
+      if (Math.abs(elev) >= 0.45) {
+        return { ok: false, reason: 'Gerbang Tol hanya pada Jalan Tol permukaan (Elevasi 0)' };
+      }
+      const n0 = roadGraph.nodes.get(hit.seg.n0);
+      const n1 = roadGraph.nodes.get(hit.seg.n1);
+      if (!n0 || !n1) return { ok: false, reason: 'Ruas tol tidak valid' };
+      const segLen = dist(n0.x, n0.y, n1.x, n1.y);
+      if (segLen < 38) return { ok: false, reason: 'Ruas Jalan Tol terlalu pendek untuk GTO (min 38m)' };
+
+      const t = clamp(hit.t, 0.2, 0.8);
+      const centerPt = quadPoint(n0, hit.seg.ctrl, n1, t);
+      const tan = quadTangent(n0, hit.seg.ctrl, n1, t);
+      const spec = computeRoadGeometrySpec(hit.seg);
+      if (terrain && (!isPointInBoundary(centerPt.x, centerPt.y, terrain) || isPointInWater(centerPt.x, centerPt.y, terrain))) {
+        return { ok: false, reason: 'Lokasi GTO tidak valid (air / luar batas)' };
+      }
+      for (const p of this.streetProps.values()) {
+        if (p.type === 'tollgate' && dist(p.x, p.y, centerPt.x, centerPt.y) < 36) {
+          return { ok: false, reason: 'Terlalu dekat dengan Gerbang Tol lain' };
+        }
+      }
+      return {
+        ok: true,
+        type: 'tollgate',
+        segId: hit.seg.id,
+        t,
+        x: centerPt.x,
+        y: centerPt.y,
+        angle: Math.atan2(tan.y, tan.x),
+        roadHalfC: spec.carriagewayW * 0.5,
+        roadHalfP: spec.pavedW * 0.5,
+        lanes: spec.lanes,
+        laneOffsets: spec.laneOffsets.map((l) => ({ index: l.index, dir: l.dir, offset: l.offset })),
+      };
+    }
+
+    // 3. PANGKALAN OJOL & POS POLANTAS — Roadside kerb placement on any ground-level road
+    if (propType === 'ojol' || propType === 'polantas') {
+      const hit = roadGraph.findNearestSegment(wx, wy, 44, 0);
+      if (!hit || hit.seg.isSlipRoad || hit.seg.isRoundabout) {
+        return { ok: false, reason: 'Arahkan ke tepi jalan permukaan (Elevasi 0)' };
+      }
+      const elev = roadGraph.getSegmentElevationAt
+        ? roadGraph.getSegmentElevationAt(hit.seg, hit.t)
+        : (hit.seg.elevation || 0);
+      if (Math.abs(elev) >= 0.45) {
+        return { ok: false, reason: 'Hanya dapat dipasang di jalan permukaan (Elevasi 0)' };
+      }
+      const n0 = roadGraph.nodes.get(hit.seg.n0);
+      const n1 = roadGraph.nodes.get(hit.seg.n1);
+      if (!n0 || !n1) return { ok: false, reason: 'Ruas jalan tidak valid' };
+      const segLen = dist(n0.x, n0.y, n1.x, n1.y);
+      if (segLen < 20) return { ok: false, reason: 'Ruas jalan terlalu pendek' };
+
+      const t = clamp(hit.t, 0.14, 0.86);
+      const roadPt = quadPoint(n0, hit.seg.ctrl, n1, t);
+      const tan = quadTangent(n0, hit.seg.ctrl, n1, t);
+      const norm = quadNormal(n0, hit.seg.ctrl, n1, t);
+      const spec = computeRoadGeometrySpec(hit.seg);
+
+      const sideDot = (wx - roadPt.x) * norm.x + (wy - roadPt.y) * norm.y;
+      const sideSign = sideDot >= 0 ? 1 : -1;
+      const kerbLane = sideSign < 0 ? spec.laneOffsets[0] : spec.laneOffsets[spec.laneOffsets.length - 1];
+      const dir = kerbLane.dir;
+      const laneOffset = kerbLane.offset;
+
+      const bayCenter = {
+        x: roadPt.x + norm.x * laneOffset,
+        y: roadPt.y + norm.y * laneOffset,
+      };
+      const shelterDist = spec.pavedW * 0.5 + (propType === 'polantas' ? 4.2 : 2.9);
+      const shelterPos = {
+        x: roadPt.x + norm.x * (sideSign * shelterDist),
+        y: roadPt.y + norm.y * (sideSign * shelterDist),
+      };
+      const bayAngle = Math.atan2(tan.y * dir, tan.x * dir);
+
+      if (terrain) {
+        if (!isPointInBoundary(shelterPos.x, shelterPos.y, terrain)) {
+          return { ok: false, reason: 'Keluar dari batas wilayah peta' };
+        }
+        if (isPointInWater(shelterPos.x, shelterPos.y, terrain)) {
+          return { ok: false, reason: 'Tidak bisa memasang di atas air' };
+        }
+      }
+      for (const p of this.streetProps.values()) {
+        if (dist(p.x, p.y, shelterPos.x, shelterPos.y) < 18) {
+          return { ok: false, reason: 'Terlalu dekat dengan fasilitas jalan lain' };
+        }
+      }
+      for (const bs of this.busStops.values()) {
+        if (dist(bs.shelterPos.x, bs.shelterPos.y, shelterPos.x, shelterPos.y) < 18) {
+          return { ok: false, reason: 'Terlalu dekat dengan Halte Bus' };
+        }
+      }
+
+      return {
+        ok: true,
+        type: propType,
+        segId: hit.seg.id,
+        t,
+        dir,
+        sideSign,
+        laneIndex: kerbLane.index,
+        laneOffset,
+        roadPt,
+        bayCenter,
+        shelterPos,
+        x: shelterPos.x,
+        y: shelterPos.y,
+        bayAngle,
+        angle: bayAngle,
+        patrolRadius: propType === 'polantas' ? 75 : 0,
+      };
+    }
+
+    return { ok: false, reason: 'Tipe fasilitas tidak dikenal' };
+  }
+
+  addStreetProp(propType, wx, wy, roadGraph, terrain) {
+    const snap = this.computeStreetPropPlacement(propType, wx, wy, roadGraph, terrain);
+    if (!snap.ok) return { ok: false, reason: snap.reason };
+
+    const prop = {
+      ...snap,
+      id: this._id(propType),
+      seed: hash2D(snap.x, snap.y, this._nextId),
+      waitingCount: propType === 'ojol' ? 2 + Math.floor(Math.random() * 3) : 0,
+      gateTimers: propType === 'tollgate' ? {} : undefined, // laneIndex -> open countdown (s)
+    };
+    delete prop.ok;
+    delete prop.reason;
+
+    this.streetProps.set(prop.id, prop);
+    const popColors = { ojol: '#16a34a', pakogah: '#f97316', tollgate: '#1d4ed8', polantas: '#2563eb' };
+    this.recentPops.push({
+      x: prop.x,
+      y: prop.y,
+      color: popColors[propType] || '#10b981',
+      age: 0,
+      duration: 0.72,
+    });
+    this._recomputeStats();
+    this.version++;
+    return { ok: true, prop };
+  }
+
+  findStreetPropAt(wx, wy, maxDist = 14) {
+    let best = null;
+    let bestD = maxDist;
+    for (const p of this.streetProps.values()) {
+      let d = dist(wx, wy, p.x, p.y);
+      if (p.bayCenter) d = Math.min(d, dist(wx, wy, p.bayCenter.x, p.bayCenter.y));
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  deleteStreetProp(propId) {
+    if (!this.streetProps.has(propId)) return false;
+    this.streetProps.delete(propId);
+    this._recomputeStats();
+    this.version++;
+    return true;
+  }
+
+  isCoveredByPolantas(wx, wy) {
+    for (const p of this.streetProps.values()) {
+      if (p.type !== 'polantas') continue;
+      if (dist(wx, wy, p.x, p.y) <= (p.patrolRadius || 75)) return true;
+    }
+    return false;
   }
 
   // ==================== Animated 2D Citizens / Pedestrians (Driven by Residential Zones) ====================
@@ -1437,10 +1680,77 @@ export class ZoneManager {
           this.busStops.delete(bsId);
         }
       }
+      for (const [spId, sp] of this.streetProps.entries()) {
+        if (!this._reanchorStreetProp(sp, roadGraph)) {
+          this.streetProps.delete(spId);
+        }
+      }
     }
     this._syncCitizens(roadGraph);
     this._recomputeParkBonuses();
     this._recomputeStats();
+  }
+
+  _reanchorStreetProp(prop, roadGraph) {
+    if (!roadGraph) return false;
+    if (prop.type === 'pakogah') {
+      const node = roadGraph.nodes.get(prop.nodeId);
+      if (!node) return false;
+      const segs = roadGraph.getNodeSegments ? roadGraph.getNodeSegments(node.id) : [];
+      if (segs.length < 3 || node.trafficLight) return false;
+      prop.nodeX = node.x;
+      prop.nodeY = node.y;
+      return true;
+    }
+    // Segment-hosted props (ojol, polantas, tollgate)
+    let seg = roadGraph.segments.get(prop.segId);
+    let chosenT = prop.t || 0.5;
+    if (!seg) {
+      const refX = prop.roadPt ? prop.roadPt.x : prop.x;
+      const refY = prop.roadPt ? prop.roadPt.y : prop.y;
+      const hit = roadGraph.findNearestSegment(refX, refY, 16, 0);
+      if (!hit || hit.seg.isSlipRoad || hit.seg.isRoundabout) return false;
+      if (prop.type === 'tollgate' && hit.seg.type !== 'toll' && hit.seg.type !== 'highway') return false;
+      seg = hit.seg;
+      chosenT = clamp(hit.t, 0.14, 0.86);
+    }
+    const n0 = roadGraph.nodes.get(seg.n0);
+    const n1 = roadGraph.nodes.get(seg.n1);
+    if (!n0 || !n1) return false;
+    const roadPt = quadPoint(n0, seg.ctrl, n1, chosenT);
+    const tan = quadTangent(n0, seg.ctrl, n1, chosenT);
+    const norm = quadNormal(n0, seg.ctrl, n1, chosenT);
+    const spec = computeRoadGeometrySpec(seg);
+    prop.segId = seg.id;
+    prop.t = chosenT;
+
+    if (prop.type === 'tollgate') {
+      prop.x = roadPt.x;
+      prop.y = roadPt.y;
+      prop.angle = Math.atan2(tan.y, tan.x);
+      prop.roadHalfC = spec.carriagewayW * 0.5;
+      prop.roadHalfP = spec.pavedW * 0.5;
+      prop.lanes = spec.lanes;
+      prop.laneOffsets = spec.laneOffsets.map((l) => ({ index: l.index, dir: l.dir, offset: l.offset }));
+      return true;
+    }
+
+    const sideDot = (prop.x - roadPt.x) * norm.x + (prop.y - roadPt.y) * norm.y;
+    const sideSign = sideDot >= 0 ? 1 : -1;
+    const kerbLane = sideSign < 0 ? spec.laneOffsets[0] : spec.laneOffsets[spec.laneOffsets.length - 1];
+    prop.dir = kerbLane.dir;
+    prop.sideSign = sideSign;
+    prop.laneIndex = kerbLane.index;
+    prop.laneOffset = kerbLane.offset;
+    prop.roadPt = roadPt;
+    prop.bayCenter = { x: roadPt.x + norm.x * kerbLane.offset, y: roadPt.y + norm.y * kerbLane.offset };
+    const shelterDist = spec.pavedW * 0.5 + (prop.type === 'polantas' ? 4.2 : 2.9);
+    prop.shelterPos = { x: roadPt.x + norm.x * (sideSign * shelterDist), y: roadPt.y + norm.y * (sideSign * shelterDist) };
+    prop.x = prop.shelterPos.x;
+    prop.y = prop.shelterPos.y;
+    prop.bayAngle = Math.atan2(tan.y * kerbLane.dir, tan.x * kerbLane.dir);
+    prop.angle = prop.bayAngle;
+    return true;
   }
 
   /**
@@ -1831,6 +2141,7 @@ export class ZoneManager {
     this.stats.happiness = happyCount > 0 ? Math.round(happySum / happyCount) : 100;
     this.stats.avgPollution = polCount > 0 ? Math.round(polSum / polCount) : 0;
     this.stats.busStops = this.busStops.size;
+    this.stats.streetProps = this.streetProps.size;
     this.stats.demand = {
       R: Number(baseR.toFixed(2)),
       C: Number(baseC.toFixed(2)),
@@ -1843,6 +2154,7 @@ export class ZoneManager {
       format: 'poly_zones_v2',
       nextId: this._nextId,
       busStops: Array.from(this.busStops.values()).map((bs) => ({ ...bs })),
+      streetProps: Array.from(this.streetProps.values()).map((sp) => ({ ...sp, gateTimers: undefined })),
       zones: Array.from(this.zones.values()).map((z) => ({
         id: z.id,
         kind: z.kind || (z.type === 'park' ? 'park' : 'zone'),
@@ -1890,6 +2202,7 @@ export class ZoneManager {
   fromJSON(data, roadGraph = null, terrain = null) {
     this.zones.clear();
     this.busStops.clear();
+    this.streetProps.clear();
     this.citizens = [];
     this.recentPops = [];
     if (!data) {
@@ -1897,13 +2210,20 @@ export class ZoneManager {
       return;
     }
 
-    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, and legacy zones)
+    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, and legacy zones)
     if (data.format === 'poly_zones_v2' && Array.isArray(data.zones)) {
       this._nextId = Math.max(this._nextId, data.nextId || 1);
       if (Array.isArray(data.busStops)) {
         for (const bs of data.busStops) {
           if (bs && bs.id && bs.segId && bs.shelterPos && bs.bayCenter) {
             this.busStops.set(bs.id, { ...bs });
+          }
+        }
+      }
+      if (Array.isArray(data.streetProps)) {
+        for (const sp of data.streetProps) {
+          if (sp && sp.id && sp.type) {
+            this.streetProps.set(sp.id, { ...sp, gateTimers: sp.type === 'tollgate' ? {} : undefined });
           }
         }
       }
