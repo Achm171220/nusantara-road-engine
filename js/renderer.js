@@ -3787,16 +3787,26 @@ export class GameRenderer {
   }
 
   _buildJunctionInfo(roadGraph, node, connected, elevation) {
-    let maxCarriage = 8;
+    let maxCarriage = 0;
+    let dominantType = 'local';
     let matchColor = '#464d52';
     let hasSidewalk = false;
+    let allDirt = connected.length > 0;
+    let allPaving = connected.length > 0;
+    let allPlainAsphalt = connected.length > 0;
     for (const s of connected) {
       const sp = computeRoadGeometrySpec(s);
       if (sp.carriagewayW >= maxCarriage || s.isRoundabout) {
-        if (sp.carriagewayW >= maxCarriage) maxCarriage = sp.carriagewayW;
+        if (sp.carriagewayW >= maxCarriage) {
+          maxCarriage = sp.carriagewayW;
+          dominantType = s.type || 'local';
+        }
         matchColor = elevation < 0 ? '#2b3237' : (ROAD_TYPES[s.type] || ROAD_TYPES.local).asphalt;
       }
       if (s.sidewalk) hasSidewalk = true;
+      if (s.type !== 'dirt') allDirt = false;
+      if (s.type !== 'paving') allPaving = false;
+      if (s.type !== 'plain_asphalt') allPlainAsphalt = false;
     }
 
     const shared = computeJunctionArmSetbacks(roadGraph, node, connected);
@@ -3804,8 +3814,12 @@ export class GameRenderer {
       node,
       arms: shared.arms,
       maxCarriage: shared.maxCarriage,
+      dominantType,
       matchColor,
       hasSidewalk,
+      isDirtJunction: allDirt && elevation >= 0,
+      isPavingJunction: allPaving && elevation >= 0,
+      isPlainAsphaltJunction: allPlainAsphalt && elevation >= 0,
       isRoundaboutNode: Boolean(node.roundaboutId),
       isSlipJunction: Boolean(shared.isSlipJunction),
       isSignalized: !node.roundaboutId && !shared.isSlipJunction && node.signalMode !== 'priority' && connected.length >= 3,
@@ -3923,8 +3937,13 @@ export class GameRenderer {
       }
     }
 
-    ctx.strokeStyle = 'rgba(236, 240, 237, 0.90)';
-    ctx.lineWidth = 0.35;
+    if (jInfo.isDirtJunction || jInfo.isPlainAsphaltJunction) {
+      ctx.restore();
+      return;
+    }
+
+    ctx.strokeStyle = jInfo.isPavingJunction ? 'rgba(216, 222, 218, 0.85)' : 'rgba(236, 240, 237, 0.90)';
+    ctx.lineWidth = jInfo.isPavingJunction ? 0.42 : 0.35;
     for (let i = 0; i < arms.length; i++) {
       const a = arms[i];
       const b = arms[(i + 1) % arms.length];
@@ -4751,7 +4770,7 @@ export class GameRenderer {
   }
 
   _getRoadLayerGeom(roadGraph) {
-    if (this._roadGeomCache && this._roadGeomCache.version === roadGraph.version) {
+    if (this._roadGeomCache && this._roadGeomCache.graph === roadGraph && this._roadGeomCache.version === roadGraph.version) {
       return this._roadGeomCache;
     }
     const junctionsByLayer = new Map();
@@ -4872,6 +4891,7 @@ export class GameRenderer {
     }
 
     this._roadGeomCache = {
+      graph: roadGraph,
       version: roadGraph.version,
       junctionsByLayer,
       bendsByLayer,
@@ -5055,9 +5075,26 @@ export class GameRenderer {
     }
     if (elevation >= 0) {
       for (const jInfo of junctions) {
-        if (!jInfo.hasSidewalk || jInfo.isSlipJunction) continue;
+        if (jInfo.isSlipJunction) continue;
+        if (jInfo.isDirtJunction) {
+          // Soft feathered earthen gradient matching rural dirt road verges
+          const dirtBands = [
+            { lw: 5.4, color: 'rgba(146, 118, 78, 0.16)' },
+            { lw: 3.3, color: 'rgba(150, 120, 80, 0.34)' },
+            { lw: 1.6, color: 'rgba(154, 124, 83, 0.58)' },
+          ];
+          this._traceJunctionFilletPoly(ctx, jInfo, 'halfP');
+          ctx.lineJoin = 'round';
+          for (const band of dirtBands) {
+            ctx.strokeStyle = band.color;
+            ctx.lineWidth = band.lw;
+            ctx.stroke();
+          }
+          continue;
+        }
+        if (!jInfo.hasSidewalk) continue;
         this._traceJunctionFilletPoly(ctx, jInfo, 'halfT');
-        ctx.fillStyle = '#c7ccc7';
+        ctx.fillStyle = jInfo.isPavingJunction ? '#d6dcd8' : '#c7ccc7';
         ctx.fill();
       }
     }

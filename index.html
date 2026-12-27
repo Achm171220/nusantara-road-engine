@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261227i" />
+  <link rel="stylesheet" href="css/styles.css?v=20261227j" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -530,14 +530,6 @@
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15V5M6 9l4-4 4 4"/><path d="M4 17h12"/></svg>
           <span class="tool-txt">Upgrade</span>
         </button>
-        <button class="tool-btn" data-tool="delete" title="Hapus Jalan (X)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
-          <span class="tool-txt">Hapus</span>
-        </button>
-        <button class="tool-btn" data-tool="pan" title="Geser Peta (H)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/></svg>
-          <span class="tool-txt">Geser</span>
-        </button>
       </div>
 
       <div class="dock-divider" aria-hidden="true"></div>
@@ -871,6 +863,18 @@
     </div>
   </aside>
 
+  <!-- Floating Side Tool Capsule (Geser & Hapus) -->
+  <div id="side-tool-capsule" class="side-tool-capsule hidden" aria-label="Alat cepat peta">
+    <button class="tool-btn" data-tool="pan" title="Geser Peta (H)">
+      <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/></svg>
+      <span class="tool-txt">Geser</span>
+    </button>
+    <button class="tool-btn" data-tool="delete" title="Hapus Jalan (X)">
+      <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
+      <span class="tool-txt">Hapus</span>
+    </button>
+  </div>
+
   <!-- Compact Camera Controls -->
   <div id="camera-controls" class="camera-controls hidden" aria-label="Kontrol kamera">
     <button id="btn-zoom-in" class="icon-btn sm" title="Perbesar (+)" aria-label="Perbesar">+</button>
@@ -887,6 +891,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261227c"></script>
+  <script type="module" src="js/main.js?v=20261227j"></script>
 </body>
 </html>

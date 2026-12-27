@@ -250,6 +250,7 @@ const el = {
   propNodeElev: document.getElementById('prop-node-elev'),
   btnDeleteNode: document.getElementById('btn-delete-node'),
 
+  sideToolCapsule: document.getElementById('side-tool-capsule'),
   cameraControls: document.getElementById('camera-controls'),
   zoomReadout: document.getElementById('zoom-readout'),
   toast: document.getElementById('toast'),
@@ -723,6 +724,7 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   // Show compact iconic HUD (properties drawer stays closed by default to maximize map!)
   el.topHud.classList.remove('hidden');
   el.toolDock.classList.remove('hidden');
+  if (el.sideToolCapsule) el.sideToolCapsule.classList.remove('hidden');
   el.cameraControls.classList.remove('hidden');
   el.buildHint.classList.remove('hidden');
   setPropsOpen(false);
@@ -779,8 +781,8 @@ function initGameUI() {
     el.propRoadType.appendChild(opt);
   }
 
-  // Tool mode buttons
-  el.modeTools.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
+  // Tool mode buttons (footer dock + floating side-tool-capsule)
+  document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
   });
 
@@ -1303,9 +1305,11 @@ function initGameUI() {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
       if (!node) return;
       node.signalMode = btn.dataset.mode;
+      node._userConfiguredSignals = true;
       node.pendingPhase = null;
       node.signalTimer = 0;
       if (node.signalMode !== 'auto') node.signalState = 'green';
+      roadGraph.version++;
       syncPropsPanel();
       showToast(
         node.signalMode === 'auto'
@@ -1393,6 +1397,7 @@ function initGameUI() {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
       if (!node) return;
       node.signalMode = el.propNodeSignalToggle.checked ? 'auto' : 'priority';
+      node._userConfiguredSignals = true;
       node.pendingPhase = null;
       node.signalTimer = 0;
       if (node.signalMode !== 'auto') node.signalState = 'green';
@@ -1406,7 +1411,9 @@ function initGameUI() {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
       if (!node) return;
       node.showYellowBox = el.propNodeYellowBox.checked;
+      node._userConfiguredSignals = true;
       roadGraph.version++;
+      syncPropsPanel();
       showToast(node.showYellowBox ? 'Yellow Box diaktifkan' : 'Yellow Box disembunyikan');
     });
   }
@@ -1415,7 +1422,9 @@ function initGameUI() {
       const node = roadGraph.nodes.get(uiState.selectedNodeId);
       if (!node) return;
       node.showZebraCross = el.propNodeZebra.checked;
+      node._userConfiguredSignals = true;
       roadGraph.version++;
+      syncPropsPanel();
       showToast(node.showZebraCross ? 'Zebra Cross diaktifkan' : 'Zebra Cross disembunyikan');
     });
   }
@@ -1508,7 +1517,7 @@ function setTool(tool) {
   lastPinchDist = null;
   lastPinchCenter = null;
   if (tool !== 'select') clearSelection();
-  el.modeTools.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+  document.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   if (el.zoneBrushStrip && el.roadTypeStrip) {
     const isZone = tool === 'zone';
     const isSlip = tool === 'slip';
@@ -2814,6 +2823,7 @@ function initInput() {
     if (e.button === 1 || e.button === 2 || uiState.tool === 'pan') {
       uiState.isPanning = true;
       uiState.panStartScreen = { x: e.clientX, y: e.clientY };
+      uiState.pointerDownPos = e.button === 0 && uiState.tool === 'pan' ? { x: e.clientX, y: e.clientY } : null;
       rightPanStart = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
       canvas.style.cursor = 'grabbing';
       return;
@@ -3012,7 +3022,21 @@ function initInput() {
       if (rightPanStart && dist(rightPanStart.x, rightPanStart.y, e.clientX, e.clientY) < 7 && (uiState.buildStart || uiState.slipStartAnchor || uiState.zonePolyPoints.length >= 3)) {
         finishRoadChain();
         showToast('Selesai · Siap mulai baru', 1300);
+      } else if (
+        uiState.tool === 'pan' &&
+        uiState.pointerDownPos &&
+        dist(uiState.pointerDownPos.x, uiState.pointerDownPos.y, e.clientX, e.clientY) < 6
+      ) {
+        const world = camera.screenToWorld(e.clientX, e.clientY);
+        const node = roadGraph.findNearestNode(world.x, world.y, Math.max(14, 18 / camera.zoom));
+        if (node && !node.roundaboutId && roadGraph.getNodeDegree(node.id) >= 3) {
+          clearSelection();
+          uiState.selectedNodeId = node.id;
+          syncPropsPanel();
+          setPropsOpen(true);
+        }
       }
+      uiState.pointerDownPos = null;
       rightPanStart = null;
       return;
     }

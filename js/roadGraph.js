@@ -714,8 +714,37 @@ export class RoadGraph {
     };
 
     this.segments.set(seg.id, seg);
+    this._syncJunctionDefaults(n0Id);
+    this._syncJunctionDefaults(n1Id);
     this.version++;
     return seg;
+  }
+
+  /**
+   * Auto-configure junction defaults based on connected road types:
+   * Rural dirt, residential paving, and plain black asphalt junctions start
+   * unsignalized (no traffic lights, yellow box, or zebra cross) unless the
+   * player explicitly configures them in the intersection properties panel.
+   */
+  _syncJunctionDefaults(nodeId) {
+    const node = this.nodes.get(nodeId);
+    if (!node || node.roundaboutId || node._userConfiguredSignals) return;
+    const connected = this.getNodeSegments(nodeId);
+    if (connected.length < 3) return;
+    const allUnsignalized = connected.every(
+      (s) => s.type === 'dirt' || s.type === 'paving' || s.type === 'plain_asphalt'
+    );
+    if (allUnsignalized) {
+      node.signalMode = 'priority';
+      node.showYellowBox = false;
+      node.showZebraCross = false;
+      node._autoUnsignalized = true;
+    } else if (node._autoUnsignalized) {
+      node.signalMode = 'auto';
+      delete node.showYellowBox;
+      delete node.showZebraCross;
+      node._autoUnsignalized = false;
+    }
   }
 
   /**
@@ -1403,6 +1432,8 @@ export class RoadGraph {
     if (patch.direction !== undefined && !patch.laneDirs) {
       seg.laneDirs = defaultLaneDirs(seg.lanes, seg.direction);
     }
+    this._syncJunctionDefaults(seg.n0);
+    this._syncJunctionDefaults(seg.n1);
     this.version++;
   }
 

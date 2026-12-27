@@ -1769,7 +1769,49 @@ select:focus {
   flex: 1;
 }
 
-/* ==================== Camera Controls & Feedback ==================== */
+/* ==================== Side Tool Capsule & Camera Controls ==================== */
+
+.side-tool-capsule {
+  position: fixed;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 136px);
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(12px);
+}
+
+.side-tool-capsule .tool-btn {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  padding: 4px 2px;
+  border-radius: 999px;
+  gap: 1px;
+}
+
+.side-tool-capsule .tool-btn .tool-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.side-tool-capsule .tool-btn .tool-txt {
+  font-size: 9px;
+  line-height: 1;
+}
+
+.side-tool-capsule .tool-btn[data-tool="delete"].active {
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.35);
+}
 
 .camera-controls {
   position: fixed;
@@ -1938,6 +1980,11 @@ select:focus {
 
   .props-body {
     max-height: 40dvh;
+  }
+
+  .side-tool-capsule {
+    right: 8px;
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 276px);
   }
 
   .camera-controls {
