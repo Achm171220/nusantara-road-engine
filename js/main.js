@@ -9,7 +9,7 @@ import { TrafficSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
 import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
-import { dist, quadTangent } from './geometry.js';
+import { dist, quadTangent, splitQuad, quadLength } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad, buildInterchangePreset } from './slipRoads.js';
 import { ZoneManager, ZONE_TYPES, getBuildingSpec } from './zoning.js';
 
@@ -1959,7 +1959,13 @@ function computeSmartSnap(wx, wy, elev, shiftKey = false) {
   }
 
   const snapRadius = Math.max(14, 18 / camera.zoom);
-  const baseSnap = roadGraph.findSnapPoint(wx, wy, snapRadius, null, elev);
+  const isUnderpassBuild = (uiState.tool === 'straight' || uiState.tool === 'curve') && (uiState.buildConfig.type === 'underpass' || elev < 0);
+  const snapTargetElev = isUnderpassBuild ? 0 : elev;
+  let baseSnap = roadGraph.findSnapPoint(wx, wy, snapRadius, null, snapTargetElev);
+  if (isUnderpassBuild && baseSnap.type === 'free') {
+    const ugSnap = roadGraph.findSnapPoint(wx, wy, snapRadius, null, elev);
+    if (ugSnap.type !== 'free') baseSnap = ugSnap;
+  }
 
   // Priority 1 & 2: always snap cleanly to existing nodes/endpoints or mid-segments
   if (baseSnap.type !== 'free') {
@@ -2544,13 +2550,45 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     return;
   }
 
+  const isAutoUnderpassMode = uiState.buildConfig.type === 'underpass' || elev < 0;
+  const commitAutoUnderpass = (startSnapObj, ctrlPt, endSnapObj, depthElev) => {
+    const p0 = { x: startSnapObj.x, y: startSnapObj.y };
+    const p2 = { x: endSnapObj.x, y: endSnapObj.y };
+    const totalLen = quadLength(p0, ctrlPt, p2);
+    const rampFrac = Math.min(0.28, Math.max(0.16, 24 / Math.max(1, totalLen)));
+
+    // Split quadratic Bezier into 3 C1-continuous pieces: Entrance (0 -> -1), Tunnel (-1 -> -1), Exit (-1 -> 0)
+    const [qEnter, qRest] = splitQuad(p0, ctrlPt, p2, rampFrac);
+    const t2Rel = Math.max(0.15, Math.min(0.85, (1 - 2 * rampFrac) / Math.max(0.05, 1 - rampFrac)));
+    const [qTunnel, qExit] = splitQuad(qRest.p0, qRest.p1, qRest.p2, t2Rel);
+
+    roadGraph.pushHistory();
+    const n0 = resolveSnapNode(startSnapObj, 0);
+    const n1 = resolveSnapNode(endSnapObj, 0);
+    if (!n0 || !n1 || n0.id === n1.id) return false;
+
+    const nIn = roadGraph.addNode(qEnter.p2.x, qEnter.p2.y, depthElev);
+    const nOut = roadGraph.addNode(qTunnel.p2.x, qTunnel.p2.y, depthElev);
+    const rampCfg = { ...uiState.buildConfig, elevation: depthElev };
+    const tunnelCfg = { ...uiState.buildConfig, elevation: depthElev, sidewalk: false };
+
+    roadGraph.insertSegmentWithIntersections(n0.id, nIn.id, rampCfg, qEnter.p1);
+    roadGraph.insertSegmentWithIntersections(nIn.id, nOut.id, tunnelCfg, qTunnel.p1);
+    roadGraph.insertSegmentWithIntersections(nOut.id, n1.id, rampCfg, qExit.p1);
+    rebuildLaneGraph();
+    finishRoadChain();
+    showToast(`Underpass (0 → ${depthElev} → 0) selesai — jalur tertutup tanah (klik Edit untuk lihat lorong)`, 2800);
+    return true;
+  };
+
   if (uiState.tool === 'straight') {
     if (!uiState.buildStart) {
       if (!isPointInBoundary(snap.x, snap.y, currentTerrain)) {
         showToast('⚠ Jalan hanya dapat dibangun di dalam batas peta wilayah!', 1800);
         return;
       }
-      const startElev = getSnapElevation(snap, elev);
+      const snappedElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
+      const startElev = isAutoUnderpassMode && snappedElev >= 0 ? 0 : snappedElev;
       uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
       updateBuildHint();
     } else {
@@ -2564,8 +2602,22 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         return;
       }
       const connectedToExisting = snap.type === 'node' || snap.type === 'segment' || snap.type === 'roundabout';
-      const startElev = uiState.buildStart.elevation ?? elev;
-      const endElev = getSnapElevation(snap, elev);
+      const startElev = uiState.buildStart.elevation ?? (isAutoUnderpassMode ? 0 : elev);
+      const snappedEndElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
+      const endElev = isAutoUnderpassMode && snappedEndElev >= 0 ? 0 : snappedEndElev;
+
+      // Auto 0 -> -1 -> 0 Underpass (surface entrance -> buried tunnel -> surface exit)!
+      if (
+        isAutoUnderpassMode &&
+        !uiState.parallelMode &&
+        startElev === 0 &&
+        endElev === 0 &&
+        dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y) >= 42
+      ) {
+        commitAutoUnderpass(uiState.buildStart.snap, midCtrl, snap, Math.min(-1, elev || -1));
+        return;
+      }
+
       if (uiState.parallelMode) {
         commitParallelPair(uiState.buildStart, midCtrl, snap, startElev, endElev);
         uiState.buildConfig.elevation = endElev;
@@ -2609,7 +2661,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         showToast('⚠ Jalan hanya dapat dibangun di dalam batas peta wilayah!', 1800);
         return;
       }
-      const startElev = getSnapElevation(snap, elev);
+      const snappedElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
+      const startElev = isAutoUnderpassMode && snappedElev >= 0 ? 0 : snappedElev;
       uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
       uiState.curveCtrl = null;
       uiState.curveStage = 1;
@@ -2627,8 +2680,22 @@ function handleWorldClick(wx, wy, shiftKey = false) {
           return;
         }
         const connectedToExisting = snap.type === 'node' || snap.type === 'segment' || snap.type === 'roundabout';
-        const startElev = uiState.buildStart.elevation ?? elev;
-        const endElev = getSnapElevation(snap, elev);
+        const startElev = uiState.buildStart.elevation ?? (isAutoUnderpassMode ? 0 : elev);
+        const snappedEndElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
+        const endElev = isAutoUnderpassMode && snappedEndElev >= 0 ? 0 : snappedEndElev;
+
+        // Auto 0 -> -1 -> 0 Curved Underpass!
+        if (
+          isAutoUnderpassMode &&
+          !uiState.parallelMode &&
+          startElev === 0 &&
+          endElev === 0 &&
+          quadLength(uiState.buildStart, uiState.curveCtrl, snap) >= 42
+        ) {
+          commitAutoUnderpass(uiState.buildStart.snap, uiState.curveCtrl, snap, Math.min(-1, elev || -1));
+          return;
+        }
+
         if (uiState.parallelMode) {
           commitParallelPair(uiState.buildStart, uiState.curveCtrl, snap, startElev, endElev);
           uiState.buildConfig.elevation = endElev;

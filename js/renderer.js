@@ -8,7 +8,7 @@
 // - Detailed Indonesian vehicles with shadows, windshields, brake lights, and blinking turn signals
 
 import { TERRAIN_COLORS, ROAD_TYPES, LANE_WIDTH } from './constants.js';
-import { quadPoint, quadNormal, quadTangent, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon, sampleLUT } from './geometry.js';
+import { quadPoint, quadNormal, quadTangent, quadLength, dist, adaptiveQuadSteps, findQuadIntersections, pointInPolygon, sampleLUT } from './geometry.js';
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry, computeBottleneckTransition } from './roadGraph.js';
 import { computeIndependentSlipGeometry, evaluateSlipAnchor, MIN_ANCHOR_SPACING, computeInterchangeBlueprint } from './slipRoads.js';
 import {
@@ -556,13 +556,15 @@ export class GameRenderer {
       this._drawAlignmentGrid(ctx, terrain, camera);
     }
 
-    // 2. Subterranean Underpass layers (-2 & -1): road + subterranean vehicles pass UNDER railways & ground roads!
-    this._drawRoadLayer(ctx, roadGraph, -2, uiState);
-    this._drawVehicles(ctx, sim.vehicles, -2, sim.time);
-    this._drawRoadLayer(ctx, roadGraph, -1, uiState);
-    this._drawVehicles(ctx, sim.vehicles, -1, sim.time);
+    const showUnderground = this._isUndergroundViewActive(uiState);
 
-    // 2b. Concrete Underpass Tunnel Portals (Lorong Underpass) at tunnel entrances & exits
+    // 2. Open Surface Entrance/Exit Underpass Ramps (visible above -0.42m even when tunnel is buried under earth!)
+    if (!showUnderground) {
+      this._drawOpenUnderpassRamps(ctx, roadGraph, uiState);
+      this._drawVehicles(ctx, sim.vehicles, -1, sim.time, true); // Only vehicles still above tunnel portal (-0.42m)!
+    }
+
+    // 2b. Concrete Underpass Tunnel Portals (Lorong Underpass) ALWAYS visible on surface at tunnel entrances & exits!
     this._drawTunnelPortals(ctx, roadGraph);
 
     // 2c. Real OSM Surface Railway Tracks (KRL / KAI ballast, sleepers & steel rails — sit ABOVE underpasses!)
@@ -608,6 +610,15 @@ export class GameRenderer {
     this._drawTrafficLights(ctx, roadGraph, 0);
     if (terrain) {
       this._drawTrees(ctx, terrain, camera);
+    }
+
+    // 6b. Underground X-Ray View (ONLY visible when editing, deleting, upgrading, or actively building an underpass!)
+    if (showUnderground) {
+      this._drawRoadLayer(ctx, roadGraph, -2, uiState);
+      this._drawVehicles(ctx, sim.vehicles, -2, sim.time, false);
+      this._drawRoadLayer(ctx, roadGraph, -1, uiState);
+      this._drawVehicles(ctx, sim.vehicles, -1, sim.time, false);
+      this._drawTunnelPortals(ctx, roadGraph);
     }
 
     // 7. Road layer: Flyover (+1) & Upper Stack Viaduct (+2) with grounded shadows underneath
@@ -4376,6 +4387,72 @@ export class GameRenderer {
     }
   }
 
+  /**
+   * Returns true when the Underground X-Ray View should reveal buried underpasses (-1 / -2):
+   * Active while editing/deleting/upgrading roads OR while actively drawing an underpass!
+   */
+  _isUndergroundViewActive(uiState) {
+    if (!uiState) return false;
+    const tool = uiState.tool;
+    if (tool === 'select' || tool === 'delete' || tool === 'upgrade') return true;
+    const isBuildingUnderground =
+      (tool === 'straight' || tool === 'curve') &&
+      Boolean(uiState.buildStart) &&
+      ((uiState.buildConfig?.elevation || 0) < 0 || uiState.buildConfig?.type === 'underpass');
+    if (isBuildingUnderground) return true;
+    if (tool === 'slip' && uiState.slipStartAnchor && (uiState.slipStartAnchor.elevation || 0) < 0) return true;
+    return false;
+  }
+
+  /**
+   * In Normal Mode (buried underpass), render ONLY the open surface approach portion
+   * (elevation >= -0.42) of sloped 0 <-> -1 underpass ramps leading into the tunnel portals!
+   * Everything underground (< -0.42) stays realistically covered by terrain/earth.
+   */
+  _drawOpenUnderpassRamps(ctx, roadGraph, uiState) {
+    ctx.save();
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'round';
+    for (const seg of roadGraph.segments.values()) {
+      const el = roadGraph.getSegmentElevations(seg);
+      if (!el.isSloped || el.minE >= 0 || el.maxE < 0) continue;
+      const n0 = roadGraph.nodes.get(seg.n0);
+      const n1 = roadGraph.nodes.get(seg.n1);
+      if (!n0 || !n1) continue;
+
+      const tCross = (-0.42 - el.e0) / (el.e1 - el.e0);
+      if (tCross <= 0.03 || tCross >= 0.97) continue;
+      const tStart = el.e0 >= 0 ? 0 : tCross;
+      const tEnd = el.e0 >= 0 ? tCross : 1;
+
+      const spec = computeRoadGeometrySpec(seg);
+      const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
+
+      // Retaining shoulder / sidewalk border
+      this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
+      ctx.strokeStyle = seg.sidewalk ? '#c7ccc7' : '#32383c';
+      ctx.lineWidth = spec.totalW;
+      ctx.stroke();
+
+      // Surface descending asphalt leading into the portal mouth
+      this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
+      ctx.strokeStyle = preset.asphalt;
+      ctx.lineWidth = spec.pavedW;
+      ctx.stroke();
+
+      // Subtle dashed lane divider on open ramp
+      if (spec.lanes >= 2) {
+        this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
+        ctx.strokeStyle = seg.direction === 'both' ? '#f2c14e' : 'rgba(244, 246, 244, 0.85)';
+        ctx.lineWidth = 0.28;
+        ctx.setLineDash(seg.direction === 'both' ? [] : [3.0, 3.2]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
+  }
+
   _drawTunnelPortals(ctx, roadGraph) {
     ctx.save();
 
@@ -6464,7 +6541,7 @@ export class GameRenderer {
     }
   }
 
-  _drawVehicles(ctx, vehicles, elevation, simTime) {
+  _drawVehicles(ctx, vehicles, elevation, simTime, surfaceRampOnly = false) {
     const blinkOn = Math.floor(simTime * 3.5) % 2 === 0;
     const isNight = this._timeOfDay === 'night';
     const isDusk = this._timeOfDay === 'dusk';
@@ -6488,6 +6565,8 @@ export class GameRenderer {
         vLayer = v.lane && v.lane.renderLayer !== undefined ? v.lane.renderLayer : Math.round(v.elevation);
       }
       if (vLayer !== elevation) continue;
+      // In Normal Mode (buried underpass), hide vehicles once they pass beneath the concrete tunnel portal (-0.42)!
+      if (surfaceRampOnly && (v.elevation ?? -1) < -0.42) continue;
 
       const { length, width } = v.spec;
       ctx.save();
@@ -7469,7 +7548,78 @@ export class GameRenderer {
 
       const roadInBounds = isCurveInBoundary(buildStart, ctrl, end, terrain, 14);
       ctx.lineCap = 'round';
-      if (uiState.parallelMode) {
+      const previewStartElev = buildStart.elevation ?? (buildConfig.type === 'underpass' || (buildConfig.elevation || 0) < 0 ? 0 : (buildConfig.elevation || 0));
+      const previewEndSnapElev =
+        snapPoint && snapPoint.node
+          ? (snapPoint.node.elevation || 0)
+          : snapPoint && snapPoint.seg
+            ? Math.round(roadGraph.getSegmentElevationAt(snapPoint.seg, snapPoint.t))
+            : 0;
+      const isAutoUnderpassPreview =
+        !uiState.parallelMode &&
+        (buildConfig.type === 'underpass' || (buildConfig.elevation || 0) < 0) &&
+        previewStartElev === 0 &&
+        previewEndSnapElev >= 0 &&
+        quadLength(buildStart, ctrl, end) >= 42;
+
+      if (isAutoUnderpassPreview) {
+        const totalL = quadLength(buildStart, ctrl, end);
+        const rampFrac = Math.min(0.28, Math.max(0.16, 24 / Math.max(1, totalL)));
+        const tPortalIn = rampFrac * 0.42;
+        const tPortalOut = 1 - rampFrac * 0.42;
+
+        // 1. Buried Underground Tunnel Preview (-1) in crisp X-ray cyan-slate with dashed walls
+        this._traceSubQuad(ctx, buildStart, ctrl, end, tPortalIn, tPortalOut);
+        ctx.strokeStyle = roadInBounds ? 'rgba(14, 165, 233, 0.24)' : 'rgba(229, 72, 77, 0.42)';
+        ctx.lineWidth = spec.totalW + 3.2;
+        ctx.stroke();
+
+        this._traceSubQuad(ctx, buildStart, ctrl, end, tPortalIn, tPortalOut);
+        ctx.strokeStyle = roadInBounds ? 'rgba(30, 48, 62, 0.72)' : 'rgba(201, 51, 56, 0.55)';
+        ctx.lineWidth = spec.pavedW;
+        ctx.stroke();
+
+        this._traceSubQuad(ctx, buildStart, ctrl, end, tPortalIn, tPortalOut);
+        ctx.strokeStyle = roadInBounds ? '#38bdf8' : '#ffd2d4';
+        ctx.lineWidth = 0.75;
+        ctx.setLineDash([4.2, 3.6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 2. Open Surface Entrance (0 -> -1) & Exit (-1 -> 0) Ramps
+        for (const [tA, tB] of [[0, tPortalIn], [tPortalOut, 1]]) {
+          this._traceSubQuad(ctx, buildStart, ctrl, end, tA, tB);
+          ctx.strokeStyle = roadInBounds ? 'rgba(29, 107, 76, 0.38)' : 'rgba(229, 72, 77, 0.45)';
+          ctx.lineWidth = spec.totalW + 2.0;
+          ctx.stroke();
+          this._traceSubQuad(ctx, buildStart, ctrl, end, tA, tB);
+          ctx.strokeStyle = roadInBounds ? 'rgba(65, 74, 80, 0.90)' : 'rgba(201, 51, 56, 0.65)';
+          ctx.lineWidth = spec.pavedW;
+          ctx.stroke();
+        }
+
+        // 3. Live Tunnel Portal Lintel Preview Markers at BOTH entrance & exit!
+        const drawPreviewPortal = (tPos, label) => {
+          const pp = quadPoint(buildStart, ctrl, end, tPos);
+          const pt = quadTangent(buildStart, ctrl, end, tPos);
+          const ang = Math.atan2(pt.y, pt.x);
+          const hw = spec.pavedW * 0.5 + 1.4;
+          ctx.save();
+          ctx.translate(pp.x, pp.y);
+          ctx.rotate(ang);
+          ctx.fillStyle = '#dfe5e0';
+          ctx.strokeStyle = '#0ea5e9';
+          ctx.lineWidth = 0.5;
+          ctx.fillRect(-1.5, -hw, 3.0, hw * 2);
+          ctx.strokeRect(-1.5, -hw, 3.0, hw * 2);
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(-0.5, -hw + 1.0, 1.0, (hw - 1.0) * 2);
+          ctx.restore();
+          drawPinLabel(pp.x, pp.y - hw - 3 * invScale, label, '#0369a1');
+        };
+        drawPreviewPortal(tPortalIn, 'PORTAL MASUK (0→-1)');
+        drawPreviewPortal(tPortalOut, 'PORTAL KELUAR (-1→0)');
+      } else if (uiState.parallelMode) {
         // Parallel Road Mode (Fase 2): preview TWO opposing one-way carriageways simultaneously!
         const singleCfg = { ...buildConfig, direction: 'forward', median: false };
         const singleSpec = computeRoadGeometrySpec(singleCfg);
