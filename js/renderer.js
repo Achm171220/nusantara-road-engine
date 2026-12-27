@@ -42,6 +42,7 @@ export class GameRenderer {
   }
 
   _initPatterns() {
+    // 1. Subtle asphalt hotmix grain pattern
     const pCanvas = document.createElement('canvas');
     pCanvas.width = 64;
     pCanvas.height = 64;
@@ -56,6 +57,56 @@ export class GameRenderer {
       pCtx.fillRect(x, y, 2, 2);
     }
     this.asphaltPattern = this.ctx.createPattern(pCanvas, 'repeat');
+
+    // 2. Indonesian Residential Interlocking Paving Block (Conblock) pattern
+    const pvCanvas = document.createElement('canvas');
+    pvCanvas.width = 32;
+    pvCanvas.height = 32;
+    const pvCtx = pvCanvas.getContext('2d');
+    pvCtx.clearRect(0, 0, 32, 32);
+    const brickW = 8;
+    const brickH = 4;
+    for (let row = 0; row < 8; row++) {
+      const xOff = (row % 2) * (brickW * 0.5);
+      for (let col = -1; col < 5; col++) {
+        const bx = col * brickW + xOff;
+        const by = row * brickH;
+        const shade = ((row * 5 + col * 3) & 3);
+        pvCtx.fillStyle =
+          shade === 0
+            ? 'rgba(255,255,255,0.11)'
+            : shade === 1
+              ? 'rgba(0,0,0,0.08)'
+              : shade === 2
+                ? 'rgba(255,255,255,0.05)'
+                : 'rgba(0,0,0,0.03)';
+        pvCtx.fillRect(bx + 0.5, by + 0.5, brickW - 1, brickH - 1);
+        pvCtx.strokeStyle = 'rgba(42, 48, 54, 0.28)';
+        pvCtx.lineWidth = 0.6;
+        pvCtx.strokeRect(bx + 0.3, by + 0.3, brickW - 0.6, brickH - 0.6);
+      }
+    }
+    this.pavingPattern = this.ctx.createPattern(pvCanvas, 'repeat');
+
+    // 3. Rural Indonesian Dirt / Sirtu Road organic soil & gravel pattern
+    const dtCanvas = document.createElement('canvas');
+    dtCanvas.width = 64;
+    dtCanvas.height = 64;
+    const dtCtx = dtCanvas.getContext('2d');
+    dtCtx.clearRect(0, 0, 64, 64);
+    for (let i = 0; i < 220; i++) {
+      const x = (i * 37 + 11) % 64;
+      const y = (i * 53 + 7) % 64;
+      const sz = i % 5 === 0 ? 3 : 2;
+      dtCtx.fillStyle =
+        i % 3 === 0
+          ? 'rgba(116, 84, 52, 0.16)'
+          : i % 3 === 1
+            ? 'rgba(218, 194, 156, 0.14)'
+            : 'rgba(84, 62, 38, 0.12)';
+      dtCtx.fillRect(x, y, sz, sz);
+    }
+    this.dirtPattern = this.ctx.createPattern(dtCanvas, 'repeat');
   }
 
   invalidateTerrain() {
@@ -4961,13 +5012,40 @@ export class GameRenderer {
       }
     };
 
-    // PASS 1: Unified Sidewalks & Curbs (segments + junction fillets + smooth bend fillets -> zero seams!)
+    // PASS 1: Unified Sidewalks, Curbs & Feathered Dirt Road Verges (segments + junction fillets + smooth bend fillets -> zero seams!)
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
-      const swColor = elevation < 0 ? '#1d2226' : seg.sidewalk ? '#c7ccc7' : '#32383c';
+      if (seg.type === 'dirt' && elevation >= 0) {
+        // Multi-layer soft feathered earthen gradient along rural dirt road edges (blends smoothly into grass!)
+        const dirtBands = [
+          { extra: 5.4, color: 'rgba(146, 118, 78, 0.16)' },
+          { extra: 3.3, color: 'rgba(150, 120, 80, 0.34)' },
+          { extra: 1.6, color: 'rgba(154, 124, 83, 0.58)' },
+        ];
+        for (const band of dirtBands) {
+          traceSegBody(seg, n0, n1);
+          ctx.strokeStyle = band.color;
+          ctx.lineWidth = spec.pavedW + band.extra;
+          ctx.stroke();
+          drawDeadEndCaps(seg, n0, n1, (spec.pavedW + band.extra) * 0.5, band.color);
+        }
+        continue;
+      }
+      const swColor =
+        elevation < 0
+          ? '#1d2226'
+          : seg.type === 'paving'
+            ? (seg.sidewalk ? '#d6dcd8' : '#788086')
+            : seg.type === 'plain_asphalt'
+              ? (seg.sidewalk ? '#c7ccc7' : '#20252a')
+              : seg.type === 'local'
+                ? (seg.sidewalk ? '#cfd3ce' : '#41484d')
+                : seg.sidewalk
+                  ? '#c7ccc7'
+                  : '#32383c';
       const swWidth = spec.totalW + (seg.barrier ? 1.4 : 0);
       traceSegBody(seg, n0, n1);
       ctx.strokeStyle = swColor;
@@ -4989,7 +5067,7 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // PASS 2: Unified Asphalt Surface (segments + junction fillets + smooth bend fillets -> completely seamless!)
+    // PASS 2: Unified Asphalt / Paving / Dirt Surface (segments + junction fillets + smooth bend fillets -> completely seamless!)
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
@@ -5008,8 +5086,14 @@ export class GameRenderer {
       this._traceJunctionFilletPoly(ctx, jInfo, 'halfP');
       ctx.fillStyle = jInfo.matchColor;
       ctx.fill();
-      if (this.asphaltPattern) {
-        ctx.fillStyle = this.asphaltPattern;
+      const jPat =
+        jInfo.matchColor === ROAD_TYPES.paving.asphalt
+          ? this.pavingPattern
+          : jInfo.matchColor === ROAD_TYPES.dirt.asphalt
+            ? this.dirtPattern
+            : this.asphaltPattern;
+      if (jPat) {
+        ctx.fillStyle = jPat;
         ctx.fill();
       }
     }
@@ -5017,21 +5101,33 @@ export class GameRenderer {
       this._traceBendFilletPoly(ctx, bInfo, 'halfP');
       ctx.fillStyle = bInfo.matchColor;
       ctx.fill();
-      if (this.asphaltPattern) {
-        ctx.fillStyle = this.asphaltPattern;
+      const bPat =
+        bInfo.matchColor === ROAD_TYPES.paving.asphalt
+          ? this.pavingPattern
+          : bInfo.matchColor === ROAD_TYPES.dirt.asphalt
+            ? this.dirtPattern
+            : this.asphaltPattern;
+      if (bPat) {
+        ctx.fillStyle = bPat;
         ctx.fill();
       }
     }
 
-    // PASS 3: Subtle asphalt grain & selection highlight
+    // PASS 3: Cached surface grain (asphalt / paving conblock / rural dirt) & selection highlight
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
       traceSegBody(seg, n0, n1);
-      if (this.asphaltPattern) {
-        ctx.strokeStyle = this.asphaltPattern;
+      const segPat =
+        elevation >= 0 && seg.type === 'paving'
+          ? this.pavingPattern
+          : elevation >= 0 && seg.type === 'dirt'
+            ? this.dirtPattern
+            : this.asphaltPattern;
+      if (segPat) {
+        ctx.strokeStyle = segPat;
         ctx.lineWidth = spec.pavedW;
         ctx.stroke();
       }
@@ -6060,8 +6156,65 @@ export class GameRenderer {
     // are rendered seamlessly from one shared parametric contour in _drawJakartaRoundaboutMarkings!
     const edgeOff = spec.carriagewayW * 0.5;
     if (seg.isRoundabout) return;
-    drawOffsetCurve(-edgeOff, preset.edgeColor, 0.35);
-    drawOffsetCurve(edgeOff, preset.edgeColor, 0.35);
+
+    const markStyle = preset.markingStyle || 'standard';
+
+    // Rural Dirt Road: subtle compacted wheel ruts along each lane, ZERO painted road markings!
+    if (seg.type === 'dirt') {
+      for (const l of spec.laneOffsets) {
+        drawOffsetCurve(l.offset - 0.62, 'rgba(98, 72, 44, 0.34)', 0.44);
+        drawOffsetCurve(l.offset + 0.62, 'rgba(98, 72, 44, 0.34)', 0.44);
+      }
+      if (seg.barrier) {
+        drawOffsetCurve(-spec.pavedW * 0.5, '#92795e', 0.55);
+        drawOffsetCurve(spec.pavedW * 0.5, '#92795e', 0.55);
+      }
+      return;
+    }
+
+    // Plain Black Hotmix Asphalt: 100% clean polos without any painted road markings!
+    if (markStyle === 'none') {
+      if (seg.barrier) {
+        drawOffsetCurve(-spec.pavedW * 0.5, '#d2d7d4', 0.65);
+        drawOffsetCurve(spec.pavedW * 0.5, '#d2d7d4', 0.65);
+      }
+      if ((seg.elevation || 0) < 0) {
+        drawOffsetCurve(-spec.totalW * 0.5, 'rgba(255,255,255,0.45)', 0.5, [4, 4]);
+        drawOffsetCurve(spec.totalW * 0.5, 'rgba(255,255,255,0.45)', 0.5, [4, 4]);
+      }
+      return;
+    }
+
+    // Residential Paving Road (2-lane Conblock): crisp concrete kerb borders & subtle stone center seam
+    if (markStyle === 'paving') {
+      drawOffsetCurve(-edgeOff, '#d8deda', 0.48);
+      drawOffsetCurve(edgeOff, '#d8deda', 0.48);
+      drawOffsetCurve(-edgeOff + 0.32, 'rgba(64, 72, 78, 0.38)', 0.18);
+      drawOffsetCurve(edgeOff - 0.32, 'rgba(64, 72, 78, 0.38)', 0.18);
+      if (spec.laneOffsets.length >= 2) {
+        const midOff = (spec.laneOffsets[0].offset + spec.laneOffsets[spec.laneOffsets.length - 1].offset) * 0.5;
+        drawOffsetCurve(midOff, 'rgba(64, 72, 78, 0.34)', 0.24, [1.6, 1.2]);
+      }
+      if (seg.barrier) {
+        drawOffsetCurve(-spec.pavedW * 0.5, '#d2d7d4', 0.65);
+        drawOffsetCurve(spec.pavedW * 0.5, '#d2d7d4', 0.65);
+      }
+      return;
+    }
+
+    // Outer solid edge lines (Local = subtle thin neighborhood edge; Collector/Arterial/Utama = crisp bold edge)
+    const edgeLineW = markStyle === 'local' ? 0.22 : markStyle === 'collector' ? 0.38 : 0.35;
+    drawOffsetCurve(-edgeOff, preset.edgeColor, edgeLineW);
+    drawOffsetCurve(edgeOff, preset.edgeColor, edgeLineW);
+
+    // Collector distinctive Indonesian black-and-white kanstin curb accent along sidewalk borders!
+    if (markStyle === 'collector' && seg.sidewalk && (seg.elevation || 0) >= 0) {
+      const curbOff = spec.pavedW * 0.5 + 0.18;
+      drawOffsetCurve(-curbOff, '#eef2ef', 0.42);
+      drawOffsetCurve(-curbOff, '#252b30', 0.42, [1.8, 1.8]);
+      drawOffsetCurve(curbOff, '#eef2ef', 0.42);
+      drawOffsetCurve(curbOff, '#252b30', 0.42, [1.8, 1.8]);
+    }
 
     // Guardrail / barrier visual on edges
     if (seg.barrier) {
@@ -6076,9 +6229,14 @@ export class GameRenderer {
       const midOff = (lA.offset + lB.offset) * 0.5;
       if (lA.dir !== lB.dir) {
         if (spec.hasMedian) continue;
-        // Double yellow center line for opposing directions
-        drawOffsetCurve(midOff - 0.32, '#f2c14e', 0.28);
-        drawOffsetCurve(midOff + 0.32, '#f2c14e', 0.28);
+        if (markStyle === 'local') {
+          // Local neighborhood road: single subtle dashed white center line (clearly distinct from Collector!)
+          drawOffsetCurve(midOff, 'rgba(232, 238, 234, 0.62)', 0.22, [2.4, 3.8]);
+        } else {
+          // Collector / Arterial / Utama: crisp Indonesian Dishub double yellow center line
+          drawOffsetCurve(midOff - 0.32, '#f2c14e', 0.28);
+          drawOffsetCurve(midOff + 0.32, '#f2c14e', 0.28);
+        }
       } else {
         // Dashed white lane divider
         drawOffsetCurve(midOff, 'rgba(244, 246, 244, 0.85)', 0.24, [3.2, 3.6]);
@@ -6112,26 +6270,28 @@ export class GameRenderer {
       drawOffsetCurve(spec.totalW * 0.5, 'rgba(255,255,255,0.45)', 0.5, [4, 4]);
     }
 
-    // Directional lane arrows along the curve
-    const arrowTs = seg.isRoundabout ? [0.5] : [0.3, 0.7];
-    ctx.fillStyle = seg.busway ? 'rgba(255, 240, 232, 0.75)' : 'rgba(244, 247, 244, 0.62)';
-    for (const t of arrowTs) {
-      const p = quadPoint(n0, seg.ctrl, n1, t);
-      const n = quadNormal(n0, seg.ctrl, n1, t);
-      const tan = quadTangent(n0, seg.ctrl, n1, t);
-      const baseAngle = Math.atan2(tan.y, tan.x);
-      for (const l of spec.laneOffsets) {
-        ctx.save();
-        ctx.translate(p.x + n.x * l.offset, p.y + n.y * l.offset);
-        ctx.rotate(l.dir > 0 ? baseAngle : baseAngle + Math.PI);
-        ctx.beginPath();
-        ctx.moveTo(1.7, 0);
-        ctx.lineTo(-1.1, -0.95);
-        ctx.lineTo(-0.55, 0);
-        ctx.lineTo(-1.1, 0.95);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+    // Directional lane arrows along the curve (omitted on quiet Local neighborhood roads for clear distinction from Collector!)
+    if (markStyle !== 'local') {
+      const arrowTs = seg.isRoundabout ? [0.5] : [0.3, 0.7];
+      ctx.fillStyle = seg.busway ? 'rgba(255, 240, 232, 0.75)' : 'rgba(244, 247, 244, 0.62)';
+      for (const t of arrowTs) {
+        const p = quadPoint(n0, seg.ctrl, n1, t);
+        const n = quadNormal(n0, seg.ctrl, n1, t);
+        const tan = quadTangent(n0, seg.ctrl, n1, t);
+        const baseAngle = Math.atan2(tan.y, tan.x);
+        for (const l of spec.laneOffsets) {
+          ctx.save();
+          ctx.translate(p.x + n.x * l.offset, p.y + n.y * l.offset);
+          ctx.rotate(l.dir > 0 ? baseAngle : baseAngle + Math.PI);
+          ctx.beginPath();
+          ctx.moveTo(1.7, 0);
+          ctx.lineTo(-1.1, -0.95);
+          ctx.lineTo(-0.55, 0);
+          ctx.lineTo(-1.1, 0.95);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
       }
     }
 
