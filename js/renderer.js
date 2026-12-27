@@ -540,17 +540,15 @@ export class GameRenderer {
       this._drawWaterAnimations(ctx, terrain, camera, sim ? sim.time : 0);
       // New terraced rice paddies & green plots formed neatly alongside roads crossing farmland/green zones
       this._drawRoadsideLandPlots(ctx);
-      // Subtle tropical trees (cleared accurately with animated "poof!" effect when roads are built)
-      this._drawTrees(ctx, terrain, camera);
+      // Hillside embankments & over-water bridge shadows sit cleanly beneath roads, buildings & trees
+      this._drawHillEmbankments(ctx);
+      this._drawBridgeShadows(ctx);
       // Phase 4: Dynamic Nusantara roadside houses & modern ruko along built roads (0% parallax!)
       this._drawRoadsideBuildings(ctx, camera);
       // Phase 5: Player-painted TheoTown-style 2D Zones & Growing Buildings (R, C, I, Park)
       if (zoneManager) {
         this._drawZones(ctx, zoneManager, camera, sim ? sim.time : 0, uiState);
       }
-      // Hillside embankments & over-water bridge shadows sit cleanly beneath roads
-      this._drawHillEmbankments(ctx);
-      this._drawBridgeShadows(ctx);
     }
 
     // 1b. Optional straight alignment helper grid (world coordinates, zero parallax)
@@ -558,11 +556,16 @@ export class GameRenderer {
       this._drawAlignmentGrid(ctx, terrain, camera);
     }
 
-    // 2. Road layers: Deep Underpass (-2) & Underpass (-1)
+    // 2. Subterranean Underpass layers (-2 & -1): road + subterranean vehicles pass UNDER railways & ground roads!
     this._drawRoadLayer(ctx, roadGraph, -2, uiState);
+    this._drawVehicles(ctx, sim.vehicles, -2, sim.time);
     this._drawRoadLayer(ctx, roadGraph, -1, uiState);
+    this._drawVehicles(ctx, sim.vehicles, -1, sim.time);
 
-    // 2b. Real OSM Surface Railway Tracks (KRL / KAI ballast, sleepers & steel rails)
+    // 2b. Concrete Underpass Tunnel Portals (Lorong Underpass) at tunnel entrances & exits
+    this._drawTunnelPortals(ctx, roadGraph);
+
+    // 2c. Real OSM Surface Railway Tracks (KRL / KAI ballast, sleepers & steel rails — sit ABOVE underpasses!)
     if (terrain && terrain.railways && terrain.railways.length > 0) {
       this._drawRailways(ctx, terrain, camera);
     }
@@ -570,10 +573,13 @@ export class GameRenderer {
     // 3. Road layer: Ground (0)
     this._drawRoadLayer(ctx, roadGraph, 0, uiState);
 
-    // 3a. Red "BUS STOP" & Indonesian Street Facility (Ojol / GTO) asphalt markings (sit flush under vehicles!)
+    // 3a. Flush Asphalt Markings: Bus Stop, Ojol/GTO & Railway Crossing Planks + X KA + Garis Henti (BELOW ground vehicles!)
     if (zoneManager) {
       this._drawBusStopMarkings(ctx, zoneManager, camera);
       this._drawStreetPropMarkings(ctx, zoneManager, camera);
+    }
+    if (sim && sim.railCrossings && sim.railCrossings.length > 0) {
+      this._drawRailCrossingMarkings(ctx, sim, camera);
     }
 
     // 3b. Bridge concrete abutments, side decks & metallic railings where roads cross rivers/situ
@@ -584,10 +590,10 @@ export class GameRenderer {
     // 4. Roundabout central tropical islands (sit flush inside the circular/oval ring)
     this._drawRoundaboutIslands(ctx, roadGraph, camera, uiState);
 
-    // 5. Vehicles on subterranean & ground + Animated 2D Citizens, Bus Shelters, Street Facilities, PKL/Warung Tenda & KRL Trains!
-    this._drawVehicles(ctx, sim.vehicles, -2, sim.time);
-    this._drawVehicles(ctx, sim.vehicles, -1, sim.time);
+    // 5. Ground Vehicles (0) drive cleanly OVER all asphalt markings & UNDER boom gates/flyovers!
     this._drawVehicles(ctx, sim.vehicles, 0, sim.time);
+
+    // 5b. Above-ground street elements: KRL Trains & Vertical Boom Gates, Citizens, Shelters, Street Props, PKL/Warung Tenda
     if (sim && (sim.railCrossings?.length > 0 || sim.trains?.length > 0)) {
       this._drawRailCrossingsAndTrains(ctx, sim, camera);
     }
@@ -598,8 +604,11 @@ export class GameRenderer {
       this._drawIndonesianStreetAtmosphere(ctx, zoneManager, roadGraph, camera, sim ? sim.time : 0);
     }
 
-    // 6. Traffic lights at ground junctions
+    // 6. Traffic lights at ground junctions & Tropical Tree Canopies (above embankments/lawns, cleared from roads & rails, below flyovers!)
     this._drawTrafficLights(ctx, roadGraph, 0);
+    if (terrain) {
+      this._drawTrees(ctx, terrain, camera);
+    }
 
     // 7. Road layer: Flyover (+1) & Upper Stack Viaduct (+2) with grounded shadows underneath
     this._drawRoadLayer(ctx, roadGraph, 1, uiState);
@@ -721,6 +730,27 @@ export class GameRenderer {
           if (dist(tr.x, tr.y, rb.cx, rb.cy) < rb.radius + 14) {
             blocked = true;
             break;
+          }
+        }
+      }
+      if (!blocked && terrain.railways && terrain.railways.length > 0) {
+        const railClear = 6.8 + tr.radius * 0.55;
+        const railClearSq = railClear * railClear;
+        for (let r = 0; r < terrain.railways.length && !blocked; r++) {
+          const rPts = terrain.railways[r].points;
+          if (!rPts || rPts.length < 2) continue;
+          for (let k = 0; k < rPts.length - 1; k++) {
+            const ax = rPts[k].x, ay = rPts[k].y;
+            const bx = rPts[k + 1].x, by = rPts[k + 1].y;
+            const dx = bx - ax, dy = by - ay;
+            const lenSq = dx * dx + dy * dy;
+            const t = lenSq > 1e-4 ? Math.max(0, Math.min(1, ((tr.x - ax) * dx + (tr.y - ay) * dy) / lenSq)) : 0;
+            const px = ax + dx * t;
+            const py = ay + dy * t;
+            if ((tr.x - px) * (tr.x - px) + (tr.y - py) * (tr.y - py) < railClearSq) {
+              blocked = true;
+              break;
+            }
           }
         }
       }
@@ -2725,9 +2755,85 @@ export class GameRenderer {
   }
 
   /**
-   * Fase C: Render Automatic Railway Level Crossings (Perlintasan Sebidang KRL) with animated
-   * yellow-black striped barrier arms, alternating flashing red sirens, and the iconic
-   * Indonesian KRL Commuter Line Merah-Putih 4-car articulated train!
+   * Fase C (Flush Asphalt Layer — BELOW Ground Vehicles):
+   * Concrete level crossing planks, yellow hazard borders, solid white Garis Henti (Stop Line),
+   * and Indonesian Dishub/KAI "X KA" pavement warning markings so vehicles always drive cleanly ON TOP!
+   */
+  _drawRailCrossingMarkings(ctx, sim, camera) {
+    if (!sim || !sim.railCrossings || sim.railCrossings.length === 0) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 42;
+    ctx.save();
+    for (const rc of sim.railCrossings) {
+      if (rc.x < bounds.minX - pad || rc.x > bounds.maxX + pad || rc.y < bounds.minY - pad || rc.y > bounds.maxY + pad) {
+        continue;
+      }
+      const halfP = Math.max(4.5, rc.roadHalfP || 6.5);
+      const halfC = Math.max(3.4, halfP - 0.8);
+      ctx.save();
+      ctx.translate(rc.x, rc.y);
+      ctx.rotate(rc.roadAngle || 0);
+
+      // 1. Concrete/timber level crossing deck planks with yellow-black hazard borders
+      ctx.fillStyle = 'rgba(71, 85, 105, 0.62)';
+      ctx.fillRect(-2.5, -halfP, 5.0, halfP * 2);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 0.34;
+      ctx.setLineDash([0.9, 0.9]);
+      ctx.beginPath();
+      ctx.moveTo(-2.55, -halfC);
+      ctx.lineTo(-2.55, halfC);
+      ctx.moveTo(2.55, -halfC);
+      ctx.lineTo(2.55, halfC);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 2. Authentic Indonesian Railway Crossing Asphalt Markings (Garis Henti + Marka X KA) on BOTH approaches
+      for (const side of [-1, 1]) {
+        // Solid white Stop Line (Garis Henti) before barrier gate
+        const stopX = side * 5.2;
+        ctx.strokeStyle = 'rgba(248, 250, 248, 0.94)';
+        ctx.lineWidth = 0.52;
+        ctx.beginPath();
+        ctx.moveTo(stopX, -halfC + 0.25);
+        ctx.lineTo(stopX, halfC - 0.25);
+        ctx.stroke();
+
+        // Large white "X" + "KA" asphalt warning marking ~10.6m before crossing
+        const markX = side * 10.6;
+        const xHalfW = Math.min(2.3, halfC * 0.56);
+        const xHalfL = 2.1;
+        ctx.strokeStyle = 'rgba(248, 250, 248, 0.84)';
+        ctx.lineWidth = 0.44;
+        ctx.beginPath();
+        ctx.moveTo(markX - xHalfL, -xHalfW);
+        ctx.lineTo(markX + xHalfL, xHalfW);
+        ctx.moveTo(markX - xHalfL, xHalfW);
+        ctx.lineTo(markX + xHalfL, -xHalfW);
+        ctx.stroke();
+
+        // "K" and "A" flanking the X (standard Indonesian Dishub/KAI pavement marking!)
+        ctx.save();
+        ctx.translate(markX, 0);
+        ctx.rotate(side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+        ctx.fillStyle = 'rgba(248, 250, 248, 0.86)';
+        ctx.font = '800 1.85px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('K', -xHalfW * 0.72, 0);
+        ctx.fillText('A', xHalfW * 0.72, 0);
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Fase C (Above-Asphalt Layer — ABOVE Ground Vehicles):
+   * Automated Indonesian Vertical Boom Gates (Palang Naik-Turun Merah-Putih), Twin Alternating
+   * Flashing Red Lights, St. Andrew's Cross Sign, and the 4-Car KRL Commuter Line Train!
    */
   _drawRailCrossingsAndTrains(ctx, sim, camera) {
     const bounds = camera.getVisibleBounds();
@@ -2735,7 +2841,7 @@ export class GameRenderer {
     const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
     const flashA = Math.floor((sim.time || 0) * 5.0) % 2 === 0;
 
-    // 1. Authentic Indonesian Railway Level Crossing (Marka X KA, Garis Henti, Palang Naik-Turun Merah-Putih & Lampu Kedip Ganda)
+    // 1. Physical Boom Gates (Palang Naik-Turun Merah-Putih) + Twin Flashing Red Lights + Rambu Silang X
     if (sim.railCrossings && sim.railCrossings.length > 0) {
       ctx.save();
       for (const rc of sim.railCrossings) {
@@ -2743,63 +2849,11 @@ export class GameRenderer {
           continue;
         }
         const halfP = Math.max(4.5, rc.roadHalfP || 6.5);
-        const halfC = Math.max(3.4, halfP - 0.8);
         ctx.save();
         ctx.translate(rc.x, rc.y);
         ctx.rotate(rc.roadAngle || 0);
 
-        // 1a. Concrete/timber level crossing deck planks with yellow-black hazard borders
-        ctx.fillStyle = 'rgba(71, 85, 105, 0.62)';
-        ctx.fillRect(-2.5, -halfP, 5.0, halfP * 2);
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 0.34;
-        ctx.setLineDash([0.9, 0.9]);
-        ctx.beginPath();
-        ctx.moveTo(-2.55, -halfC);
-        ctx.lineTo(-2.55, halfC);
-        ctx.moveTo(2.55, -halfC);
-        ctx.lineTo(2.55, halfC);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // 1b. Authentic Indonesian Railway Crossing Asphalt Markings (Garis Henti + Marka X KA) on BOTH approaches
-        for (const side of [-1, 1]) {
-          // Solid white Stop Line (Garis Henti) before barrier gate
-          const stopX = side * 5.2;
-          ctx.strokeStyle = 'rgba(248, 250, 248, 0.94)';
-          ctx.lineWidth = 0.52;
-          ctx.beginPath();
-          ctx.moveTo(stopX, -halfC + 0.25);
-          ctx.lineTo(stopX, halfC - 0.25);
-          ctx.stroke();
-
-          // Large white "X" + "KA" asphalt warning marking ~10.8m before crossing
-          const markX = side * 10.6;
-          const xHalfW = Math.min(2.3, halfC * 0.56);
-          const xHalfL = 2.1;
-          ctx.strokeStyle = 'rgba(248, 250, 248, 0.84)';
-          ctx.lineWidth = 0.44;
-          ctx.beginPath();
-          ctx.moveTo(markX - xHalfL, -xHalfW);
-          ctx.lineTo(markX + xHalfL, xHalfW);
-          ctx.moveTo(markX - xHalfL, xHalfW);
-          ctx.lineTo(markX + xHalfL, -xHalfW);
-          ctx.stroke();
-
-          // "K" and "A" flanking the X (standard Indonesian Dishub/KAI pavement marking!)
-          ctx.save();
-          ctx.translate(markX, 0);
-          ctx.rotate(side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
-          ctx.fillStyle = 'rgba(248, 250, 248, 0.86)';
-          ctx.font = '800 1.85px "Plus Jakarta Sans", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('K', -xHalfW * 0.72, 0);
-          ctx.fillText('A', xHalfW * 0.72, 0);
-          ctx.restore();
-        }
-
-        // 1c. Indonesian Vertical Boom Gates (Palang Naik-Turun Merah-Putih) + Twin Flashing Red Lights + Rambu Silang X
+        // Indonesian Vertical Boom Gates (Palang Naik-Turun Merah-Putih) + Twin Flashing Red Lights + Rambu Silang X
         const closed = rc.gateClosed || 0;
         // Vertical pitch angle: 0 = nearly upright (open), PI/2 = fully lowered across road (closed)
         const pitchRad = 0.14 + closed * (Math.PI * 0.5 - 0.14);
@@ -4324,49 +4378,132 @@ export class GameRenderer {
 
   _drawTunnelPortals(ctx, roadGraph) {
     ctx.save();
+
+    const drawPortalAt = (px, py, ang, halfW) => {
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(ang); // +x points INTO the dark underground tunnel, -x points OUT toward open ramp/approach
+
+      // 1. Deep recessed tunnel mouth gradient fading smoothly into the underground passage
+      const mouthGrad = ctx.createLinearGradient(-1.5, 0, 10.5, 0);
+      mouthGrad.addColorStop(0, 'rgba(12, 16, 20, 0.12)');
+      mouthGrad.addColorStop(0.28, 'rgba(10, 14, 18, 0.78)');
+      mouthGrad.addColorStop(1, 'rgba(10, 14, 18, 0.28)');
+      ctx.fillStyle = mouthGrad;
+      ctx.fillRect(-1.5, -halfW + 0.5, 12.0, (halfW - 0.5) * 2);
+
+      // 2. Concrete retaining wing-walls (Dinding Penahan Beton) leading down into the portal
+      ctx.fillStyle = '#c4ccc6';
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 0.35;
+      for (const side of [-1, 1]) {
+        const wy = side < 0 ? -halfW - 1.35 : halfW - 0.35;
+        ctx.fillRect(-9.2, wy, 10.2, 1.7);
+        ctx.strokeRect(-9.2, wy, 10.2, 1.7);
+        // Vertical precast concrete panel joints along wing-wall
+        ctx.beginPath();
+        for (let jx = -7.2; jx <= -1.2; jx += 2.0) {
+          ctx.moveTo(jx, wy);
+          ctx.lineTo(jx, wy + 1.7);
+        }
+        ctx.stroke();
+      }
+
+      // 3. Heavy precast concrete portal roof beam / lintel (Portal Lorong Underpass) with grounded shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.fillRect(-0.8, -halfW - 1.3, 4.4, (halfW + 1.3) * 2);
+
+      ctx.fillStyle = '#dfe5e0';
+      ctx.fillRect(-1.4, -halfW - 1.45, 3.8, (halfW + 1.45) * 2);
+      ctx.strokeStyle = '#5c6862';
+      ctx.lineWidth = 0.45;
+      ctx.strokeRect(-1.4, -halfW - 1.45, 3.8, (halfW + 1.45) * 2);
+
+      // Concrete parapet top bevel highlight
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.fillRect(-1.2, -halfW - 1.25, 0.75, (halfW + 1.25) * 2);
+
+      // 4. Authentic Indonesian yellow-black height-clearance chevron bar (Batas Tinggi Underpass)
+      const barY = -halfW + 0.9;
+      const barH = (halfW - 0.9) * 2;
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-0.55, barY, 1.35, barH);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 0.52;
+      ctx.setLineDash([1.1, 1.1]);
+      ctx.beginPath();
+      ctx.moveTo(0.12, barY + 0.2);
+      ctx.lineTo(0.12, barY + barH - 0.2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 5. Crisp "4.2m" clearance sign centered on portal lintel
+      ctx.save();
+      ctx.translate(0.15, 0);
+      ctx.rotate(-Math.PI * 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 0.28;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '800 0.92px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('4.2m', 0, 0.05);
+      ctx.restore();
+
+      // 6. Subtle warm-white interior ceiling LED light strips glowing inside tunnel mouth
+      ctx.fillStyle = 'rgba(254, 249, 195, 0.58)';
+      ctx.fillRect(3.2, -halfW * 0.45, 2.6, 0.36);
+      ctx.fillRect(3.2, halfW * 0.45 - 0.36, 2.6, 0.36);
+
+      ctx.restore();
+    };
+
     for (const seg of roadGraph.segments.values()) {
       const el = roadGraph.getSegmentElevations(seg);
-      if (!el.isSloped || el.minE >= 0) continue;
-      // Draw crisp concrete tunnel portal where a sloped ramp enters underground (at t where elevation crosses -0.45)
+      if (el.minE >= 0) continue;
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
-      const tCross = (-0.42 - el.e0) / (el.e1 - el.e0);
-      if (tCross <= 0.06 || tCross >= 0.94) continue;
+      const halfW = spec.pavedW * 0.5 + 1.15;
 
-      const p = quadPoint(n0, seg.ctrl, n1, tCross);
-      const tan = quadTangent(n0, seg.ctrl, n1, tCross);
-      // Point +x into the tunnel (toward lower elevation)
-      const intoSign = el.e1 < el.e0 ? 1 : -1;
-      const ang = Math.atan2(tan.y * intoSign, tan.x * intoSign);
-      const halfW = spec.pavedW * 0.5 + 1.4;
-
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(ang);
-
-      // Dark recessed tunnel mouth shadow
-      ctx.fillStyle = 'rgba(14, 18, 22, 0.72)';
-      ctx.fillRect(0, -halfW + 0.6, 5.2, (halfW - 0.6) * 2);
-
-      // Concrete retaining wing-walls leading down into the portal
-      ctx.fillStyle = '#bcc4be';
-      ctx.fillRect(-7.5, -halfW - 0.9, 8.5, 1.5);
-      ctx.fillRect(-7.5, halfW - 0.6, 8.5, 1.5);
-
-      // Concrete portal lintel / arch beam spanning over the tunnel entrance
-      ctx.fillStyle = '#dce2dd';
-      ctx.fillRect(-1.2, -halfW - 1.1, 3.0, (halfW + 1.1) * 2);
-      ctx.strokeStyle = '#6c7670';
-      ctx.lineWidth = 0.5;
-      ctx.strokeRect(-1.2, -halfW - 1.1, 3.0, (halfW + 1.1) * 2);
-
-      // Subtle yellow-black Indonesian clearance warning bar on lintel
-      ctx.fillStyle = '#f2c14e';
-      ctx.fillRect(-0.5, -halfW + 1.2, 1.2, (halfW - 1.2) * 2);
-
-      ctx.restore();
+      if (el.isSloped) {
+        // Sloped ramp transitioning 0 <-> -1/-2: draw portal right where elevation crosses -0.42
+        const tCross = (-0.42 - el.e0) / (el.e1 - el.e0);
+        if (tCross > 0.05 && tCross < 0.95) {
+          const p = quadPoint(n0, seg.ctrl, n1, tCross);
+          const tan = quadTangent(n0, seg.ctrl, n1, tCross);
+          const intoSign = el.e1 < el.e0 ? 1 : -1;
+          const ang = Math.atan2(tan.y * intoSign, tan.x * intoSign);
+          drawPortalAt(p.x, p.y, ang, halfW);
+        }
+      } else if (el.maxE < 0) {
+        // Flat underpass segment (-1 or -2): draw portal entrances at open ends or where connected to ground/non-underpass!
+        const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
+        if (segLen < 16) continue;
+        const tInset = Math.min(0.22, 6.5 / segLen);
+        const ends = [
+          { node: n0, t: tInset, intoSign: 1 },
+          { node: n1, t: 1 - tInset, intoSign: -1 },
+        ];
+        for (const end of ends) {
+          const conns = roadGraph.getNodeSegments(end.node.id);
+          const hasContinuingFlatUnderpass = conns.some(
+            (s) => s.id !== seg.id && roadGraph.getSegmentElevations(s).maxE < 0
+          );
+          if (!hasContinuingFlatUnderpass) {
+            const p = quadPoint(n0, seg.ctrl, n1, end.t);
+            const tan = quadTangent(n0, seg.ctrl, n1, end.t);
+            const ang = Math.atan2(tan.y * end.intoSign, tan.x * end.intoSign);
+            drawPortalAt(p.x, p.y, ang, halfW);
+          }
+        }
+      }
     }
     ctx.restore();
   }
