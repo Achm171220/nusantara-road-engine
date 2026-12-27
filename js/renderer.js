@@ -2340,6 +2340,7 @@ export class GameRenderer {
     ctx.save();
     for (let i = 0; i < zoneManager.citizens.length; i++) {
       const c = zoneManager.citizens[i];
+      if (c.hidden) continue;
       if (c.x < bounds.minX - pad || c.x > bounds.maxX + pad || c.y < bounds.minY - pad || c.y > bounds.maxY + pad) {
         continue;
       }
@@ -3877,12 +3878,14 @@ export class GameRenderer {
     if (nPts < 2) return;
 
     const getLZ = (p) => (p.layerZ !== undefined ? p.layerZ : p.elev);
+    // Strict Z-ordering invariant: upper-layer asphalt starts at lz >= 0.20 (or 1.20),
+    // while vehicles promote to the upper layer earlier at lz >= 0.12 (or 1.12) -> ZERO vehicle hiding!
     const inLayer = (lz) => {
-      if (layerElev <= -2) return lz <= -1.02;
-      if (layerElev === -1) return lz > -1.18 && lz <= -0.02;
-      if (layerElev === 0) return lz >= -0.22 && lz <= 0.22;
-      if (layerElev === 1) return lz >= 0.02 && lz < 1.18;
-      return lz >= 1.02;
+      if (layerElev <= -2) return lz <= -1.20;
+      if (layerElev === -1) return lz > -1.24 && lz <= -0.20;
+      if (layerElev === 0) return lz >= -0.24 && lz <= 0.24;
+      if (layerElev === 1) return lz >= 0.20 && lz < 1.24;
+      return lz >= 1.20;
     };
 
     // Find contiguous index range [i0..i1] of rampPts belonging to this render layer
@@ -3900,9 +3903,15 @@ export class GameRenderer {
     const drawStartTaper = sRL === layerElev;
     const drawEndTaper = eRL === layerElev;
 
-    // Extend by 1 sample on interior seams so adjacent layers overlap seamlessly with 0px gap
-    if (i0 > 0) i0 = Math.max(0, i0 - 1);
-    if (i1 >= 0 && i1 < nPts - 1) i1 = Math.min(nPts - 1, i1 + 1);
+    // Extend by 1 sample on interior seams ONLY if it stays safely above the vehicle-promotion threshold
+    if (i0 > 0) {
+      const prevLZ = getLZ(sg.rampPts[i0 - 1]);
+      if (layerElev <= 0 || prevLZ >= layerElev - 0.86) i0 = i0 - 1;
+    }
+    if (i1 >= 0 && i1 < nPts - 1) {
+      const nextLZ = getLZ(sg.rampPts[i1 + 1]);
+      if (layerElev <= 0 || nextLZ >= layerElev - 0.86) i1 = i1 + 1;
+    }
 
     const asphalt = layerElev < 0 ? '#2b3237' : sg.asphaltColor;
     const parapetPad = layerElev > 0 ? 0.95 : layerElev < 0 ? 1.05 : 0.6;
@@ -5389,10 +5398,10 @@ export class GameRenderer {
         const sFrac = v.lane.lut && v.lane.lut.length > 0.1 ? Math.max(0, Math.min(1, v.s / v.lane.lut.length)) : 0;
         const smoothU = sFrac * sFrac * (3 - 2 * sFrac);
         const lz = sRL + (eRL - sRL) * smoothU;
-        if (lz > 1.08) vLayer = 2;
-        else if (lz > 0.08) vLayer = 1;
-        else if (lz < -1.08) vLayer = -2;
-        else if (lz < -0.08) vLayer = -1;
+        if (lz >= 1.12) vLayer = 2;
+        else if (lz >= 0.12) vLayer = 1;
+        else if (lz <= -1.12) vLayer = -2;
+        else if (lz <= -0.12) vLayer = -1;
         else vLayer = 0;
       } else {
         vLayer = v.lane && v.lane.renderLayer !== undefined ? v.lane.renderLayer : Math.round(v.elevation);

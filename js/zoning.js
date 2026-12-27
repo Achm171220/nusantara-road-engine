@@ -426,6 +426,28 @@ export class ZoneManager {
 
   // ==================== Animated 2D Citizens / Pedestrians (Driven by Residential Zones) ====================
 
+  _isPointInsideAnyBuilding(wx, wy) {
+    for (const z of this.zones.values()) {
+      if (z.type === 'park') continue;
+      if (z.kind === 'building') {
+        if (!z.bounds || !z.polygon) continue;
+        if (wx < z.bounds.minX || wx > z.bounds.maxX || wy < z.bounds.minY || wy > z.bounds.maxY) continue;
+        if (pointInPolygon(wx, wy, z.polygon)) return true;
+      } else if (z.buildings && z.buildings.length > 0) {
+        if (z.bounds && (wx < z.bounds.minX - 4 || wx > z.bounds.maxX + 4 || wy < z.bounds.minY - 4 || wy > z.bounds.maxY + 4)) {
+          continue;
+        }
+        for (let i = 0; i < z.buildings.length; i++) {
+          const b = z.buildings[i];
+          const hw = (b.w || 8) * 0.52;
+          const hd = (b.d || 8) * 0.52;
+          if (Math.abs(wx - b.x) <= hw && Math.abs(wy - b.y) <= hd) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   _syncCitizens(roadGraph) {
     const SHIRTS = ['#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed', '#0d9488', '#ec4899', '#f1f5f9', '#0284c7'];
     const validHomeIds = new Set();
@@ -436,8 +458,8 @@ export class ZoneManager {
         homes.push(z);
       }
     }
-    // Remove citizens whose home was deleted
-    this.citizens = this.citizens.filter((c) => validHomeIds.has(c.homeId));
+    // Remove citizens whose home was deleted or who are legacy rooftop 'yard' citizens
+    this.citizens = this.citizens.filter((c) => validHomeIds.has(c.homeId) && c.mode === 'sidewalk');
 
     const maxTotal = 140;
     const countByHome = new Map();
@@ -454,54 +476,39 @@ export class ZoneManager {
       const n0 = seg ? roadGraph.nodes.get(seg.n0) : null;
       const n1 = seg ? roadGraph.nodes.get(seg.n1) : null;
       const rSpec = seg ? computeRoadGeometrySpec(seg) : null;
+      if (!seg || !n0 || !n1 || !rSpec) continue;
+
+      const cx = home.center ? home.center.x : home.bounds.cx;
+      const cy = home.center ? home.center.y : home.bounds.cy;
+      const segLen = Math.max(12, dist(n0.x, n0.y, n1.x, n1.y));
+      // Keep citizens strictly on the paved sidewalk strip between asphalt edge and building facade!
+      const sidewalkBand = Math.max(0.75, Math.min(1.25, (rSpec.totalW - rSpec.carriagewayW) * 0.25 + 0.55));
 
       for (let i = cur; i < desired && this.citizens.length < maxTotal; i++) {
-        const useSidewalk = Boolean(seg && n0 && n1 && rSpec && i % 3 !== 0);
-        const cx = home.center ? home.center.x : home.bounds.cx;
-        const cy = home.center ? home.center.y : home.bounds.cy;
-
-        if (useSidewalk) {
-          const baseT = clamp((home.roadT || 0.5) + (Math.random() - 0.5) * 0.35, 0.08, 0.92);
-          const rp = quadPoint(n0, seg.ctrl, n1, baseT);
-          const nm = quadNormal(n0, seg.ctrl, n1, baseT);
-          const sideSign = (cx - rp.x) * nm.x + (cy - rp.y) * nm.y >= 0 ? 1 : -1;
-          const swOffset = sideSign * (rSpec.pavedW * 0.5 + 1.45 + (Math.random() - 0.5) * 0.6);
-          const segLen = Math.max(12, dist(n0.x, n0.y, n1.x, n1.y));
-          this.citizens.push({
-            homeId: home.id,
-            mode: 'sidewalk',
-            segId: seg.id,
-            t: baseT,
-            dir: Math.random() < 0.5 ? 1 : -1,
-            swOffset,
-            speed: 1.25 + Math.random() * 0.65, // ~4.5–6.8 km/h walking speed
-            tRate: (1.25 + Math.random() * 0.65) / segLen,
-            x: rp.x + nm.x * swOffset,
-            y: rp.y + nm.y * swOffset,
-            angle: 0,
-            phase: Math.random() * Math.PI * 2,
-            shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
-          });
-        } else {
-          // Strolling around home courtyard / nearby front yard
-          const ang = Math.random() * Math.PI * 2;
-          const r = 3 + Math.random() * Math.min(10, (home.width || 16) * 0.32);
-          this.citizens.push({
-            homeId: home.id,
-            mode: 'yard',
-            anchorX: cx,
-            anchorY: cy,
-            x: cx + Math.cos(ang) * r,
-            y: cy + Math.sin(ang) * r,
-            vx: Math.cos(ang) * 0.8,
-            vy: Math.sin(ang) * 0.8,
-            angle: ang,
-            turnTimer: 1.5 + Math.random() * 2.5,
-            maxR: Math.max(5, Math.min(12, (home.width || 16) * 0.36)),
-            phase: Math.random() * Math.PI * 2,
-            shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
-          });
-        }
+        const baseT = clamp((home.roadT || 0.5) + (Math.random() - 0.5) * 0.42, 0.08, 0.92);
+        const rp = quadPoint(n0, seg.ctrl, n1, baseT);
+        const nm = quadNormal(n0, seg.ctrl, n1, baseT);
+        const sideSign = (cx - rp.x) * nm.x + (cy - rp.y) * nm.y >= 0 ? 1 : -1;
+        const swOffset = sideSign * (rSpec.carriagewayW * 0.5 + sidewalkBand + (Math.random() - 0.5) * 0.35);
+        const sx = rp.x + nm.x * swOffset;
+        const sy = rp.y + nm.y * swOffset;
+        const speed = 1.25 + Math.random() * 0.65;
+        this.citizens.push({
+          homeId: home.id,
+          mode: 'sidewalk',
+          segId: seg.id,
+          t: baseT,
+          dir: Math.random() < 0.5 ? 1 : -1,
+          swOffset,
+          speed,
+          tRate: speed / segLen,
+          x: sx,
+          y: sy,
+          angle: 0,
+          phase: Math.random() * Math.PI * 2,
+          shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
+          hidden: this._isPointInsideAnyBuilding(sx, sy),
+        });
       }
     }
   }
@@ -515,35 +522,35 @@ export class ZoneManager {
         const seg = roadGraph.segments.get(c.segId);
         const n0 = seg ? roadGraph.nodes.get(seg.n0) : null;
         const n1 = seg ? roadGraph.nodes.get(seg.n1) : null;
-        if (!seg || !n0 || !n1) continue;
+        if (!seg || !n0 || !n1) {
+          c.hidden = true;
+          continue;
+        }
         c.t += c.dir * c.tRate * dt;
-        if (c.t > 0.93) {
-          c.t = 0.93;
+        if (c.t > 0.92) {
+          c.t = 0.92;
           c.dir = -1;
-        } else if (c.t < 0.07) {
-          c.t = 0.07;
+        } else if (c.t < 0.08) {
+          c.t = 0.08;
           c.dir = 1;
         }
         const rp = quadPoint(n0, seg.ctrl, n1, c.t);
         const tan = quadTangent(n0, seg.ctrl, n1, c.t);
         const nm = quadNormal(n0, seg.ctrl, n1, c.t);
-        c.x = rp.x + nm.x * c.swOffset;
-        c.y = rp.y + nm.y * c.swOffset;
-        c.angle = Math.atan2(tan.y * c.dir, tan.x * c.dir);
-      } else {
-        c.turnTimer -= dt;
-        if (c.turnTimer <= 0) {
-          const toAnchor = Math.atan2(c.anchorY - c.y, c.anchorX - c.x);
-          const dAnchor = dist(c.x, c.y, c.anchorX, c.anchorY);
-          const nextAng = dAnchor > c.maxR * 0.75 ? toAnchor + (Math.random() - 0.5) * 0.9 : Math.random() * Math.PI * 2;
-          const spd = 0.85 + Math.random() * 0.45;
-          c.vx = Math.cos(nextAng) * spd;
-          c.vy = Math.sin(nextAng) * spd;
-          c.angle = nextAng;
-          c.turnTimer = 1.6 + Math.random() * 2.6;
+        const nx = rp.x + nm.x * c.swOffset;
+        const ny = rp.y + nm.y * c.swOffset;
+        // Never allow any citizen to step onto a Residential, Commercial, or Industrial building rooftop!
+        if (this._isPointInsideAnyBuilding(nx, ny)) {
+          c.dir *= -1;
+          c.hidden = true;
+        } else {
+          c.x = nx;
+          c.y = ny;
+          c.angle = Math.atan2(tan.y * c.dir, tan.x * c.dir);
+          c.hidden = false;
         }
-        c.x += c.vx * dt;
-        c.y += c.vy * dt;
+      } else {
+        c.hidden = true;
       }
     }
   }
