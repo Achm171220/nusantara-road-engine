@@ -558,14 +558,10 @@ export class GameRenderer {
 
     const showUnderground = this._isUndergroundViewActive(uiState);
 
-    // 2. Open Surface Entrance/Exit Underpass Ramps (visible above -0.42m even when tunnel is buried under earth!)
+    // 2. Open Surface Entrance/Exit Underpass Ramps (visible above -0.45m even when tunnel is buried under earth!)
     if (!showUnderground) {
       this._drawOpenUnderpassRamps(ctx, roadGraph, uiState);
-      this._drawVehicles(ctx, sim.vehicles, -1, sim.time, true); // Only vehicles still above tunnel portal (-0.42m)!
     }
-
-    // 2b. Concrete Underpass Tunnel Portals (Lorong Underpass) ALWAYS visible on surface at tunnel entrances & exits!
-    this._drawTunnelPortals(ctx, roadGraph);
 
     // 2c. Real OSM Surface Railway Tracks (KRL / KAI ballast, sleepers & steel rails — sit ABOVE underpasses!)
     if (terrain && terrain.railways && terrain.railways.length > 0) {
@@ -592,8 +588,14 @@ export class GameRenderer {
     // 4. Roundabout central tropical islands (sit flush inside the circular/oval ring)
     this._drawRoundaboutIslands(ctx, roadGraph, camera, uiState);
 
-    // 5. Ground Vehicles (0) drive cleanly OVER all asphalt markings & UNDER boom gates/flyovers!
+    // 5. Open-ramp underpass vehicles (above -0.45m) + Ground Vehicles (0) -> then Concrete Tunnel Portals ABOVE them!
+    if (!showUnderground) {
+      this._drawVehicles(ctx, sim.vehicles, -1, sim.time, true);
+    }
     this._drawVehicles(ctx, sim.vehicles, 0, sim.time);
+    if (!showUnderground) {
+      this._drawTunnelPortals(ctx, roadGraph);
+    }
 
     // 5b. Above-ground street elements: KRL Trains & Vertical Boom Gates, Citizens, Shelters, Street Props, PKL/Warung Tenda
     if (sim && (sim.railCrossings?.length > 0 || sim.trains?.length > 0)) {
@@ -4405,9 +4407,9 @@ export class GameRenderer {
   }
 
   /**
-   * In Normal Mode (buried underpass), render ONLY the open surface approach portion
-   * (elevation >= -0.42) of sloped 0 <-> -1 underpass ramps leading into the tunnel portals!
-   * Everything underground (< -0.42) stays realistically covered by terrain/earth.
+   * Modern 2D Architectural Cut-and-Cover Underpass Ramp (Surface Approach 0 -> -0.45):
+   * Draws tapered precast concrete retaining walls, unbroken road asphalt & markings,
+   * and realistic 2D recessed-depth descent shading leading smoothly into the portal canopy.
    */
   _drawOpenUnderpassRamps(ctx, roadGraph, uiState) {
     ctx.save();
@@ -4420,122 +4422,233 @@ export class GameRenderer {
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
 
-      const tCross = (-0.42 - el.e0) / (el.e1 - el.e0);
-      if (tCross <= 0.03 || tCross >= 0.97) continue;
-      const tStart = el.e0 >= 0 ? 0 : tCross;
-      const tEnd = el.e0 >= 0 ? tCross : 1;
+      const tCross = (-0.45 - el.e0) / (el.e1 - el.e0);
+      if (tCross <= 0.04 || tCross >= 0.96) continue;
+      // Order [tSurface -> tPortal] so t=0 is surface (elev 0) and t=1 is tunnel portal (elev -0.45)
+      const isStartSurface = el.e0 >= 0;
+      const tStart = isStartSurface ? 0 : tCross;
+      const tEnd = isStartSurface ? tCross : 1;
 
       const spec = computeRoadGeometrySpec(seg);
       const preset = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
+      const halfP = spec.pavedW * 0.5;
+      const halfC = spec.carriagewayW * 0.5;
+      const wallOuter = halfP + 1.45;
+      const steps = 12;
 
-      // Retaining shoulder / sidewalk border
+      // Sample curve points & unit normals from surface (0) to portal (1)
+      const pts = [];
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const t = isStartSurface ? tStart + (tEnd - tStart) * u : tEnd - (tEnd - tStart) * u;
+        const p = quadPoint(n0, seg.ctrl, n1, t);
+        const n = quadNormal(n0, seg.ctrl, n1, t);
+        pts.push({ x: p.x, y: p.y, nx: n.x, ny: n.y, u });
+      }
+
+      // 1. Soft outer earth embankment border hugging the retaining walls
       this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
-      ctx.strokeStyle = seg.sidewalk ? '#c7ccc7' : '#32383c';
-      ctx.lineWidth = spec.totalW;
+      ctx.strokeStyle = 'rgba(72, 86, 76, 0.22)';
+      ctx.lineWidth = wallOuter * 2 + 2.2;
       ctx.stroke();
 
-      // Surface descending asphalt leading into the portal mouth
+      // 2. Road asphalt body (matches connected ground road width & color seamlessly!)
       this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
       ctx.strokeStyle = preset.asphalt;
       ctx.lineWidth = spec.pavedW;
       ctx.stroke();
 
-      // Subtle dashed lane divider on open ramp
-      if (spec.lanes >= 2) {
-        this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
-        ctx.strokeStyle = seg.direction === 'both' ? '#f2c14e' : 'rgba(244, 246, 244, 0.85)';
-        ctx.lineWidth = 0.28;
-        ctx.setLineDash(seg.direction === 'both' ? [] : [3.0, 3.2]);
+      // 3. Full road markings continuing unbroken down the ramp into the tunnel mouth
+      const traceOffset = (off) => {
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const x = pts[i].x + pts[i].nx * off;
+          const y = pts[i].y + pts[i].ny * off;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+      };
+      // Outer crisp white edge lines
+      ctx.strokeStyle = preset.edgeColor || 'rgba(244, 247, 245, 0.90)';
+      ctx.lineWidth = 0.34;
+      traceOffset(-halfC);
+      ctx.stroke();
+      traceOffset(halfC);
+      ctx.stroke();
+
+      // Internal lane dividers (double yellow for opposing, dashed white for same-dir)
+      for (let i = 0; i < spec.laneOffsets.length - 1; i++) {
+        const lA = spec.laneOffsets[i];
+        const lB = spec.laneOffsets[i + 1];
+        const midOff = (lA.offset + lB.offset) * 0.5;
+        if (lA.dir !== lB.dir) {
+          ctx.strokeStyle = '#f2c14e';
+          ctx.lineWidth = 0.26;
+          traceOffset(midOff - 0.30);
+          ctx.stroke();
+          traceOffset(midOff + 0.30);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = 'rgba(244, 246, 244, 0.85)';
+          ctx.lineWidth = 0.24;
+          ctx.setLineDash([3.0, 3.2]);
+          traceOffset(midOff);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // 4. 2D Depth Descent Shading Gradient (road visibly sinks deeper into shadow toward the portal!)
+      const pSurf = pts[0];
+      const pPort = pts[steps];
+      const depthGrad = ctx.createLinearGradient(pSurf.x, pSurf.y, pPort.x, pPort.y);
+      depthGrad.addColorStop(0, 'rgba(12, 18, 24, 0.0)');
+      depthGrad.addColorStop(0.55, 'rgba(12, 18, 24, 0.20)');
+      depthGrad.addColorStop(1, 'rgba(10, 15, 22, 0.58)');
+      this._traceSubQuad(ctx, n0, seg.ctrl, n1, tStart, tEnd);
+      ctx.strokeStyle = depthGrad;
+      ctx.lineWidth = spec.pavedW;
+      ctx.stroke();
+
+      // 5. Tapered Precast Concrete Retaining Walls (Dinding Beton Underpass) + Inner Trench Wall Shadow
+      for (const side of [-1, 1]) {
+        // Soft recessed shadow cast onto asphalt along inner wall base
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const inset = halfP - 0.55 * pts[i].u;
+          const x = pts[i].x + pts[i].nx * side * inset;
+          const y = pts[i].y + pts[i].ny * side * inset;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = 'rgba(10, 16, 22, 0.34)';
+        ctx.lineWidth = 1.1;
         ctx.stroke();
-        ctx.setLineDash([]);
+
+        // Tapered concrete retaining wall polygon (flush at ground 0, thickens cleanly to 1.45m at portal!)
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const x = pts[i].x + pts[i].nx * side * halfP;
+          const y = pts[i].y + pts[i].ny * side * halfP;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        for (let i = steps; i >= 0; i--) {
+          const wThick = 0.55 + 0.95 * pts[i].u;
+          const x = pts[i].x + pts[i].nx * side * (halfP + wThick);
+          const y = pts[i].y + pts[i].ny * side * (halfP + wThick);
+          ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#dce2de';
+        ctx.fill();
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 0.32;
+        ctx.stroke();
+
+        // Architectural precast panel joint ticks along wall
+        ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
+        ctx.lineWidth = 0.24;
+        ctx.beginPath();
+        for (let i = 2; i < steps; i += 2) {
+          const wThick = 0.55 + 0.95 * pts[i].u;
+          ctx.moveTo(pts[i].x + pts[i].nx * side * halfP, pts[i].y + pts[i].ny * side * halfP);
+          ctx.lineTo(pts[i].x + pts[i].nx * side * (halfP + wThick), pts[i].y + pts[i].ny * side * (halfP + wThick));
+        }
+        ctx.stroke();
       }
     }
     ctx.restore();
   }
 
+  /**
+   * Modern 2D Architectural Concrete Tunnel Portals (Portal Lorong Underpass):
+   * Strictly ONE sleek portal per entrance/exit (zero duplicate portals!),
+   * featuring cast ramp shadow, recessed dark throat, beveled precast roof canopy,
+   * architectural concrete ribs, thin Indonesian yellow-black clearance accent, and subtle LED glow.
+   */
   _drawTunnelPortals(ctx, roadGraph) {
     ctx.save();
+    const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
 
-    const drawPortalAt = (px, py, ang, halfW) => {
+    const drawPortalAt = (px, py, ang, halfP) => {
+      const halfWall = halfP + 1.55;
       ctx.save();
       ctx.translate(px, py);
-      ctx.rotate(ang); // +x points INTO the dark underground tunnel, -x points OUT toward open ramp/approach
+      ctx.rotate(ang); // +x points INTO the buried tunnel, -x points OUT toward the open ramp
 
-      // 1. Deep recessed tunnel mouth gradient fading smoothly into the underground passage
-      const mouthGrad = ctx.createLinearGradient(-1.5, 0, 10.5, 0);
-      mouthGrad.addColorStop(0, 'rgba(12, 16, 20, 0.12)');
-      mouthGrad.addColorStop(0.28, 'rgba(10, 14, 18, 0.78)');
-      mouthGrad.addColorStop(1, 'rgba(10, 14, 18, 0.28)');
-      ctx.fillStyle = mouthGrad;
-      ctx.fillRect(-1.5, -halfW + 0.5, 12.0, (halfW - 0.5) * 2);
+      // 1. Recessed dark tunnel throat strictly INSIDE the front mouth (never pokes behind canopy!)
+      const throatGrad = ctx.createLinearGradient(-1.6, 0, 2.4, 0);
+      throatGrad.addColorStop(0, 'rgba(10, 15, 20, 0.0)');
+      throatGrad.addColorStop(0.45, 'rgba(8, 12, 17, 0.88)');
+      throatGrad.addColorStop(1, 'rgba(8, 12, 17, 0.96)');
+      ctx.fillStyle = throatGrad;
+      ctx.fillRect(-1.6, -halfP, 4.0, halfP * 2);
 
-      // 2. Concrete retaining wing-walls (Dinding Penahan Beton) leading down into the portal
-      ctx.fillStyle = '#c4ccc6';
-      ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 0.35;
-      for (const side of [-1, 1]) {
-        const wy = side < 0 ? -halfW - 1.35 : halfW - 0.35;
-        ctx.fillRect(-9.2, wy, 10.2, 1.7);
-        ctx.strokeRect(-9.2, wy, 10.2, 1.7);
-        // Vertical precast concrete panel joints along wing-wall
-        ctx.beginPath();
-        for (let jx = -7.2; jx <= -1.2; jx += 2.0) {
-          ctx.moveTo(jx, wy);
-          ctx.lineTo(jx, wy + 1.7);
-        }
-        ctx.stroke();
-      }
+      // 2. Soft cast overhang shadow onto the open ramp just outside the portal lip
+      const shGrad = ctx.createLinearGradient(-3.4, 0, -0.2, 0);
+      shGrad.addColorStop(0, 'rgba(10, 16, 22, 0.0)');
+      shGrad.addColorStop(1, 'rgba(10, 16, 22, 0.42)');
+      ctx.fillStyle = shGrad;
+      ctx.fillRect(-3.4, -halfWall + 0.2, 3.2, (halfWall - 0.2) * 2);
 
-      // 3. Heavy precast concrete portal roof beam / lintel (Portal Lorong Underpass) with grounded shadow
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
-      ctx.fillRect(-0.8, -halfW - 1.3, 4.4, (halfW + 1.3) * 2);
+      // 3. Subtle warm LED portal arch illumination right beneath the front lip
+      ctx.fillStyle = isLit ? 'rgba(254, 240, 138, 0.65)' : 'rgba(254, 249, 195, 0.32)';
+      ctx.fillRect(-0.55, -halfP + 0.9, 0.55, (halfP - 0.9) * 2);
 
-      ctx.fillStyle = '#dfe5e0';
-      ctx.fillRect(-1.4, -halfW - 1.45, 3.8, (halfW + 1.45) * 2);
-      ctx.strokeStyle = '#5c6862';
-      ctx.lineWidth = 0.45;
-      ctx.strokeRect(-1.4, -halfW - 1.45, 3.8, (halfW + 1.45) * 2);
-
-      // Concrete parapet top bevel highlight
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.fillRect(-1.2, -halfW - 1.25, 0.75, (halfW + 1.25) * 2);
-
-      // 4. Authentic Indonesian yellow-black height-clearance chevron bar (Batas Tinggi Underpass)
-      const barY = -halfW + 0.9;
-      const barH = (halfW - 0.9) * 2;
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(-0.55, barY, 1.35, barH);
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 0.52;
-      ctx.setLineDash([1.1, 1.1]);
+      // 4. Sleek Modern Precast Concrete Portal Roof Canopy (Atap Beton Berdimensi 2D)
+      // Outer drop shadow on earth/grass behind roof
+      ctx.fillStyle = 'rgba(15, 23, 30, 0.22)';
       ctx.beginPath();
-      ctx.moveTo(0.12, barY + 0.2);
-      ctx.lineTo(0.12, barY + barH - 0.2);
+      ctx.roundRect(-0.4, -halfWall - 0.2, 4.7, (halfWall + 0.2) * 2, 0.9);
+      ctx.fill();
+
+      // Main architectural concrete canopy slab
+      const roofGrad = ctx.createLinearGradient(-0.6, 0, 4.0, 0);
+      roofGrad.addColorStop(0, '#eef2ef');
+      roofGrad.addColorStop(0.35, '#dce2de');
+      roofGrad.addColorStop(1, '#c3ccc6');
+      ctx.fillStyle = roofGrad;
+      ctx.beginPath();
+      ctx.roundRect(-0.6, -halfWall, 4.5, halfWall * 2, 0.8);
+      ctx.fill();
+
+      ctx.strokeStyle = '#52605a';
+      ctx.lineWidth = 0.42;
+      ctx.stroke();
+
+      // Clean architectural concrete parapet ribs across canopy deck
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.34)';
+      ctx.lineWidth = 0.28;
+      ctx.beginPath();
+      for (const rx of [1.2, 2.5]) {
+        ctx.moveTo(rx, -halfWall + 0.45);
+        ctx.lineTo(rx, halfWall - 0.45);
+      }
+      ctx.stroke();
+
+      // Bright top bevel highlight along front parapet edge (creates crisp 2D dimensional lip!)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.fillRect(-0.45, -halfWall + 0.35, 0.55, (halfWall - 0.35) * 2);
+
+      // 5. Sleek thin Indonesian yellow-black height-clearance accent strip along front lip
+      const barY = -halfP + 0.6;
+      const barH = (halfP - 0.6) * 2;
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0.18, barY, 0.62, barH);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 0.42;
+      ctx.setLineDash([0.85, 0.85]);
+      ctx.beginPath();
+      ctx.moveTo(0.49, barY + 0.2);
+      ctx.lineTo(0.49, barY + barH - 0.2);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 5. Crisp "4.2m" clearance sign centered on portal lintel
-      ctx.save();
-      ctx.translate(0.15, 0);
-      ctx.rotate(-Math.PI * 0.5);
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#dc2626';
-      ctx.lineWidth = 0.28;
-      ctx.beginPath();
-      ctx.arc(0, 0, 1.35, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '800 0.92px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('4.2m', 0, 0.05);
-      ctx.restore();
-
-      // 6. Subtle warm-white interior ceiling LED light strips glowing inside tunnel mouth
-      ctx.fillStyle = 'rgba(254, 249, 195, 0.58)';
-      ctx.fillRect(3.2, -halfW * 0.45, 2.6, 0.36);
-      ctx.fillRect(3.2, halfW * 0.45 - 0.36, 2.6, 0.36);
+      // 6. Clean minimalist dark-slate side buttress caps framing the portal
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(-0.6, -halfWall, 4.5, 0.55);
+      ctx.fillRect(-0.6, halfWall - 0.55, 4.5, 0.55);
 
       ctx.restore();
     };
@@ -4547,37 +4660,38 @@ export class GameRenderer {
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;
       const spec = computeRoadGeometrySpec(seg);
-      const halfW = spec.pavedW * 0.5 + 1.15;
+      const halfP = spec.pavedW * 0.5;
 
-      if (el.isSloped) {
-        // Sloped ramp transitioning 0 <-> -1/-2: draw portal right where elevation crosses -0.42
-        const tCross = (-0.42 - el.e0) / (el.e1 - el.e0);
-        if (tCross > 0.05 && tCross < 0.95) {
+      if (el.isSloped && el.maxE >= 0) {
+        // Sloped ramp transitioning 0 <-> -1/-2: draw ONE crisp portal right where elevation crosses -0.45
+        const tCross = (-0.45 - el.e0) / (el.e1 - el.e0);
+        if (tCross > 0.04 && tCross < 0.96) {
           const p = quadPoint(n0, seg.ctrl, n1, tCross);
           const tan = quadTangent(n0, seg.ctrl, n1, tCross);
           const intoSign = el.e1 < el.e0 ? 1 : -1;
           const ang = Math.atan2(tan.y * intoSign, tan.x * intoSign);
-          drawPortalAt(p.x, p.y, ang, halfW);
+          drawPortalAt(p.x, p.y, ang, halfP);
         }
-      } else if (el.maxE < 0) {
-        // Flat underpass segment (-1 or -2): draw portal entrances at open ends or where connected to ground/non-underpass!
+      } else if (!el.isSloped && el.maxE < 0) {
+        // Flat underpass segment (-1 or -2): ONLY draw portal at an end if NO connected segment goes underground!
+        // (Prevents duplicate portals when connected to a sloped 0 <-> -1 ramp!)
         const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
         if (segLen < 16) continue;
-        const tInset = Math.min(0.22, 6.5 / segLen);
+        const tInset = Math.min(0.20, 5.5 / segLen);
         const ends = [
           { node: n0, t: tInset, intoSign: 1 },
           { node: n1, t: 1 - tInset, intoSign: -1 },
         ];
         for (const end of ends) {
           const conns = roadGraph.getNodeSegments(end.node.id);
-          const hasContinuingFlatUnderpass = conns.some(
-            (s) => s.id !== seg.id && roadGraph.getSegmentElevations(s).maxE < 0
+          const hasAnyConnectedUnderground = conns.some(
+            (s) => s.id !== seg.id && roadGraph.getSegmentElevations(s).minE < 0
           );
-          if (!hasContinuingFlatUnderpass) {
+          if (!hasAnyConnectedUnderground) {
             const p = quadPoint(n0, seg.ctrl, n1, end.t);
             const tan = quadTangent(n0, seg.ctrl, n1, end.t);
             const ang = Math.atan2(tan.y * end.intoSign, tan.x * end.intoSign);
-            drawPortalAt(p.x, p.y, ang, halfW);
+            drawPortalAt(p.x, p.y, ang, halfP);
           }
         }
       }
@@ -4738,7 +4852,8 @@ export class GameRenderer {
     const traceSegBody = (seg, n0, n1) => {
       const btS = bendTrimByEnd.get(`${seg.id}_s`) || 0;
       const btE = bendTrimByEnd.get(`${seg.id}_e`) || 0;
-      ctx.lineCap = btS > 0 || btE > 0 ? 'butt' : 'round';
+      const hasConn = roadGraph.getNodeDegree(n0.id) >= 2 || roadGraph.getNodeDegree(n1.id) >= 2;
+      ctx.lineCap = btS > 0 || btE > 0 || hasConn ? 'butt' : 'round';
       this._traceSubQuad(ctx, n0, seg.ctrl, n1, btS, 1 - btE);
     };
 
@@ -4826,18 +4941,20 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Helper: keep open dead-end terminals (degree === 1) cleanly rounded even when the other end is trimmed flush at a junction
+    // Helper: keep open dead-end terminals (degree === 1) cleanly rounded even when the other end is trimmed flush at a junction or ramp
     const drawDeadEndCaps = (seg, n0, n1, radius, fillStyle) => {
       const btS = bendTrimByEnd.get(`${seg.id}_s`) || 0;
       const btE = bendTrimByEnd.get(`${seg.id}_e`) || 0;
-      if (btS === 0 && btE === 0) return; // Already drawn with lineCap='round'
+      const deg0 = roadGraph.getNodeDegree(n0.id);
+      const deg1 = roadGraph.getNodeDegree(n1.id);
+      if (btS === 0 && btE === 0 && deg0 < 2 && deg1 < 2) return; // Already drawn with lineCap='round'
       ctx.fillStyle = fillStyle;
-      if (btS === 0 && roadGraph.getNodeDegree(n0.id) === 1) {
+      if (btS === 0 && deg0 === 1) {
         ctx.beginPath();
         ctx.arc(n0.x, n0.y, radius, 0, Math.PI * 2);
         ctx.fill();
       }
-      if (btE === 0 && roadGraph.getNodeDegree(n1.id) === 1) {
+      if (btE === 0 && deg1 === 1) {
         ctx.beginPath();
         ctx.arc(n1.x, n1.y, radius, 0, Math.PI * 2);
         ctx.fill();
