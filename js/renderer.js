@@ -255,6 +255,37 @@ export class GameRenderer {
       }
     }
 
+    // 4b. Hillshade relief: NW sunlit ridge, SE shaded slope & vegetation speckle
+    for (const hill of terrain.hills || []) {
+      const hx = hill.cx || 0;
+      const hy = hill.cy || 0;
+      const R = Math.max(hill.rx || 120, hill.ry || 120, 90);
+      const lg = c.createRadialGradient(hx - R * 0.28, hy - R * 0.3, R * 0.04, hx, hy, R * 0.95);
+      lg.addColorStop(0, 'rgba(236, 246, 200, 0.34)');
+      lg.addColorStop(0.45, 'rgba(236, 246, 200, 0.08)');
+      lg.addColorStop(0.75, 'rgba(40, 70, 40, 0.07)');
+      lg.addColorStop(1, 'rgba(30, 58, 34, 0.16)');
+      c.fillStyle = lg;
+      c.beginPath();
+      if (hill.rings && hill.rings.length > 0) {
+        this._traceSmoothPoly(c, hill.rings[0]);
+      } else {
+        c.ellipse(hx, hy, hill.rx || 120, hill.ry || 120, hill.angle || 0, 0, Math.PI * 2);
+      }
+      c.fill();
+      let sd = Math.floor(Math.abs(hx * 7 + hy * 13)) + 11;
+      const rr = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296);
+      const cnt = Math.min(140, Math.floor(R * 0.9));
+      for (let s = 0; s < cnt; s++) {
+        const a = rr() * Math.PI * 2;
+        const d = Math.sqrt(rr()) * R * 0.85;
+        c.fillStyle = rr() < 0.5 ? 'rgba(64, 108, 54, 0.16)' : 'rgba(200, 224, 150, 0.16)';
+        c.beginPath();
+        c.arc(hx + Math.cos(a) * d, hy + Math.sin(a) * d * 0.9, 1.4 + rr() * 2.6, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
     // 5. Soft open urban/village land clearings from OSM (zero roads!)
     for (const poly of terrain.villageZones || []) {
       this._traceSmoothPoly(c, poly);
@@ -399,14 +430,60 @@ export class GameRenderer {
       c.strokeStyle = TERRAIN_COLORS.waterEdge;
       c.lineWidth = river.width + 2;
       c.stroke();
+      // Shallow turquoise margin
+      c.strokeStyle = '#9fd3e2';
+      c.lineWidth = river.width * 0.92;
+      c.stroke();
       // Main water channel
       c.strokeStyle = TERRAIN_COLORS.water;
-      c.lineWidth = river.width;
+      c.lineWidth = river.width * 0.72;
       c.stroke();
       // Deep center current
       c.strokeStyle = TERRAIN_COLORS.waterDeep;
       c.lineWidth = Math.max(2.2, river.width * 0.38);
       c.stroke();
+      c.strokeStyle = 'rgba(52, 118, 156, 0.5)';
+      c.lineWidth = Math.max(1.2, river.width * 0.16);
+      c.stroke();
+    }
+
+    // 12b. Riverbank boulders & hill-foot rocks (deterministic, cached)
+    {
+      let seed = 1337;
+      const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+      for (const river of terrain.rivers || []) {
+        const pts = river.points;
+        if (!pts || pts.length < 2) continue;
+        for (let k = 0; k < pts.length - 1; k++) {
+          const a = pts[k];
+          const b = pts[k + 1];
+          const len = Math.hypot(b.x - a.x, b.y - a.y);
+          if (len < 1) continue;
+          const nx = -(b.y - a.y) / len;
+          const ny = (b.x - a.x) / len;
+          const cnt = Math.min(6, Math.floor(len / 55));
+          for (let s = 0; s < cnt; s++) {
+            if (rnd() < 0.45) continue;
+            const t = rnd();
+            const side = rnd() < 0.5 ? -1 : 1;
+            const d = river.width * 0.5 + 3 + rnd() * 5;
+            this._drawRock(c, a.x + (b.x - a.x) * t + nx * d * side, a.y + (b.y - a.y) * t + ny * d * side, 1.8 + rnd() * 3.2, rnd);
+          }
+        }
+      }
+      for (const hill of terrain.hills || []) {
+        const n = 7 + Math.floor(rnd() * 7);
+        const rx = (hill.rx || 100) * 0.8;
+        const ry = (hill.ry || 100) * 0.8;
+        for (let s = 0; s < n; s++) {
+          const ang = rnd() * Math.PI * 2;
+          const rr = 0.25 + rnd() * 0.75;
+          const x = (hill.cx || 0) + Math.cos(ang) * rx * rr;
+          const y = (hill.cy || 0) + Math.sin(ang) * ry * rr;
+          if (this.isPointInWater && this.isPointInWater(x, y)) continue;
+          this._drawRock(c, x, y, 2 + rnd() * 4.5, rnd);
+        }
+      }
     }
 
     // 13. Lakes, Situ, Waduk, Riverbanks & Sea polygons
@@ -1156,6 +1233,46 @@ export class GameRenderer {
   }
 
   /**
+   * Semi-realistic boulder: soft shadow, faceted grey body, NW highlight, moss patch.
+   */
+  _drawRock(c, x, y, r, rnd) {
+    c.fillStyle = 'rgba(30, 40, 30, 0.22)';
+    c.beginPath();
+    c.ellipse(x + r * 0.45, y + r * 0.55, r * 1.15, r * 0.8, 0.3, 0, Math.PI * 2);
+    c.fill();
+    const n = 7;
+    const pts = [];
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const rr = r * (0.78 + rnd() * 0.4);
+      pts.push([x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.82]);
+    }
+    c.beginPath();
+    c.moveTo(pts[0][0], pts[0][1]);
+    for (let k = 1; k < n; k++) c.lineTo(pts[k][0], pts[k][1]);
+    c.closePath();
+    const g = c.createLinearGradient(x - r, y - r, x + r, y + r);
+    g.addColorStop(0, '#c9c6bb');
+    g.addColorStop(0.55, '#9c9a90');
+    g.addColorStop(1, '#6f6e68');
+    c.fillStyle = g;
+    c.fill();
+    c.strokeStyle = 'rgba(60, 60, 54, 0.35)';
+    c.lineWidth = 0.5;
+    c.stroke();
+    c.fillStyle = 'rgba(244, 242, 232, 0.5)';
+    c.beginPath();
+    c.ellipse(x - r * 0.3, y - r * 0.32, r * 0.38, r * 0.24, -0.5, 0, Math.PI * 2);
+    c.fill();
+    if (r > 2.6) {
+      c.fillStyle = 'rgba(96, 140, 72, 0.45)';
+      c.beginPath();
+      c.ellipse(x + r * 0.25, y - r * 0.15, r * 0.34, r * 0.2, 0.4, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+
+  /**
    * Living 2D Map Realism: Animated gentle current ripples along real OSM rivers & sun sparkles on lakes/situ.
    */
   _drawWaterAnimations(ctx, terrain, camera, simTime) {
@@ -1171,20 +1288,41 @@ export class GameRenderer {
       ctx.clip();
     }
 
-    // 1. Flowing current shimmer streaks along real OSM rivers
+    // 1. Flowing current: 3 layered streaks at different speeds (SimCity4-like river flow)
     if (rivers.length > 0) {
-      ctx.strokeStyle = this._timeOfDay === 'night' ? 'rgba(180, 224, 255, 0.18)' : 'rgba(255, 255, 255, 0.34)';
+      const night = this._timeOfDay === 'night';
+      const layers = [
+        { dash: [9, 26], speed: 14, wf: 0.16, off: -0.22, col: night ? 'rgba(180,224,255,0.16)' : 'rgba(255,255,255,0.40)' },
+        { dash: [4, 15], speed: 22, wf: 0.1, off: 0.2, col: night ? 'rgba(160,210,250,0.12)' : 'rgba(235,248,255,0.30)' },
+        { dash: [14, 40], speed: 8, wf: 0.2, off: 0.0, col: night ? 'rgba(40,90,130,0.12)' : 'rgba(40,110,150,0.16)' }
+      ];
       ctx.lineCap = 'round';
-      ctx.setLineDash([6, 18]);
-      ctx.lineDashOffset = -(simTime * 11);
-      for (let i = 0; i < rivers.length; i++) {
-        const r = rivers[i];
-        if (!r.points || r.points.length < 2) continue;
-        ctx.lineWidth = Math.max(0.8, Math.min(2.2, r.width * 0.14));
-        ctx.beginPath();
-        ctx.moveTo(r.points[0].x, r.points[0].y);
-        for (let k = 1; k < r.points.length; k++) ctx.lineTo(r.points[k].x, r.points[k].y);
-        ctx.stroke();
+      ctx.lineJoin = 'round';
+      for (const L of layers) {
+        ctx.strokeStyle = L.col;
+        ctx.setLineDash(L.dash);
+        ctx.lineDashOffset = -(simTime * L.speed);
+        for (let i = 0; i < rivers.length; i++) {
+          const r = rivers[i];
+          if (!r.points || r.points.length < 2) continue;
+          ctx.lineWidth = Math.max(0.8, Math.min(2.6, r.width * L.wf));
+          const n = r.points.length;
+          ctx.beginPath();
+          for (let k = 0; k < n; k++) {
+            const p = r.points[k];
+            const q = r.points[Math.min(n - 1, k + 1)];
+            const o = r.points[Math.max(0, k - 1)];
+            let dx = q.x - o.x;
+            let dy = q.y - o.y;
+            const len = Math.hypot(dx, dy) || 1;
+            dx /= len; dy /= len;
+            const sh = L.off * r.width;
+            const x = p.x - dy * sh;
+            const y = p.y + dx * sh;
+            if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
       }
       ctx.setLineDash([]);
     }
@@ -1232,17 +1370,44 @@ export class GameRenderer {
       ctx.clip();
     }
 
-    // 1. Very soft, slow-drifting cloud shadows across the tropical landscape
-    ctx.fillStyle = this._timeOfDay === 'dusk' ? 'rgba(42, 24, 38, 0.055)' : 'rgba(18, 38, 28, 0.045)';
-    for (let i = 0; i < 4; i++) {
-      const cx = (((simTime * (8 + i * 2.2) + i * 680) % span) - half * 1.2);
-      const cy = -half * 0.7 + i * (half * 0.45) + Math.sin(simTime * 0.12 + i) * 40;
-      const rx = 140 + i * 28;
-      const ry = 68 + i * 14;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0.15, 0, Math.PI * 2);
-      ctx.ellipse(cx + rx * 0.42, cy - ry * 0.2, rx * 0.65, ry * 0.72, -0.1, 0, Math.PI * 2);
-      ctx.fill();
+    // 1. SimCity4-style volumetric clouds: soft ground shadow + layered white puffs
+    const dusk = this._timeOfDay === 'dusk';
+    const bnds = camera.getVisibleBounds();
+    const NC = 7;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < NC; i++) {
+        const cx = (((simTime * (6 + (i % 4) * 2.1) + i * 560) % span) - half * 1.2);
+        const cy = -half * 0.8 + i * (half * 0.28) + Math.sin(simTime * 0.09 + i * 1.7) * 36;
+        const sc = 1 + (i % 3) * 0.35;
+        const off = pass === 0 ? 46 : 0; // ground shadow offset SE
+        const px = cx + off;
+        const py = cy + off * 0.8;
+        if (px < bnds.minX - 320 * sc || px > bnds.maxX + 320 * sc || py < bnds.minY - 200 * sc || py > bnds.maxY + 200 * sc) continue;
+        for (let k = 0; k < 7; k++) {
+          const ox = (k - 3) * 34 * sc + Math.sin(i * 5 + k * 2.3) * 14 * sc;
+          const oy = Math.cos(i * 3 + k * 1.7) * 20 * sc;
+          const rr = (62 - Math.abs(k - 3) * 7 + (k % 2) * 8) * sc;
+          const gx = px + ox;
+          const gy = py + oy;
+          const g = ctx.createRadialGradient(gx - rr * 0.2, gy - rr * 0.25, rr * 0.1, gx, gy, rr);
+          if (pass === 0) {
+            const sh = dusk ? '42, 24, 38' : '22, 44, 34';
+            g.addColorStop(0, `rgba(${sh}, 0.05)`);
+            g.addColorStop(1, `rgba(${sh}, 0)`);
+          } else {
+            const w = dusk ? '255, 218, 200' : '255, 255, 255';
+            const s = dusk ? '210, 170, 170' : '214, 226, 238';
+            g.addColorStop(0, `rgba(${w}, 0.20)`);
+            g.addColorStop(0.55, `rgba(${w}, 0.10)`);
+            g.addColorStop(0.85, `rgba(${s}, 0.04)`);
+            g.addColorStop(1, `rgba(${s}, 0)`);
+          }
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(gx, gy, rr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
     }
 
     // 2. Tiny calm soaring tropical birds (burung walet / bangau silhouettes gliding high)
@@ -4038,15 +4203,47 @@ export class GameRenderer {
         ctx.restore();
       } else {
         // Trembesi / Mahoni (Rounded Shade Tree) or LOD low-zoom dot
-        ctx.fillStyle = t.kind === 'pine' ? '#2f6544' : t.kind === 'banyan' ? '#2c6838' : t.kind === 'bamboo' ? '#589e4b' : '#3a7d42';
+        const base = t.kind === 'pine' ? '#2f6544' : t.kind === 'banyan' ? '#2c6838' : t.kind === 'bamboo' ? '#589e4b' : '#3a7d42';
+        const r = t.radius;
+        ctx.fillStyle = base;
         ctx.beginPath();
-        ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
+        ctx.arc(t.x, t.y, r, 0, Math.PI * 2);
         ctx.fill();
         if (showDetail) {
-          ctx.fillStyle = '#57a458';
+          const seed = (i * 2654435761) >>> 0;
+          const tint = (seed % 3);
+          // dark underside lobes (SE)
+          ctx.fillStyle = 'rgba(20, 52, 30, 0.42)';
+          for (let k = 0; k < 4; k++) {
+            const a = 0.4 + k * 1.57 + (seed % 7) * 0.1;
+            ctx.beginPath();
+            ctx.arc(t.x + Math.cos(a) * r * 0.5 + r * 0.12, t.y + Math.sin(a) * r * 0.5 + r * 0.14, r * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // mid-tone lobes
+          ctx.fillStyle = tint === 0 ? '#4a9150' : tint === 1 ? '#52994a' : '#459a5c';
+          for (let k = 0; k < 4; k++) {
+            const a = 1.1 + k * 1.57 + (seed % 5) * 0.13;
+            ctx.beginPath();
+            ctx.arc(t.x + Math.cos(a) * r * 0.42 - r * 0.08, t.y + Math.sin(a) * r * 0.42 - r * 0.1, r * 0.46, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // sun highlight (NW)
+          const hg = ctx.createRadialGradient(t.x - r * 0.35, t.y - r * 0.38, 0, t.x - r * 0.35, t.y - r * 0.38, r * 0.62);
+          hg.addColorStop(0, 'rgba(190, 232, 140, 0.75)');
+          hg.addColorStop(1, 'rgba(190, 232, 140, 0)');
+          ctx.fillStyle = hg;
           ctx.beginPath();
-          ctx.arc(t.x - t.radius * 0.22, t.y - t.radius * 0.22, t.radius * 0.56, 0, Math.PI * 2);
+          ctx.arc(t.x - r * 0.35, t.y - r * 0.38, r * 0.62, 0, Math.PI * 2);
           ctx.fill();
+          // leaf speckles
+          if (camera.zoom > 1.1) {
+            ctx.fillStyle = 'rgba(214, 244, 170, 0.5)';
+            for (let k = 0; k < 5; k++) {
+              const a = k * 1.9 + (seed % 11);
+              ctx.fillRect(t.x + Math.cos(a) * r * 0.5 - r * 0.28, t.y + Math.sin(a * 1.3) * r * 0.4 - r * 0.3, 0.7, 0.7);
+            }
+          }
         }
       }
     }
