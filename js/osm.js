@@ -1160,7 +1160,9 @@ function populateElevationAndTrees(terrain, region) {
   terrain.trees = [];
   const targetTrees = Math.min(620, Math.floor(size * 0.2));
   let attempts = 0;
-  while (terrain.trees.length < targetTrees && attempts < targetTrees * 6) {
+  const treeSeed = Math.floor(rng() * 9973) + 7;
+  const treeGrid = new Map();
+  while (terrain.trees.length < targetTrees && attempts < targetTrees * 14) {
     attempts++;
     const x = (rng() - 0.5) * size * 0.94;
     const y = (rng() - 0.5) * size * 0.94;
@@ -1174,9 +1176,21 @@ function populateElevationAndTrees(terrain, region) {
     const inVillage = (terrain.villageZones || []).some((poly) => pointInPolygon(x, y, poly));
     const onHill = terrain.hills.some((h) => h.rings && h.rings[0] && pointInPolygon(x, y, h.rings[0]));
 
-    if (inFarm && rng() > 0.07) continue;
-    if (inVillage && !inPark && !inForest && rng() > 0.14) continue;
-    if (!inForest && !inOrchard && !inPark && !onHill && rng() > 0.3) continue;
+    // Noise-guided clustering: groves & green belts, open flat land stays clear for building
+    const dens = fbmNoise2D(x / 260, y / 260, treeSeed);
+    const dens2 = fbmNoise2D(x / 90, y / 90, treeSeed + 31);
+    const wooded = inForest || onHill || inPark || inOrchard;
+    if (wooded) {
+      if (dens < 0.34 || dens2 < 0.3) continue;
+    } else {
+      if (dens < 0.62 || dens2 < 0.46) continue;
+      if (rng() > 0.55) continue;
+    }
+    if (inFarm && rng() > 0.05) continue;
+    if (inVillage && !inPark && !inForest && rng() > 0.12) continue;
+    const cellKey = Math.floor(x / 11) + ',' + Math.floor(y / 11);
+    if (treeGrid.has(cellKey)) continue;
+    treeGrid.set(cellKey, 1);
 
     const r = rng();
     let kind;
@@ -1218,6 +1232,30 @@ function populateElevationAndTrees(terrain, region) {
       shade: 0.86 + rng() * 0.26,
     });
   }
+}
+
+function hash2D(ix, iy, seed) {
+  let h = (ix * 374761393 + iy * 668265263 + seed * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+export function valueNoise2D(x, y, seed = 0) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2D(ix, iy, seed);
+  const b = hash2D(ix + 1, iy, seed);
+  const c = hash2D(ix, iy + 1, seed);
+  const d = hash2D(ix + 1, iy + 1, seed);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+export function fbmNoise2D(x, y, seed = 0) {
+  return valueNoise2D(x, y, seed) * 0.6 + valueNoise2D(x * 2.1, y * 2.1, seed + 17) * 0.28 + valueNoise2D(x * 4.3, y * 4.3, seed + 53) * 0.12;
 }
 
 export function isPointInWater(x, y, terrain) {
