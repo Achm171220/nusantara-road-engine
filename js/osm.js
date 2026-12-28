@@ -1156,13 +1156,72 @@ function populateElevationAndTrees(terrain, region) {
     }
   }
 
-  // Generate 6 distinct Indonesian tropical tree species strictly INSIDE the region boundary
+  // Generate clustered tropical forest groves & green belts strictly INSIDE the region boundary
+  // Uses noise-guided Poisson-disc spacing: dense on hills/forests/parks/edges, open on flat buildable land
   terrain.trees = [];
-  const targetTrees = Math.min(620, Math.floor(size * 0.2));
-  let attempts = 0;
+  const targetTrees = Math.min(1150, Math.floor(size * 0.34));
   const treeSeed = Math.floor(rng() * 9973) + 7;
+  const cellSize = 14;
   const treeGrid = new Map();
-  while (terrain.trees.length < targetTrees && attempts < targetTrees * 14) {
+  const isNearRail = (px, py) => {
+    for (const rw of terrain.railways || []) {
+      const pts = rw.points;
+      if (!pts) continue;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2));
+        const d2 = (px - (a.x + dx * t)) ** 2 + (py - (a.y + dy * t)) ** 2;
+        if (d2 < 100) return true; // 10m rail clearance
+      }
+    }
+    return false;
+  };
+  const hasNearbyTree = (px, py, minDist) => {
+    const gx = Math.floor(px / cellSize);
+    const gy = Math.floor(py / cellSize);
+    const minD2 = minDist * minDist;
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const bucket = treeGrid.get(`${gx + ox},${gy + oy}`);
+        if (!bucket) continue;
+        for (const t of bucket) {
+          const d2 = (px - t.x) ** 2 + (py - t.y) ** 2;
+          if (d2 < minD2) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const addTree = (x, y, kind, radius) => {
+    const gx = Math.floor(x / cellSize);
+    const gy = Math.floor(y / cellSize);
+    const key = `${gx},${gy}`;
+    let bucket = treeGrid.get(key);
+    if (!bucket) {
+      bucket = [];
+      treeGrid.set(key, bucket);
+    }
+    const tree = {
+      x,
+      y,
+      kind,
+      radius,
+      rot: rng() * Math.PI * 2,
+      variant: Math.floor(rng() * 3),
+      shade: 0.88 + rng() * 0.22,
+    };
+    bucket.push(tree);
+    terrain.trees.push(tree);
+  };
+
+  let attempts = 0;
+  const maxAttempts = targetTrees * 22;
+  const halfSize = size * 0.5;
+  while (terrain.trees.length < targetTrees && attempts < maxAttempts) {
     attempts++;
     const x = (rng() - 0.5) * size * 0.94;
     const y = (rng() - 0.5) * size * 0.94;
@@ -1173,64 +1232,66 @@ function populateElevationAndTrees(terrain, region) {
     const inOrchard = terrain.orchards.some((poly) => pointInPolygon(x, y, poly));
     const inPark = terrain.parks.some((poly) => pointInPolygon(x, y, poly));
     const inFarm = terrain.farmlands.some((poly) => pointInPolygon(x, y, poly));
-    const inVillage = (terrain.villageZones || []).some((poly) => pointInPolygon(x, y, poly));
     const onHill = terrain.hills.some((h) => h.rings && h.rings[0] && pointInPolygon(x, y, h.rings[0]));
 
-    // Noise-guided clustering: groves & green belts, open flat land stays clear for building
-    const dens = fbmNoise2D(x / 260, y / 260, treeSeed);
-    const dens2 = fbmNoise2D(x / 90, y / 90, treeSeed + 31);
+    // Multi-scale noise groves + outer green belt preference; central flat land stays open for city building
+    const dens = fbmNoise2D(x / 300, y / 300, treeSeed);
+    const densDetail = fbmNoise2D(x / 105, y / 105, treeSeed + 31);
+    const radialNorm = Math.hypot(x, y) / Math.max(1, halfSize);
+    const nearEdge = radialNorm > 0.58;
     const wooded = inForest || onHill || inPark || inOrchard;
-    if (wooded) {
-      if (dens < 0.34 || dens2 < 0.3) continue;
+
+    if (inFarm) {
+      if (rng() > 0.04) continue;
+    } else if (wooded) {
+      if (densDetail < 0.24) continue;
+    } else if (nearEdge) {
+      if (dens < 0.46 || densDetail < 0.34) continue;
     } else {
-      if (dens < 0.62 || dens2 < 0.46) continue;
-      if (rng() > 0.55) continue;
+      // Open flat interior: only dense noise pockets form compact groves (no scattered isolated dots!)
+      if (dens < 0.58 || densDetail < 0.48) continue;
     }
-    if (inFarm && rng() > 0.05) continue;
-    if (inVillage && !inPark && !inForest && rng() > 0.12) continue;
-    const cellKey = Math.floor(x / 11) + ',' + Math.floor(y / 11);
-    if (treeGrid.has(cellKey)) continue;
-    treeGrid.set(cellKey, 1);
+
+    if (isNearRail(x, y)) continue;
 
     const r = rng();
     let kind;
-    if (onHill && r < 0.45) {
+    if (onHill && r < 0.48) {
       kind = 'pine';
     } else if (inOrchard && r < 0.58) {
       kind = r < 0.32 ? 'palm' : 'banana';
-    } else if (r < 0.2) {
+    } else if (r < 0.16) {
       kind = 'palm';
-    } else if (r < 0.33) {
+    } else if (r < 0.26) {
       kind = 'banana';
-    } else if (r < 0.54) {
+    } else if (r < 0.52) {
       kind = 'banyan';
     } else if (r < 0.78) {
       kind = 'trembesi';
-    } else if (r < 0.89) {
+    } else if (r < 0.9) {
       kind = 'pine';
     } else {
       kind = 'bamboo';
     }
 
-    const radius =
+    // 3 natural size tiers (small / medium / large)
+    const sizeTier = rng();
+    const tierMul = sizeTier < 0.3 ? 0.78 : sizeTier < 0.78 ? 1.0 : 1.24;
+    const baseR =
       kind === 'banyan'
-        ? 9.5 + rng() * 6.5
+        ? 10.5
         : kind === 'trembesi'
-          ? 7.5 + rng() * 5.5
+          ? 8.8
           : kind === 'bamboo'
-            ? 4.5 + rng() * 3.5
+            ? 5.8
             : kind === 'pine'
-              ? 6.5 + rng() * 4.5
-              : 7.5 + rng() * 5;
+              ? 7.8
+              : 8.2;
+    const radius = baseR * tierMul;
+    const minSpacing = Math.max(8.5, radius * 1.18);
+    if (hasNearbyTree(x, y, minSpacing)) continue;
 
-    terrain.trees.push({
-      x,
-      y,
-      kind,
-      radius,
-      rot: rng() * Math.PI * 2,
-      shade: 0.86 + rng() * 0.26,
-    });
+    addTree(x, y, kind, radius);
   }
 }
 

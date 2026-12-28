@@ -168,37 +168,50 @@ export class GameRenderer {
       c.clip();
     }
 
-    // 2. Base crisp OSM-inspired Indonesian ground inside the boundary
+    // 2. Base natural muted grass ground inside the boundary
     c.fillStyle = TERRAIN_COLORS.grassBase;
     c.fillRect(-terrain.half, -terrain.half, terrain.size, terrain.size);
 
-    // 3. Real DEM elevation tint & smooth topographic contour lines
-    if (terrain.dem && terrain.dem.max - terrain.dem.min > 6) {
+    // 3. Unified continuous heightfield terrain (combines real DEM + procedural hills + gentle grass variation)
+    //    Single top-left directional hillshade, soft elevation terraces & natural lowland->olive->peak palette
+    this._drawHeightfieldHills(c, terrain);
+
+    // 3b. Optional clean topographic contour lines from DEM (without blocky rect cells)
+    if (this.showContours && terrain.dem && terrain.dem.max - terrain.dem.min > 6) {
       this._drawDemTerrain(c, terrain);
     }
 
-    // 4. Procedural heightfield hills: noise-warped terraces, hillshade (light from top-left), elevation tint
-    this._drawHeightfieldHills(c, terrain);
-
-    // 5. Soft open urban/village land clearings from OSM (zero roads!)
-    for (const poly of terrain.villageZones || []) {
+    // 4. Subtle landcover zones (muted, cohesive, zero harsh blobs or pale blue patches)
+    // 4a. Parks & green reserves (taman kota, RTH)
+    for (const poly of terrain.parks || []) {
       this._traceSmoothPoly(c, poly);
-      c.fillStyle = TERRAIN_COLORS.villageLand;
+      c.fillStyle = TERRAIN_COLORS.park;
       c.fill();
-      c.strokeStyle = 'rgba(130, 148, 124, 0.22)';
-      c.lineWidth = 1.1;
-      c.stroke();
     }
 
-    // 6. Rice paddies / Farmlands (persawahan) with terraced irrigation bunds
+    // 4b. Forests / dense tropical vegetation ground under-tint
+    for (const poly of terrain.forests || []) {
+      this._traceSmoothPoly(c, poly);
+      c.fillStyle = TERRAIN_COLORS.forest;
+      c.fill();
+    }
+
+    // 4c. Orchards & tropical plantations (kebun rakyat)
+    for (const poly of terrain.orchards || []) {
+      this._traceSmoothPoly(c, poly);
+      c.fillStyle = TERRAIN_COLORS.orchard;
+      c.fill();
+    }
+
+    // 4d. Rice paddies / Farmlands (muted natural sage-olive, subtle irrigation bunds)
     for (const poly of terrain.farmlands || []) {
       c.save();
       this._traceSmoothPoly(c, poly);
       c.fillStyle = TERRAIN_COLORS.farmland;
       c.fill();
       c.clip();
-      c.strokeStyle = TERRAIN_COLORS.farmlandStripe;
-      c.lineWidth = 2.2;
+      c.strokeStyle = 'rgba(136, 152, 92, 0.28)';
+      c.lineWidth = 1.4;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const p of poly) {
         if (p.x < minX) minX = p.x;
@@ -206,207 +219,92 @@ export class GameRenderer {
         if (p.y < minY) minY = p.y;
         if (p.y > maxY) maxY = p.y;
       }
-      for (let y = minY; y < maxY; y += 18) {
+      for (let y = minY; y < maxY; y += 20) {
         c.beginPath();
         c.moveTo(minX - 18, y);
-        c.lineTo(maxX + 18, y + 5);
-        c.stroke();
-      }
-      c.strokeStyle = 'rgba(148, 168, 86, 0.24)';
-      c.lineWidth = 1.1;
-      for (let x = minX; x < maxX; x += 38) {
-        c.beginPath();
-        c.moveTo(x, minY - 12);
-        c.lineTo(x + 4, maxY + 12);
+        c.lineTo(maxX + 18, y + 4);
         c.stroke();
       }
       c.restore();
-      this._traceSmoothPoly(c, poly);
-      c.strokeStyle = 'rgba(132, 156, 78, 0.38)';
-      c.lineWidth = 1.3;
-      c.stroke();
     }
 
-    // 7. Orchards & tropical plantations (kebun rakyat) with subtle planted-grove texture
-    for (const poly of terrain.orchards || []) {
-      c.save();
-      this._traceSmoothPoly(c, poly);
-      c.fillStyle = TERRAIN_COLORS.orchard;
-      c.fill();
-      c.clip();
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const p of poly) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-      }
-      c.restore();
-      this._traceSmoothPoly(c, poly);
-      c.strokeStyle = 'rgba(84, 136, 70, 0.32)';
-      c.lineWidth = 1.2;
-      c.stroke();
-    }
-
-    // 8. Wetlands & marshes (rawa / mangrove)
+    // 4e. Marshes / wetlands (muted natural marsh-green, NO disconnected pale blue patches)
     for (const poly of terrain.wetlands || []) {
-      c.save();
       this._traceSmoothPoly(c, poly);
       c.fillStyle = TERRAIN_COLORS.wetland;
       c.fill();
-      c.clip();
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const p of poly) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-      }
-      c.strokeStyle = 'rgba(72, 132, 128, 0.38)';
-      c.lineWidth = 1.4;
-      for (let y = minY + 8; y < maxY; y += 14) {
-        for (let x = minX + 8; x < maxX; x += 24) {
-          c.beginPath();
-          c.moveTo(x, y);
-          c.lineTo(x + 9, y);
-          c.stroke();
-        }
-      }
-      c.restore();
     }
 
-    // 9. Parks & green reserves (taman kota, kebun raya, RTH)
-    for (const poly of terrain.parks || []) {
-      this._traceSmoothPoly(c, poly);
-      c.fillStyle = TERRAIN_COLORS.park;
-      c.fill();
-      c.strokeStyle = 'rgba(88, 148, 82, 0.3)';
-      c.lineWidth = 1.2;
-      c.stroke();
-    }
-
-    // 10. Forests / dense tropical vegetation zones
-    for (const poly of terrain.forests || []) {
-      this._traceSmoothPoly(c, poly);
-      c.fillStyle = TERRAIN_COLORS.forest;
-      c.fill();
-      c.strokeStyle = 'rgba(66, 118, 70, 0.36)';
-      c.lineWidth = 1.6;
-      c.stroke();
-    }
-
-    // 11. Beaches / Coastal sand
+    // 4f. Beaches / Coastal sand
     for (const poly of terrain.beaches || []) {
       this._traceSmoothPoly(c, poly);
       c.fillStyle = TERRAIN_COLORS.coastSand;
       c.fill();
     }
 
-    // 12. Rivers, Canals & Streams (smooth curves with authentic OSM water casing & banks)
+    // 5. Rivers, Canals & Streams (continuous smooth splines carving cleanly through terrain)
+    //    Pass A: Outer earth/sand riverbank contour on both sides
     for (const river of terrain.rivers || []) {
-      if (river.points.length < 2) continue;
+      if (!river.points || river.points.length < 2) continue;
+      const rw = Math.max(4.5, river.width || 10);
       c.lineCap = 'round';
       c.lineJoin = 'round';
-      // Soft shoreline bank
       this._traceSmoothLine(c, river.points);
-      c.strokeStyle = 'rgba(128, 108, 78, 0.30)';
-      c.lineWidth = river.width + 8;
+      c.strokeStyle = TERRAIN_COLORS.riverBankOuter;
+      c.lineWidth = rw + 7.2;
       c.stroke();
-      c.strokeStyle = 'rgba(222, 212, 174, 0.92)';
-      c.lineWidth = river.width + 5.2;
+      c.strokeStyle = TERRAIN_COLORS.riverBank;
+      c.lineWidth = rw + 4.4;
       c.stroke();
-      // Crisp OSM water casing
+    }
+    //    Pass B: Natural water depth gradient (shallow turquoise -> mid river blue -> deep center)
+    for (const river of terrain.rivers || []) {
+      if (!river.points || river.points.length < 2) continue;
+      const rw = Math.max(4.5, river.width || 10);
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
+      this._traceSmoothLine(c, river.points);
       c.strokeStyle = TERRAIN_COLORS.waterEdge;
-      c.lineWidth = river.width + 2;
+      c.lineWidth = rw + 1.4;
       c.stroke();
-      // Shallow turquoise margin
-      c.strokeStyle = '#9fd3e2';
-      c.lineWidth = river.width * 0.92;
+      c.strokeStyle = TERRAIN_COLORS.waterShallow;
+      c.lineWidth = rw * 0.96;
       c.stroke();
-      // Main water channel
       c.strokeStyle = TERRAIN_COLORS.water;
-      c.lineWidth = river.width * 0.72;
+      c.lineWidth = rw * 0.72;
       c.stroke();
-      // Deep center current
       c.strokeStyle = TERRAIN_COLORS.waterDeep;
-      c.lineWidth = Math.max(2.2, river.width * 0.38);
-      c.stroke();
-      c.strokeStyle = 'rgba(52, 118, 156, 0.5)';
-      c.lineWidth = Math.max(1.2, river.width * 0.16);
+      c.lineWidth = Math.max(2.0, rw * 0.36);
       c.stroke();
     }
 
-    // 12b. Riverbank boulders & hill-foot rocks (deterministic, cached)
-    {
-      let seed = 1337;
-      const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-      for (const river of terrain.rivers || []) {
-        const pts = river.points;
-        if (!pts || pts.length < 2) continue;
-        for (let k = 0; k < pts.length - 1; k++) {
-          const a = pts[k];
-          const b = pts[k + 1];
-          const len = Math.hypot(b.x - a.x, b.y - a.y);
-          if (len < 1) continue;
-          const nx = -(b.y - a.y) / len;
-          const ny = (b.x - a.x) / len;
-          const cnt = Math.min(3, Math.floor(len / 110));
-          for (let s = 0; s < cnt; s++) {
-            if (rnd() < 0.45) continue;
-            const t = rnd();
-            const side = rnd() < 0.5 ? -1 : 1;
-            const d = river.width * 0.5 + 3 + rnd() * 5;
-            this._drawRock(c, a.x + (b.x - a.x) * t + nx * d * side, a.y + (b.y - a.y) * t + ny * d * side, 1.8 + rnd() * 3.2, rnd);
-          }
-        }
-      }
-    }
-
-    // 13. Lakes, Situ, Waduk, Riverbanks & Sea polygons
+    // 6. Lakes, Situ, Waduk & Coastal Water polygons (clean sandy shoreline + turquoise rim + deep water)
     for (const poly of terrain.waterPolygons || []) {
+      if (!poly || poly.length < 3) continue;
       this._traceSmoothPoly(c, poly);
-      c.fillStyle = TERRAIN_COLORS.water;
+      c.strokeStyle = TERRAIN_COLORS.riverBank;
+      c.lineWidth = 4.6;
+      c.lineJoin = 'round';
+      c.stroke();
+      c.fillStyle = TERRAIN_COLORS.waterShallow;
       c.fill();
+      c.save();
+      c.clip();
+      this._traceSmoothPoly(c, poly);
       c.strokeStyle = TERRAIN_COLORS.waterEdge;
       c.lineWidth = 2.4;
       c.stroke();
+      // Inset deeper water core
+      c.fillStyle = TERRAIN_COLORS.water;
+      c.fill();
+      c.strokeStyle = TERRAIN_COLORS.waterShallow;
+      c.lineWidth = 5.5;
+      c.stroke();
+      c.restore();
     }
 
-    // 14. Sub-district / kecamatan labels are drawn dynamically in _drawRegionLabels() ONLY when zoomed out!
-
     if (hasBoundary) {
-      c.restore(); // End administrative boundary clip
-
-      // 15. Minimal thin border: soft inner bevel glow + fine dashed outline
-      c.save();
-      this._traceBoundaryPolygons(c, terrain.boundaryPolygons);
-      c.clip();
-      this._traceBoundaryPolygons(c, terrain.boundaryPolygons);
-      c.lineJoin = 'round';
-      c.strokeStyle = 'rgba(40, 58, 46, 0.05)';
-      c.lineWidth = 36;
-      c.stroke();
-      c.strokeStyle = 'rgba(40, 58, 46, 0.07)';
-      c.lineWidth = 18;
-      c.stroke();
-      c.strokeStyle = 'rgba(40, 58, 46, 0.09)';
-      c.lineWidth = 7;
-      c.stroke();
-      c.restore();
-
-      c.save();
-      this._traceBoundaryPolygons(c, terrain.boundaryPolygons);
-      c.lineJoin = 'round';
-      c.lineCap = 'round';
-      c.strokeStyle = TERRAIN_COLORS.boundaryHalo;
-      c.lineWidth = 3.2;
-      c.stroke();
-      c.strokeStyle = TERRAIN_COLORS.boundaryStroke;
-      c.lineWidth = 1.3;
-      c.setLineDash([9, 6]);
-      c.stroke();
-      c.setLineDash([]);
-      c.restore();
+      c.restore(); // End administrative boundary clip (border itself is drawn at Layer 7!)
     }
 
     c.restore();
@@ -419,87 +317,175 @@ export class GameRenderer {
   }
 
   /**
-   * Heightfield hills: smooth noise-warped relief rendered once into a low-res bitmap,
-   * lit from top-left, tinted by elevation (meadow -> olive -> dark earth). No stacked ovals.
+   * Sample normalized height [0..1+] from cached continuous heightfield at world (x, y).
+   */
+  _sampleHeightfield(x, y) {
+    const hf = this._heightfield;
+    if (!hf) return 0;
+    const fx = ((x + hf.half) / hf.size) * (hf.N - 1);
+    const fy = ((y + hf.half) / hf.size) * (hf.N - 1);
+    if (fx < 0 || fy < 0 || fx >= hf.N - 1 || fy >= hf.N - 1) return 0;
+    const ix = fx | 0;
+    const iy = fy | 0;
+    const tx = fx - ix;
+    const ty = fy - iy;
+    const row0 = iy * hf.N;
+    const row1 = row0 + hf.N;
+    const v00 = hf.H[row0 + ix];
+    const v10 = hf.H[row0 + ix + 1];
+    const v01 = hf.H[row1 + ix];
+    const v11 = hf.H[row1 + ix + 1];
+    return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  }
+
+  /**
+   * Unified Continuous Heightfield Terrain & Hills:
+   * Combines real DEM (smoothly bilinear-interpolated) + procedural hills (FBM noise-warped, zero ovals)
+   * + subtle meadow micro-variation. Lit consistently from TOP-LEFT to BOTTOM-RIGHT.
    */
   _drawHeightfieldHills(c, terrain) {
-    const hills = terrain.hills || [];
-    if (hills.length === 0) return;
-    const N = 320;
+    const N = 384;
     const size = terrain.size;
     const half = terrain.half;
     const cell = size / N;
     const H = new Float32Array(N * N);
-    for (const hill of hills) {
-      const cx = hill.cx || 0;
-      const cy = hill.cy || 0;
-      const rx = (hill.rx || 120) * 1.08;
-      const ry = (hill.ry || 120) * 1.08;
-      const ang = hill.angle || 0;
-      const ca = Math.cos(ang);
-      const sa = Math.sin(ang);
-      const ext = Math.max(rx, ry) * 1.5;
-      const i0 = Math.max(0, Math.floor((cx - ext + half) / cell));
-      const i1 = Math.min(N - 1, Math.ceil((cx + ext + half) / cell));
-      const j0 = Math.max(0, Math.floor((cy - ext + half) / cell));
-      const j1 = Math.min(N - 1, Math.ceil((cy + ext + half) / cell));
-      const peak = 0.55 + Math.min(0.45, (hill.levels || 2) * 0.14);
-      for (let j = j0; j <= j1; j++) {
-        for (let i = i0; i <= i1; i++) {
+
+    // 1. Real DEM elevation (bilinearly interpolated — zero blocky cells!)
+    const dem = terrain.dem;
+    if (dem && dem.values && dem.gridSize > 1 && dem.max - dem.min > 4) {
+      const gs = dem.gridSize;
+      const dMinX = dem.minX ?? -half;
+      const dMaxX = dem.maxX ?? half;
+      const dMinY = dem.minY ?? -half;
+      const dMaxY = dem.maxY ?? half;
+      const dSpanX = Math.max(1, dMaxX - dMinX);
+      const dSpanY = Math.max(1, dMaxY - dMinY);
+      const dRange = Math.max(1, dem.max - dem.min);
+      for (let j = 0; j < N; j++) {
+        const wy = j * cell - half;
+        const gy = ((wy - dMinY) / dSpanY) * (gs - 1);
+        const iy = Math.max(0, Math.min(gs - 2, gy | 0));
+        const ty = Math.max(0, Math.min(1, gy - iy));
+        for (let i = 0; i < N; i++) {
           const wx = i * cell - half;
-          const wy = j * cell - half;
-          const dx = wx - cx;
-          const dy = wy - cy;
-          const u = (dx * ca + dy * sa) / rx;
-          const v = (-dx * sa + dy * ca) / ry;
-          const warp = (fbmNoise2D(wx / 70, wy / 70, 5) - 0.5) * 0.55;
-          const d = Math.sqrt(u * u + v * v) + warp;
-          if (d >= 1) continue;
-          const t = 1 - d;
-          const k = t * t * (3 - 2 * t);
-          const ridge = 0.82 + fbmNoise2D(wx / 38, wy / 38, 9) * 0.36;
-          H[j * N + i] += k * peak * ridge;
+          const gx = ((wx - dMinX) / dSpanX) * (gs - 1);
+          const ix = Math.max(0, Math.min(gs - 2, gx | 0));
+          const tx = Math.max(0, Math.min(1, gx - ix));
+          const v00 = dem.values[iy * gs + ix];
+          const v10 = dem.values[iy * gs + ix + 1];
+          const v01 = dem.values[(iy + 1) * gs + ix];
+          const v11 = dem.values[(iy + 1) * gs + ix + 1];
+          const val = (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+          const norm = Math.max(0, (val - dem.min) / dRange);
+          // Smooth gentle noise modulation so DEM never looks like a flat grid
+          const nMod = 0.92 + fbmNoise2D(wx / 140, wy / 140, 19) * 0.16;
+          H[j * N + i] = Math.max(0, (norm - 0.12) * 0.85 * nMod);
         }
       }
     }
 
+    // 2. Procedural noise-warped hills (natural organic ridges, ZERO stacked ovals!)
+    for (const hill of terrain.hills || []) {
+      const cx = hill.cx || 0;
+      const cy = hill.cy || 0;
+      const rx = (hill.rx || 120) * 1.15;
+      const ry = (hill.ry || 120) * 1.15;
+      const ang = hill.angle || 0;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const ext = Math.max(rx, ry) * 1.6;
+      const i0 = Math.max(0, Math.floor((cx - ext + half) / cell));
+      const i1 = Math.min(N - 1, Math.ceil((cx + ext + half) / cell));
+      const j0 = Math.max(0, Math.floor((cy - ext + half) / cell));
+      const j1 = Math.min(N - 1, Math.ceil((cy + ext + half) / cell));
+      const peak = 0.50 + Math.min(0.45, (hill.levels || 2) * 0.14);
+      for (let j = j0; j <= j1; j++) {
+        const wy = j * cell - half;
+        for (let i = i0; i <= i1; i++) {
+          const wx = i * cell - half;
+          const dx = wx - cx;
+          const dy = wy - cy;
+          const u = (dx * ca + dy * sa) / rx;
+          const v = (-dx * sa + dy * ca) / ry;
+          const warp = (fbmNoise2D(wx / 85, wy / 85, 5) - 0.5) * 0.62;
+          const d = Math.sqrt(u * u + v * v) + warp;
+          if (d >= 1) continue;
+          const t = 1 - d;
+          const k = t * t * (3 - 2 * t);
+          const ridge = 0.80 + fbmNoise2D(wx / 46, wy / 46, 11) * 0.40;
+          H[j * N + i] = Math.min(1.25, H[j * N + i] + k * peak * ridge);
+        }
+      }
+    }
+
+    this._heightfield = { N, H, size, half };
+
+    // 3. Render continuous heightfield bitmap with top-left hillshade & natural elevation palette
     const off = document.createElement('canvas');
     off.width = N;
     off.height = N;
     const oc = off.getContext('2d');
     const img = oc.createImageData(N, N);
     const px = img.data;
-    const low = [190, 208, 160];
-    const mid = [164, 184, 128];
-    const high = [138, 150, 102];
-    const peakC = [150, 136, 104];
-    const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-    const terraceLevels = 7;
-    for (let j = 1; j < N - 1; j++) {
-      for (let i = 1; i < N - 1; i++) {
+
+    // Natural muted SimCity 4 / TheoTown elevation ramp:
+    // lowland grass (#9db57d) -> mid olive (#839d64) -> high forest-olive (#6b8451) -> summit olive-earth (#7b7958)
+    const cLow = [157, 181, 125];
+    const cMid = [131, 157, 100];
+    const cHigh = [107, 132, 81];
+    const cPeak = [123, 121, 88];
+    const mix = (a, b, t) => [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+    ];
+    const terraceLevels = 6;
+
+    for (let j = 0; j < N; j++) {
+      const jm = j > 0 ? j - 1 : 0;
+      const jp = j < N - 1 ? j + 1 : N - 1;
+      const wy = j * cell - half;
+      for (let i = 0; i < N; i++) {
+        const im = i > 0 ? i - 1 : 0;
+        const ip = i < N - 1 ? i + 1 : N - 1;
+        const wx = i * cell - half;
         const h = H[j * N + i];
-        if (h < 0.015) continue;
-        // light from top-left: slope facing up-left is brighter
-        const gx = H[j * N + i + 1] - H[j * N + i - 1];
-        const gy = H[(j + 1) * N + i] - H[(j - 1) * N + i];
-        const shade = Math.max(-1, Math.min(1, -(gx + gy) * 9));
+
+        // Subtle organic grass tonal variation even on flat lowlands (no flat plastic fill!)
+        const macro = (fbmNoise2D(wx / 260, wy / 260, 29) - 0.5) * 0.08;
+        const micro = (fbmNoise2D(wx / 55, wy / 55, 43) - 0.5) * 0.04;
+
         let col;
-        if (h < 0.35) col = mix(low, mid, h / 0.35);
-        else if (h < 0.75) col = mix(mid, high, (h - 0.35) / 0.4);
-        else col = mix(high, peakC, Math.min(1, (h - 0.75) / 0.5));
-        // soft terraces
-        const tf = h * terraceLevels;
-        const band = tf - Math.floor(tf);
-        const terrace = (band - 0.5) * 0.045 + (band < 0.08 ? -0.035 : 0);
-        const lum = 1 + shade * 0.16 + terrace;
+        if (h < 0.02) {
+          col = cLow;
+        } else if (h < 0.34) {
+          col = mix(cLow, cMid, h / 0.34);
+        } else if (h < 0.72) {
+          col = mix(cMid, cHigh, (h - 0.34) / 0.38);
+        } else {
+          col = mix(cHigh, cPeak, Math.min(1, (h - 0.72) / 0.45));
+        }
+
+        // Top-left directional hillshade: slopes facing NW (-x, -y) are sunlit, SE (+x, +y) are shaded olive
+        let lum = 1 + macro + micro;
+        if (h > 0.015) {
+          const gx = H[j * N + ip] - H[j * N + im];
+          const gy = H[jp * N + i] - H[jm * N + i];
+          const shade = Math.max(-1, Math.min(1, -(gx + gy) * 10.5));
+          const tf = h * terraceLevels;
+          const band = tf - Math.floor(tf);
+          const terrace = (band - 0.5) * 0.032 + (band < 0.07 ? -0.025 : 0);
+          lum += shade * 0.145 + terrace;
+        }
+
         const idx = (j * N + i) * 4;
         px[idx] = Math.max(0, Math.min(255, col[0] * lum));
         px[idx + 1] = Math.max(0, Math.min(255, col[1] * lum));
-        px[idx + 2] = Math.max(0, Math.min(255, col[2] * lum * (shade < 0 ? 0.96 : 1)));
-        const a = Math.min(1, h / 0.12);
-        px[idx + 3] = a * a * (3 - 2 * a) * 235;
+        px[idx + 2] = Math.max(0, Math.min(255, col[2] * lum * (lum < 1 ? 0.97 : 1.0)));
+        px[idx + 3] = 255;
       }
     }
+
     oc.putImageData(img, 0, 0);
     c.save();
     c.imageSmoothingEnabled = true;
@@ -518,22 +504,6 @@ export class GameRenderer {
     const maxY = terrain.dem.maxY ?? terrain.half;
     const stepX = (maxX - minX) / (gridSize - 1);
     const stepY = (maxY - minY) / (gridSize - 1);
-
-    // Soft elevation tint cells
-    for (let r = 0; r < gridSize - 1; r++) {
-      for (let col = 0; col < gridSize - 1; col++) {
-        const v00 = values[r * gridSize + col];
-        const v10 = values[r * gridSize + col + 1];
-        const v01 = values[(r + 1) * gridSize + col];
-        const v11 = values[(r + 1) * gridSize + col + 1];
-        const avg = (v00 + v10 + v01 + v11) * 0.25;
-        const norm = (avg - min) / range;
-        if (norm > 0.35) {
-          c.fillStyle = `rgba(116, 146, 94, ${((norm - 0.35) * 0.28).toFixed(3)})`;
-          c.fillRect(minX + col * stepX, minY + r * stepY, stepX + 1, stepY + 1);
-        }
-      }
-    }
 
     if (!this.showContours) return;
 
@@ -677,7 +647,7 @@ export class GameRenderer {
     // APPLY SINGLE UNIFIED CAMERA TRANSFORM (zero parallax!)
     camera.applyTransform(ctx, dpr);
 
-    // 1. Cached terrain layer + dynamic road-terrain interactions (bridges, embankments, tree poof, roadside sawah/green)
+    // LAYER 2-4: Cached Terrain Base (grass) -> Heightfield Hills & Hillshade -> Rivers & Riverbanks
     if (terrain) {
       this._ensureTerrainCache(terrain);
       this._syncRoadTerrainInteractions(terrain, roadGraph);
@@ -690,42 +660,57 @@ export class GameRenderer {
           terrain.size
         );
       }
-      // Living 2D water shimmer & gentle river current ripples on real OSM rivers/situ
+      // Subtle animated river flow ripples & highlights
       this._drawWaterAnimations(ctx, terrain, camera, sim ? sim.time : 0);
-      // New terraced rice paddies & green plots formed neatly alongside roads crossing farmland/green zones
+    }
+
+    // LAYER 5: Embankment/ballast & Railway Tracks (+ automatic river bridges & hill embankments)
+    if (terrain && terrain.railways && terrain.railways.length > 0) {
+      this._drawRailways(ctx, terrain, camera);
+    }
+
+    // LAYER 6: Tree Ground Shadows -> Y-Sorted Layered Tree Canopies
+    if (terrain) {
+      this._drawTrees(ctx, terrain, camera);
+    }
+
+    // LAYER 7: Adaptive Thin Alignment Grid (clipped inside region) & Minimalist Region Border
+    if (terrain) {
+      const isBuildTool =
+        uiState.tool === 'straight' ||
+        uiState.tool === 'curve' ||
+        uiState.tool === 'roundabout' ||
+        uiState.tool === 'slip' ||
+        uiState.tool === 'zone' ||
+        uiState.tool === 'service';
+      if (uiState.showGrid && (camera.zoom >= 0.45 || (isBuildTool && camera.zoom >= 0.25))) {
+        this._drawAlignmentGrid(ctx, terrain, camera, isBuildTool);
+      }
+      this._drawRegionBorder(ctx, terrain, camera);
+    }
+
+    // LAYER 8: Player Roads, Road Bridges, Buildings & Vehicles
+    if (terrain) {
       this._drawRoadsideLandPlots(ctx);
-      // Hillside embankments & over-water bridge shadows sit cleanly beneath roads, buildings & trees
       this._drawHillEmbankments(ctx);
       this._drawBridgeShadows(ctx);
-      // Phase 4: Dynamic Nusantara roadside houses & modern ruko along built roads (0% parallax!)
       this._drawRoadsideBuildings(ctx, camera);
-      // Phase 5: Player-painted TheoTown-style 2D Zones & Growing Buildings (R, C, I, Park)
       if (zoneManager) {
         this._drawZones(ctx, zoneManager, camera, sim ? sim.time : 0, uiState);
       }
     }
 
-    // 1b. Optional straight alignment helper grid (world coordinates, zero parallax)
-    if (uiState.showGrid && (uiState.tool === 'straight' || uiState.tool === 'curve' || uiState.tool === 'roundabout')) {
-      this._drawAlignmentGrid(ctx, terrain, camera);
-    }
-
     const showUnderground = this._isUndergroundViewActive(uiState);
 
-    // 2. Open Surface Entrance/Exit Underpass Ramps (visible above -0.45m even when tunnel is buried under earth!)
+    // 8a. Open Surface Entrance/Exit Underpass Ramps (visible above -0.45m even when tunnel is buried under earth!)
     if (!showUnderground) {
       this._drawOpenUnderpassRamps(ctx, roadGraph, uiState);
     }
 
-    // 2c. Real OSM Surface Railway Tracks (KRL / KAI ballast, sleepers & steel rails — sit ABOVE underpasses!)
-    if (terrain && terrain.railways && terrain.railways.length > 0) {
-      this._drawRailways(ctx, terrain, camera);
-    }
-
-    // 3. Road layer: Ground (0)
+    // 8b. Ground Road Layer (0)
     this._drawRoadLayer(ctx, roadGraph, 0, uiState);
 
-    // 3a. Flush Asphalt Markings: Bus Stop, Ojol/GTO & Railway Crossing Planks + X KA + Garis Henti (BELOW ground vehicles!)
+    // 8c. Flush Asphalt Markings: Bus Stop, Ojol/GTO & Railway Crossing Planks + X KA + Garis Henti (BELOW ground vehicles!)
     if (zoneManager) {
       this._drawBusStopMarkings(ctx, zoneManager, camera);
       this._drawStreetPropMarkings(ctx, zoneManager, camera);
@@ -734,15 +719,15 @@ export class GameRenderer {
       this._drawRailCrossingMarkings(ctx, sim, camera);
     }
 
-    // 3b. Bridge concrete abutments, side decks & metallic railings where roads cross rivers/situ
+    // 8d. Road Bridge concrete abutments, side decks & metallic railings where roads cross rivers/situ
     if (terrain) {
       this._drawBridgeStructures(ctx, 0);
     }
 
-    // 4. Roundabout central tropical islands (sit flush inside the circular/oval ring)
+    // 8e. Roundabout central tropical islands (sit flush inside the circular/oval ring)
     this._drawRoundaboutIslands(ctx, roadGraph, camera, uiState);
 
-    // 5. Open-ramp underpass vehicles (above -0.45m) + Ground Vehicles (0) -> then Concrete Tunnel Portals ABOVE them!
+    // 8f. Open-ramp underpass vehicles + Ground Vehicles (0) -> Concrete Tunnel Portals ABOVE them
     if (!showUnderground) {
       this._drawVehicles(ctx, sim.vehicles, -1, sim.time, true);
     }
@@ -751,7 +736,7 @@ export class GameRenderer {
       this._drawTunnelPortals(ctx, roadGraph);
     }
 
-    // 5b. Above-ground street elements: KRL Trains & Vertical Boom Gates, Citizens, Shelters, Street Props, PKL/Warung Tenda
+    // 8g. Above-ground street elements: KRL Trains & Boom Gates, Citizens, Shelters, Street Props, PKL/Warung Tenda
     if (sim && (sim.railCrossings?.length > 0 || sim.trains?.length > 0)) {
       this._drawRailCrossingsAndTrains(ctx, sim, camera);
     }
@@ -762,13 +747,10 @@ export class GameRenderer {
       this._drawIndonesianStreetAtmosphere(ctx, zoneManager, roadGraph, camera, sim ? sim.time : 0);
     }
 
-    // 6. Traffic lights at ground junctions & Tropical Tree Canopies (above embankments/lawns, cleared from roads & rails, below flyovers!)
+    // 8h. Traffic lights at ground junctions
     this._drawTrafficLights(ctx, roadGraph, 0);
-    if (terrain) {
-      this._drawTrees(ctx, terrain, camera);
-    }
 
-    // 6b. Underground X-Ray View (ONLY visible when editing, deleting, upgrading, or actively building an underpass!)
+    // 8i. Underground X-Ray View (ONLY visible when editing, deleting, upgrading, or actively building an underpass!)
     if (showUnderground) {
       this._drawRoadLayer(ctx, roadGraph, -2, uiState);
       this._drawVehicles(ctx, sim.vehicles, -2, sim.time, false);
@@ -3145,7 +3127,10 @@ export class GameRenderer {
   /**
    * Fase C: Render Real OpenStreetMap Railway Corridors (ballast bed, concrete sleepers/bantalan, dual metallic rails).
    */
-  _drawRailRiverBridges(ctx, terrain, pts, invZ) {
+  /**
+   * Render clean bridge decks + shadow on water where railway tracks cross rivers.
+   */
+  _drawRailRiverBridges(ctx, terrain, pts, sc) {
     const rivers = terrain.rivers || [];
     if (rivers.length === 0) return;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -3171,34 +3156,83 @@ export class GameRenderer {
           if (t < 0 || t > 1 || u < 0 || u > 1) continue;
           const ix = a.x + rdx * t;
           const iy = a.y + rdy * t;
-          const half = Math.max(8, river.width * 0.5 + 6);
+          const half = Math.max(7.5, (river.width || 10) * 0.56 + 4.5);
+          const halfW = 3.1 * sc;
           ctx.save();
           ctx.translate(ix, iy);
           ctx.rotate(Math.atan2(uy, ux));
-          // shadow on water (bottom-right)
-          ctx.fillStyle = 'rgba(20, 50, 70, 0.26)';
-          ctx.fillRect(-half + 1.4, -3.9 * invZ + 2.2, half * 2, 7.8 * invZ);
-          // concrete deck
-          ctx.fillStyle = '#8f9498';
-          ctx.fillRect(-half, -3.8 * invZ, half * 2, 7.6 * invZ);
-          ctx.fillStyle = '#b9bec2';
-          ctx.fillRect(-half, -3.8 * invZ, half * 2, 1.1 * invZ);
-          // abutments
-          ctx.fillStyle = '#6f757a';
-          ctx.fillRect(-half - 1.6, -4.2 * invZ, 2.4, 8.4 * invZ);
-          ctx.fillRect(half - 0.8, -4.2 * invZ, 2.4, 8.4 * invZ);
+          // Soft shadow on water (cast to bottom-right)
+          ctx.fillStyle = 'rgba(18, 46, 66, 0.28)';
+          ctx.fillRect(-half + 1.6, -halfW + 2.4, half * 2, halfW * 2);
+          // Bridge deck
+          ctx.fillStyle = '#8b9094';
+          ctx.fillRect(-half, -halfW, half * 2, halfW * 2);
+          // Top-left sunlit parapet & bottom-right shaded parapet
+          ctx.fillStyle = '#c2c7cb';
+          ctx.fillRect(-half, -halfW, half * 2, 0.85 * sc);
+          ctx.fillStyle = '#5e6469';
+          ctx.fillRect(-half, halfW - 0.85 * sc, half * 2, 0.85 * sc);
+          // Concrete abutments at both riverbanks
+          ctx.fillStyle = '#6c7277';
+          ctx.fillRect(-half - 1.5, -halfW - 0.5 * sc, 2.2, (halfW + 0.5 * sc) * 2);
+          ctx.fillRect(half - 0.7, -halfW - 0.5 * sc, 2.2, (halfW + 0.5 * sc) * 2);
           ctx.restore();
         }
       }
     }
   }
 
+  /**
+   * Render subtle sloped retaining embankments where railway tracks cross hilly terrain.
+   */
+  _drawRailHillEmbankments(ctx, pts, sc) {
+    if (!this._heightfield) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const mx = (a.x + b.x) * 0.5;
+      const my = (a.y + b.y) * 0.5;
+      const h = this._sampleHeightfield(mx, my);
+      if (h < 0.14) continue;
+      const alpha = Math.min(0.45, (h - 0.14) * 0.85);
+      // Shaded SE embankment slope
+      ctx.save();
+      ctx.translate(1.1 * sc, 1.4 * sc);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = `rgba(54, 62, 46, ${(alpha * 0.65).toFixed(3)})`;
+      ctx.lineWidth = 7.4 * sc;
+      ctx.stroke();
+      ctx.restore();
+      // Earth-stone embankment retaining wall
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = `rgba(128, 120, 102, ${(alpha * 0.9).toFixed(3)})`;
+      ctx.lineWidth = 6.2 * sc;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   _drawRailways(ctx, terrain, camera) {
     if (!terrain || !Array.isArray(terrain.railways) || terrain.railways.length === 0) return;
-    const invZ = camera && camera.zoom ? Math.min(2.6, Math.max(1, 0.7 / camera.zoom)) : 1;
+    const zoom = camera ? camera.zoom : 1;
+    // Mild proportional scaling so tracks stay crisp & narrow at overview zoom (never thick grey bands!)
+    const sc = Math.min(1.45, Math.max(1.0, 0.42 / Math.max(0.25, zoom)));
+
     ctx.save();
+    if (terrain.boundaryPolygons && terrain.boundaryPolygons.length > 0) {
+      this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
+      ctx.clip();
+    }
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'round';
+
     for (const rw of terrain.railways) {
       const pts = rw.points;
       if (!pts || pts.length < 2) continue;
@@ -3209,37 +3243,40 @@ export class GameRenderer {
         for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       };
 
-      // 0. Bridge decks where the track crosses a river (deck + soft shadow on the water)
-      this._drawRailRiverBridges(ctx, terrain, pts, invZ);
+      // 0a. Hill embankments where track cuts across elevated terrain
+      this._drawRailHillEmbankments(ctx, pts, sc);
 
-      // 1. Embankment shoulder (soft, light from top-left) + gravel ballast bed
+      // 0b. River bridges where track crosses waterways (deck + water shadow)
+      this._drawRailRiverBridges(ctx, terrain, pts, sc);
+
+      // 1. Thin grey-brown gravel ballast bed (with subtle SE shadow)
       ctx.save();
-      ctx.translate(0.9 * invZ, 1.2 * invZ);
+      ctx.translate(0.55 * sc, 0.75 * sc);
       traceTrack();
-      ctx.strokeStyle = 'rgba(40, 44, 36, 0.20)';
-      ctx.lineWidth = 7.2 * invZ;
+      ctx.strokeStyle = 'rgba(34, 42, 32, 0.18)';
+      ctx.lineWidth = 4.6 * sc;
       ctx.stroke();
       ctx.restore();
 
       traceTrack();
-      ctx.strokeStyle = '#9b9486';
-      ctx.lineWidth = 6.0 * invZ;
+      ctx.strokeStyle = '#8b8274';
+      ctx.lineWidth = 4.2 * sc;
       ctx.stroke();
       traceTrack();
-      ctx.strokeStyle = '#b3ad9f';
-      ctx.lineWidth = 4.9 * invZ;
+      ctx.strokeStyle = '#a39a8b';
+      ctx.lineWidth = 3.2 * sc;
       ctx.stroke();
 
-      // 2. Closely spaced sleepers (bantalan)
+      // 2. Closely spaced dark wooden/concrete sleepers (bantalan rel)
       traceTrack();
-      ctx.strokeStyle = '#4a4440';
-      ctx.lineWidth = 3.7 * invZ;
-      ctx.setLineDash([0.7 * invZ, 1.2 * invZ]);
+      ctx.strokeStyle = '#473f38';
+      ctx.lineWidth = 2.75 * sc;
+      ctx.setLineDash([0.65 * sc, 1.15 * sc]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 3. Dual parallel metallic steel rails (high-contrast dark steel + bright top edge)
-      const railGap = 1.05 * invZ;
+      // 3. Two thin parallel dark metallic steel rails
+      const railGap = 0.85 * sc;
       for (const side of [-1, 1]) {
         ctx.beginPath();
         for (let i = 0; i < pts.length; i++) {
@@ -3253,12 +3290,14 @@ export class GameRenderer {
           if (i === 0) ctx.moveTo(pts[i].x + nx, pts[i].y + ny);
           else ctx.lineTo(pts[i].x + nx, pts[i].y + ny);
         }
-        ctx.strokeStyle = '#2f3438';
-        ctx.lineWidth = 0.62 * invZ;
+        ctx.strokeStyle = '#252b31';
+        ctx.lineWidth = 0.52 * sc;
         ctx.stroke();
-        ctx.strokeStyle = '#9aa3aa';
-        ctx.lineWidth = 0.24 * invZ;
-        ctx.stroke();
+        if (zoom >= 0.45) {
+          ctx.strokeStyle = '#8b959e';
+          ctx.lineWidth = 0.18 * sc;
+          ctx.stroke();
+        }
       }
     }
     ctx.restore();
@@ -4105,12 +4144,197 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  _drawTrees(ctx, terrain, camera) {
-    const bounds = camera.getVisibleBounds();
-    const pad = 20;
-    const showDetail = camera.zoom > 0.65;
+  /**
+   * Build cached 64x64 layered multi-tone tree canopy sprites (6 silhouettes x 3 muted natural green variants).
+   * Single top-left light source: sunlit NW crown, rich mid-tone body, shaded SE underside.
+   */
+  _ensureTreeSprites() {
+    if (this._treeSprites) return this._treeSprites;
+    const S = 64;
+    const cx = S * 0.5;
+    const cy = S * 0.5;
+    const R = 24;
+    const palettes = {
+      trembesi: [
+        { dark: '#355c33', mid: '#4e7c44', light: '#7aa662' },
+        { dark: '#3b6232', mid: '#568344', light: '#84ad64' },
+        { dark: '#2f5736', mid: '#467449', light: '#6f9c65' },
+      ],
+      banyan: [
+        { dark: '#2c512d', mid: '#426e3c', light: '#6b9657' },
+        { dark: '#32582e', mid: '#4a763f', light: '#749f5c' },
+        { dark: '#294c31', mid: '#3d6941', light: '#638f5c' },
+      ],
+      pine: [
+        { dark: '#2a4d36', mid: '#3d6948', light: '#618f64' },
+        { dark: '#2e5334', mid: '#437045', light: '#699762' },
+        { dark: '#254635', mid: '#376146', light: '#5a8663' },
+      ],
+      palm: [
+        { dark: '#3b6835', mid: '#558747', light: '#81b065' },
+        { dark: '#416f34', mid: '#5d9048', light: '#8ab868' },
+        { dark: '#366136', mid: '#4f8048', light: '#78a865' },
+      ],
+      banana: [
+        { dark: '#4e7a39', mid: '#6d9b4d', light: '#99c26e' },
+        { dark: '#54803a', mid: '#74a24f', light: '#a0c872' },
+        { dark: '#487338', mid: '#65934c', light: '#90ba6c' },
+      ],
+      bamboo: [
+        { dark: '#45713c', mid: '#639150', light: '#8eb870' },
+        { dark: '#4b783c', mid: '#6a9852', light: '#95bf73' },
+        { dark: '#3f6a3d', mid: '#5b8951', light: '#84b06f' },
+      ],
+    };
 
-    // Depth-sorted visible list: all ground shadows first, then canopies (back -> front)
+    const sprites = {};
+    for (const kind of Object.keys(palettes)) {
+      sprites[kind] = [];
+      for (let v = 0; v < 3; v++) {
+        const pal = palettes[kind][v];
+        const can = document.createElement('canvas');
+        can.width = S;
+        can.height = S;
+        const g = can.getContext('2d');
+        g.save();
+        g.translate(cx, cy);
+
+        if (kind === 'palm') {
+          // Coconut palm fronds (shaded underside + sunlit upper fronds + warm core)
+          const fronds = 7;
+          for (let pass = 0; pass < 2; pass++) {
+            g.fillStyle = pass === 0 ? pal.dark : pal.mid;
+            const ox = pass === 0 ? 1.8 : -0.8;
+            const oy = pass === 0 ? 2.0 : -0.8;
+            for (let f = 0; f < fronds; f++) {
+              const a = (f / fronds) * Math.PI * 2 + v * 0.45;
+              g.save();
+              g.translate(ox, oy);
+              g.rotate(a);
+              g.beginPath();
+              g.ellipse(R * 0.54, 0, R * 0.58, R * 0.19, 0, 0, Math.PI * 2);
+              g.fill();
+              g.restore();
+            }
+          }
+          g.fillStyle = pal.light;
+          for (let f = 0; f < 4; f++) {
+            const a = -Math.PI * 0.85 + f * 0.65 + v * 0.2;
+            g.save();
+            g.rotate(a);
+            g.beginPath();
+            g.ellipse(R * 0.44, 0, R * 0.42, R * 0.12, 0, 0, Math.PI * 2);
+            g.fill();
+            g.restore();
+          }
+          g.fillStyle = '#6c5335';
+          g.beginPath();
+          g.arc(0, 0, 3.2, 0, Math.PI * 2);
+          g.fill();
+        } else if (kind === 'banana') {
+          const leaves = 5;
+          for (let f = 0; f < leaves; f++) {
+            const a = (f / leaves) * Math.PI * 2 + v * 0.5;
+            g.save();
+            g.rotate(a);
+            g.fillStyle = pal.dark;
+            g.beginPath();
+            g.ellipse(R * 0.46 + 1.2, 1.2, R * 0.52, R * 0.25, 0.12, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = f < 3 ? pal.light : pal.mid;
+            g.beginPath();
+            g.ellipse(R * 0.44, 0, R * 0.48, R * 0.22, 0.12, 0, Math.PI * 2);
+            g.fill();
+            g.restore();
+          }
+        } else if (kind === 'pine') {
+          // Layered star-conifer with 3 stepped tiers + NW highlight
+          const drawStar = (rad, spikes, rot, col, ox, oy) => {
+            g.fillStyle = col;
+            g.beginPath();
+            for (let k = 0; k < spikes * 2; k++) {
+              const rr = k % 2 === 0 ? rad : rad * 0.56;
+              const a = (k * Math.PI) / spikes + rot;
+              const px = ox + Math.cos(a) * rr;
+              const py = oy + Math.sin(a) * rr;
+              if (k === 0) g.moveTo(px, py);
+              else g.lineTo(px, py);
+            }
+            g.closePath();
+            g.fill();
+          };
+          drawStar(R * 1.0, 9, v * 0.3, pal.dark, 1.4, 1.8);
+          drawStar(R * 0.86, 8, v * 0.3 + 0.22, pal.mid, -0.5, -0.5);
+          drawStar(R * 0.54, 7, v * 0.3 + 0.5, pal.light, -3.2, -3.4);
+        } else if (kind === 'bamboo') {
+          // Clustered bamboo tufts
+          const tufts = 5;
+          for (let k = 0; k < tufts; k++) {
+            const a = (k / tufts) * Math.PI * 2 + v * 0.7;
+            const bx = Math.cos(a) * R * 0.44;
+            const by = Math.sin(a) * R * 0.44;
+            g.fillStyle = pal.dark;
+            g.beginPath();
+            g.arc(bx + 1.5, by + 1.8, R * 0.46, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = pal.mid;
+            g.beginPath();
+            g.arc(bx, by, R * 0.42, 0, Math.PI * 2);
+            g.fill();
+          }
+          g.fillStyle = pal.light;
+          g.beginPath();
+          g.arc(-R * 0.22, -R * 0.24, R * 0.38, 0, Math.PI * 2);
+          g.fill();
+        } else {
+          // Broadleaf multi-lobe canopy (banyan / trembesi)
+          const lobes = kind === 'banyan' ? 7 : 6;
+          // 1. Shaded SE base lobes
+          g.fillStyle = pal.dark;
+          for (let k = 0; k < lobes; k++) {
+            const a = (k / lobes) * Math.PI * 2 + v * 0.55;
+            const d = R * (kind === 'banyan' ? 0.42 : 0.36);
+            g.beginPath();
+            g.arc(Math.cos(a) * d + 2.0, Math.sin(a) * d + 2.2, R * 0.56, 0, Math.PI * 2);
+            g.fill();
+          }
+          // 2. Mid-tone leafy lobes
+          g.fillStyle = pal.mid;
+          for (let k = 0; k < lobes; k++) {
+            const a = (k / lobes) * Math.PI * 2 + v * 0.55 + 0.35;
+            const d = R * 0.34;
+            g.beginPath();
+            g.arc(Math.cos(a) * d - 0.6, Math.sin(a) * d - 0.8, R * 0.50, 0, Math.PI * 2);
+            g.fill();
+          }
+          // 3. Sunlit NW upper crown clusters (light from top-left)
+          g.fillStyle = pal.light;
+          g.beginPath();
+          g.arc(-R * 0.26, -R * 0.28, R * 0.44, 0, Math.PI * 2);
+          g.fill();
+          g.beginPath();
+          g.arc(-R * 0.42, -R * 0.05, R * 0.26, 0, Math.PI * 2);
+          g.fill();
+          g.beginPath();
+          g.arc(-R * 0.02, -R * 0.42, R * 0.25, 0, Math.PI * 2);
+          g.fill();
+        }
+
+        g.restore();
+        sprites[kind].push(can);
+      }
+    }
+    this._treeSprites = sprites;
+    return sprites;
+  }
+
+  _drawTrees(ctx, terrain, camera) {
+    if (!terrain || !terrain.trees || terrain.trees.length === 0) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 26;
+    const sprites = this._ensureTreeSprites();
+
+    // Filter visible non-cleared trees and sort strictly by Y (depth sorting: back -> front)
     const vis = [];
     for (let i = 0; i < terrain.trees.length; i++) {
       if (this.clearedTreeSet.has(i)) continue;
@@ -4118,155 +4342,29 @@ export class GameRenderer {
       if (tt.x < bounds.minX - pad || tt.x > bounds.maxX + pad || tt.y < bounds.minY - pad || tt.y > bounds.maxY + pad) continue;
       vis.push(i);
     }
+    if (vis.length === 0) return;
     vis.sort((a, b) => terrain.trees[a].y - terrain.trees[b].y);
 
-    if (showDetail) {
-      // Single light from top-left: thin soft oval shadow cast to the bottom-right
-      for (const i of vis) {
-        const t = terrain.trees[i];
-        ctx.fillStyle = 'rgba(38, 54, 34, 0.13)';
-        ctx.beginPath();
-        ctx.ellipse(t.x + t.radius * 0.5, t.y + t.radius * 0.62, t.radius * 0.95, t.radius * 0.6, 0.55, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(30, 46, 30, 0.12)';
-        ctx.beginPath();
-        ctx.ellipse(t.x + t.radius * 0.38, t.y + t.radius * 0.46, t.radius * 0.7, t.radius * 0.42, 0.55, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    // Pass 1: Thin semi-transparent oval ground shadows (consistent top-left light -> cast to bottom-right)
+    ctx.save();
+    ctx.fillStyle = 'rgba(30, 44, 28, 0.20)';
+    for (let k = 0; k < vis.length; k++) {
+      const t = terrain.trees[vis[k]];
+      const r = t.radius;
+      ctx.beginPath();
+      ctx.ellipse(t.x + r * 0.42, t.y + r * 0.48, r * 0.92, r * 0.62, 0.52, 0, Math.PI * 2);
+      ctx.fill();
     }
+    ctx.restore();
 
-    for (const i of vis) {
-      const t = terrain.trees[i];
-
-      if (t.kind === 'palm' && showDetail) {
-        // Pohon Kelapa (Coconut Palm)
-        ctx.save();
-        ctx.translate(t.x, t.y);
-        ctx.rotate(t.rot);
-        ctx.fillStyle = '#3b8c47';
-        for (let f = 0; f < 6; f++) {
-          ctx.rotate(Math.PI / 3);
-          ctx.beginPath();
-          ctx.ellipse(t.radius * 0.55, 0, t.radius * 0.65, t.radius * 0.21, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = '#6b4f2d';
-        ctx.beginPath();
-        ctx.arc(0, 0, 1.9, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      } else if (t.kind === 'banana' && showDetail) {
-        // Pohon Pisang (Banana Cluster)
-        ctx.save();
-        ctx.translate(t.x, t.y);
-        ctx.rotate(t.rot);
-        ctx.fillStyle = '#68b64a';
-        for (let f = 0; f < 5; f++) {
-          ctx.rotate((Math.PI * 2) / 5);
-          ctx.beginPath();
-          ctx.ellipse(t.radius * 0.45, 0, t.radius * 0.56, t.radius * 0.26, 0.14, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      } else if (t.kind === 'banyan' && showDetail) {
-        // Pohon Beringin Rindang (Wide Multi-Lobe Banyan Canopy)
-        ctx.save();
-        ctx.translate(t.x, t.y);
-        ctx.rotate(t.rot);
-        ctx.fillStyle = '#2c6838';
-        for (let k = 0; k < 5; k++) {
-          const a = (k / 5) * Math.PI * 2;
-          ctx.beginPath();
-          ctx.arc(Math.cos(a) * t.radius * 0.36, Math.sin(a) * t.radius * 0.36, t.radius * 0.62, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = '#3f8449';
-        ctx.beginPath();
-        ctx.arc(-t.radius * 0.14, -t.radius * 0.14, t.radius * 0.58, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      } else if (t.kind === 'pine' && showDetail) {
-        // Cemara / Pinus Bukit (Star-shaped Highland Conifer)
-        ctx.save();
-        ctx.translate(t.x, t.y);
-        ctx.rotate(t.rot);
-        ctx.fillStyle = '#2d6342';
-        ctx.beginPath();
-        const spikes = 8;
-        for (let k = 0; k < spikes * 2; k++) {
-          const r = k % 2 === 0 ? t.radius : t.radius * 0.54;
-          const a = (k * Math.PI) / spikes;
-          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-        }
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#407f57';
-        ctx.beginPath();
-        ctx.arc(0, 0, t.radius * 0.42, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      } else if (t.kind === 'bamboo' && showDetail) {
-        // Rumpun Bambu & Semak (Clustered Bamboo Tufts)
-        ctx.save();
-        ctx.translate(t.x, t.y);
-        ctx.fillStyle = '#5da44e';
-        for (let k = 0; k < 4; k++) {
-          const a = t.rot + (k * Math.PI) * 0.5;
-          ctx.beginPath();
-          ctx.arc(Math.cos(a) * t.radius * 0.45, Math.sin(a) * t.radius * 0.45, t.radius * 0.58, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = '#7ac45f';
-        ctx.beginPath();
-        ctx.arc(0, 0, t.radius * 0.4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      } else {
-        // Trembesi / Mahoni (Rounded Shade Tree) or LOD low-zoom dot
-        const base = t.kind === 'pine' ? '#2f6544' : t.kind === 'banyan' ? '#2c6838' : t.kind === 'bamboo' ? '#589e4b' : '#3a7d42';
-        const r = t.radius;
-        ctx.fillStyle = base;
-        ctx.beginPath();
-        ctx.arc(t.x, t.y, r, 0, Math.PI * 2);
-        ctx.fill();
-        if (showDetail) {
-          const seed = (i * 2654435761) >>> 0;
-          const tint = (seed % 3);
-          // dark underside lobes (SE)
-          ctx.fillStyle = 'rgba(20, 52, 30, 0.42)';
-          for (let k = 0; k < 4; k++) {
-            const a = 0.4 + k * 1.57 + (seed % 7) * 0.1;
-            ctx.beginPath();
-            ctx.arc(t.x + Math.cos(a) * r * 0.5 + r * 0.12, t.y + Math.sin(a) * r * 0.5 + r * 0.14, r * 0.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          // mid-tone lobes
-          ctx.fillStyle = tint === 0 ? '#4a9150' : tint === 1 ? '#52994a' : '#459a5c';
-          for (let k = 0; k < 4; k++) {
-            const a = 1.1 + k * 1.57 + (seed % 5) * 0.13;
-            ctx.beginPath();
-            ctx.arc(t.x + Math.cos(a) * r * 0.42 - r * 0.08, t.y + Math.sin(a) * r * 0.42 - r * 0.1, r * 0.46, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          // sun highlight (NW)
-          const hg = ctx.createRadialGradient(t.x - r * 0.35, t.y - r * 0.38, 0, t.x - r * 0.35, t.y - r * 0.38, r * 0.62);
-          hg.addColorStop(0, 'rgba(190, 232, 140, 0.75)');
-          hg.addColorStop(1, 'rgba(190, 232, 140, 0)');
-          ctx.fillStyle = hg;
-          ctx.beginPath();
-          ctx.arc(t.x - r * 0.35, t.y - r * 0.38, r * 0.62, 0, Math.PI * 2);
-          ctx.fill();
-          // leaf speckles
-          if (camera.zoom > 1.1) {
-            ctx.fillStyle = 'rgba(214, 244, 170, 0.5)';
-            for (let k = 0; k < 5; k++) {
-              const a = k * 1.9 + (seed % 11);
-              ctx.fillRect(t.x + Math.cos(a) * r * 0.5 - r * 0.28, t.y + Math.sin(a * 1.3) * r * 0.4 - r * 0.3, 0.7, 0.7);
-            }
-          }
-        }
-      }
+    // Pass 2: Layered multi-tone tree canopies (Y-sorted)
+    for (let k = 0; k < vis.length; k++) {
+      const idx = vis[k];
+      const t = terrain.trees[idx];
+      const set = sprites[t.kind] || sprites.trembesi;
+      const spr = set[(t.variant != null ? t.variant : idx) % set.length];
+      const sz = t.radius * 1.34;
+      ctx.drawImage(spr, t.x - sz, t.y - sz, sz * 2, sz * 2);
     }
   }
 
@@ -6739,7 +6837,45 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  _drawAlignmentGrid(ctx, terrain, camera) {
+  /**
+   * Minimalist Region Border (Layer 7): subtle inner bevel glow + crisp thin dashed dark outline.
+   */
+  _drawRegionBorder(ctx, terrain, camera) {
+    if (!terrain || !Array.isArray(terrain.boundaryPolygons) || terrain.boundaryPolygons.length === 0) return;
+    const invZ = camera && camera.zoom ? 1 / camera.zoom : 1;
+
+    // 1. Subtle inner bevel/glow along the inside edge of the playable region
+    ctx.save();
+    this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
+    ctx.clip();
+    this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(28, 44, 34, 0.06)';
+    ctx.lineWidth = Math.min(26, 12 * invZ);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(28, 44, 34, 0.09)';
+    ctx.lineWidth = Math.min(10, 4.5 * invZ);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Crisp thin minimalist dashed boundary outline
+    ctx.save();
+    this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = TERRAIN_COLORS.boundaryHalo;
+    ctx.lineWidth = 2.6 * invZ;
+    ctx.stroke();
+    ctx.strokeStyle = TERRAIN_COLORS.boundaryStroke;
+    ctx.lineWidth = 1.35 * invZ;
+    ctx.setLineDash([7 * invZ, 5 * invZ]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  _drawAlignmentGrid(ctx, terrain, camera, isBuildTool = false) {
+    if (!camera || camera.zoom < 0.25) return; // hide grid completely below 25% zoom
     const bounds = camera.getVisibleBounds();
     const half = terrain ? terrain.half : 1200;
     const minX = Math.max(-half, bounds.minX);
@@ -6747,34 +6883,42 @@ export class GameRenderer {
     const minY = Math.max(-half, bounds.minY);
     const maxY = Math.min(half, bounds.maxY);
 
-    if (camera.zoom < 0.25) return; // hide grid entirely when zoomed far out
-    const showMinor = camera.zoom >= 0.5;
+    const showMinor = camera.zoom >= 0.55 || (isBuildTool && camera.zoom >= 0.42);
     const minorStep = camera.zoom > 0.85 ? 25 : 50;
     const majorStep = 100;
+    const invZ = 1 / camera.zoom;
 
     ctx.save();
-    // Minor grid lines (only when zoomed in)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-    if (!showMinor) ctx.strokeStyle = 'rgba(255, 255, 255, 0)';
-    ctx.lineWidth = 0.8 / camera.zoom;
-    ctx.beginPath();
-    const startX = Math.floor(minX / minorStep) * minorStep;
-    const startY = Math.floor(minY / minorStep) * minorStep;
-    for (let x = startX; x <= maxX; x += minorStep) {
-      if (x % majorStep === 0) continue;
-      ctx.moveTo(x, minY);
-      ctx.lineTo(x, maxY);
+    // Clip grid strictly INSIDE the playable region polygon (never draw a box outside!)
+    if (terrain && Array.isArray(terrain.boundaryPolygons) && terrain.boundaryPolygons.length > 0) {
+      this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
+      ctx.clip();
     }
-    for (let y = startY; y <= maxY; y += minorStep) {
-      if (y % majorStep === 0) continue;
-      ctx.moveTo(minX, y);
-      ctx.lineTo(maxX, y);
-    }
-    ctx.stroke();
 
-    // Major 100m grid lines
-    ctx.strokeStyle = 'rgba(40, 72, 54, 0.12)';
-    ctx.lineWidth = 0.9 / camera.zoom;
+    // Minor grid lines (8-10% opacity, shown only when zoomed in or actively building)
+    if (showMinor) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+      ctx.lineWidth = 0.75 * invZ;
+      ctx.beginPath();
+      const startX = Math.floor(minX / minorStep) * minorStep;
+      const startY = Math.floor(minY / minorStep) * minorStep;
+      for (let x = startX; x <= maxX; x += minorStep) {
+        if (x % majorStep === 0) continue;
+        ctx.moveTo(x, minY);
+        ctx.lineTo(x, maxY);
+      }
+      for (let y = startY; y <= maxY; y += minorStep) {
+        if (y % majorStep === 0) continue;
+        ctx.moveTo(minX, y);
+        ctx.lineTo(maxX, y);
+      }
+      ctx.stroke();
+    }
+
+    // Major 100m grid lines (8-13% subtle opacity)
+    const majorAlpha = camera.zoom < 0.4 ? 0.08 : 0.12;
+    ctx.strokeStyle = `rgba(34, 56, 42, ${majorAlpha})`;
+    ctx.lineWidth = 0.85 * invZ;
     ctx.beginPath();
     const mStartX = Math.floor(minX / majorStep) * majorStep;
     const mStartY = Math.floor(minY / majorStep) * majorStep;
