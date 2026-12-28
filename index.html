@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261227k" />
+  <link rel="stylesheet" href="css/styles.css?v=20261227n" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -526,6 +526,10 @@
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 17V8l5-4 5 4v9"/><path d="M13 17v-6h4v6"/><path d="M6.5 17v-3h3v3"/></svg>
           <span class="tool-txt">Bangunan</span>
         </button>
+        <button class="tool-btn" data-tool="service" title="Layanan Kota: Rumah Sakit, Polisi, Damkar, Sekolah, Masjid (L)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l6 2.5v4.8c0 3.5-2.6 6.1-6 7.2-3.4-1.1-6-3.7-6-7.2V5.5L10 3z"/><path d="M10 7.2v5.2M7.4 9.8h5.2"/></svg>
+          <span class="tool-txt">Layanan</span>
+        </button>
         <button class="tool-btn" data-tool="upgrade" title="Upgrade / Ganti Tipe Jalan (U)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15V5M6 9l4-4 4 4"/><path d="M4 17h12"/></svg>
           <span class="tool-txt">Upgrade</span>
@@ -553,6 +557,14 @@
         <span class="zone-strip-sep hidden" id="zone-sep-shape" aria-hidden="true"></span>
         <button type="button" class="road-chip zone-shape-chip active hidden" data-zshape="rect" title="Tarik area taman persegi">Kotak</button>
         <button type="button" class="road-chip zone-shape-chip hidden" data-zshape="polygon" title="Klik titik bebas membentuk taman poligon">Poligon</button>
+      </div>
+      <div class="road-type-strip service-brush-strip hidden" id="service-brush-strip" aria-label="Pilih layanan kota">
+        <button type="button" class="road-chip service-chip active" data-service="hospital" title="Rumah Sakit (RSUD) · Jangkauan 210m (Wajib untuk Penduduk)"><i class="zdot zdot-rs"></i>Rumah Sakit</button>
+        <button type="button" class="road-chip service-chip" data-service="police" title="Kantor Polisi (Polsek) · Jangkauan 195m (Wajib untuk Penduduk)"><i class="zdot zdot-pol-srv"></i>Kantor Polisi</button>
+        <button type="button" class="road-chip service-chip" data-service="fire" title="Kantor Damkar · Jangkauan 200m (Wajib untuk Penduduk)"><i class="zdot zdot-dmk"></i>Damkar</button>
+        <button type="button" class="road-chip service-chip" data-service="school" title="Sekolah Nusantara · Jangkauan 185m (Wajib untuk Penduduk)"><i class="zdot zdot-skl"></i>Sekolah</button>
+        <button type="button" class="road-chip service-chip" data-service="worship" title="Masjid Nusantara · Jangkauan 170m (+Bonus Kenyamanan Warga)"><i class="zdot zdot-msj"></i>Masjid</button>
+        <button type="button" class="road-chip service-chip" data-service="erase" title="Hapus bangunan layanan"><i class="zdot zdot-x"></i>Hapus</button>
       </div>
       <div class="road-type-strip slip-options-strip hidden" id="slip-options-strip" aria-label="Pengaturan Slip Road & Interchange">
         <button type="button" class="road-chip slip-lanes-chip active" data-sliplanes="1" title="Slip Road 1 Lajur">1 Lajur</button>
@@ -889,6 +901,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261227m"></script>
+  <script type="module" src="js/main.js?v=20261227n"></script>
 </body>
 </html>

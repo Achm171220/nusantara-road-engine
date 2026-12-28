@@ -20,7 +20,7 @@ import {
   computeRoundaboutOuterArcIntervals,
 } from './roundaboutGeometry.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
-import { ZONE_TYPES, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
+import { ZONE_TYPES, SERVICE_TYPES, isServiceType, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -1792,9 +1792,174 @@ export class GameRenderer {
         ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 216, 132, 0.58)' : 'rgba(255, 216, 132, 0.28)';
         ctx.fillRect(-hw + 2.0, -hd + 0.6, w - 4.0, 1.2);
       }
+    } else if (isServiceType(zone.type)) {
+      // Soft ambient building shadow
+      ctx.fillStyle = 'rgba(22, 34, 26, 0.14)';
+      this._roundRect(ctx, -hw + 2.6, -hd + 3.2, w - 3.2, d - 4.0, 1.4);
+      ctx.fill();
+
+      if (zone.type === 'hospital') {
+        // RUMAH SAKIT (RSUD): Crisp white H-wing medical complex, crimson IGD canopy, Red Cross (+) & Helipad H!
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-hw + 1.0, -hd + 1.0, w - 2.0, d - 2.0);
+        // Main H-shaped white hospital roof
+        ctx.fillStyle = '#f8fafc';
+        this._roundRect(ctx, -hw + 2.2, -hd + 4.4, w - 4.4, d - 6.8, 1.1);
+        ctx.fill();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 0.45;
+        ctx.stroke();
+        // Elevated center wing + bold Red Cross (+)
+        ctx.fillStyle = '#ffffff';
+        this._roundRect(ctx, -6.5, -hd + 5.6, 13.0, d - 9.2, 0.8);
+        ctx.fill();
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(-3.6, -0.8, 7.2, 2.2);
+        ctx.fillRect(-1.1, -3.3, 2.2, 7.2);
+        // Front crimson IGD ambulance canopy facing road (-y)
+        ctx.fillStyle = '#dc2626';
+        this._roundRect(ctx, -5.2, -hd + 1.4, 10.4, 3.0, 0.6);
+        ctx.fill();
+        // Helipad (H) on right roof wing
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.arc(hw - 6.2, 1.5, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 0.4;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 3.6px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('H', hw - 6.2, 1.6);
+      } else if (zone.type === 'police') {
+        // KANTOR POLISI (POLSEK / POLRES): Courtyard, Polri navy-blue hipped roof, gold trim & patrol cars!
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-hw + 1.0, -hd + 1.0, w - 2.0, d - 2.0);
+        // Main station building (cream walls + Polri dark navy hipped roof)
+        ctx.fillStyle = '#f1f5f9';
+        this._roundRect(ctx, -hw + 2.4, -hd + 5.2, w - 4.8, d - 7.4, 0.9);
+        ctx.fill();
+        ctx.fillStyle = '#1e3a8a';
+        this._roundRect(ctx, -hw + 3.0, -hd + 5.8, w - 6.0, d - 8.6, 0.7);
+        ctx.fill();
+        ctx.fillStyle = '#2563eb';
+        this._roundRect(ctx, -hw + 4.8, -hd + 7.4, w - 9.6, d - 11.8, 0.5);
+        ctx.fill();
+        // Gold Polri emblem star on roof
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(0, 1.4, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e3a8a';
+        ctx.font = '800 2.9px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('★', 0, 1.5);
+        // Parked blue-white patrol car in front apron
+        ctx.fillStyle = '#ffffff';
+        this._roundRect(ctx, -6.5, -hd + 2.0, 4.2, 1.9, 0.4);
+        ctx.fill();
+        ctx.fillStyle = '#2563eb';
+        ctx.fillRect(-5.0, -hd + 2.1, 1.1, 1.7);
+      } else if (zone.type === 'fire') {
+        // KANTOR DAMKAR: Bright red fire station, twin engine bay doors, hose tower & standby firetruck!
+        ctx.fillStyle = '#d6d3d1';
+        ctx.fillRect(-hw + 1.0, -hd + 1.0, w - 2.0, d - 2.0);
+        // Main firehouse red roof + white-yellow safety stripe
+        ctx.fillStyle = '#dc2626';
+        this._roundRect(ctx, -hw + 2.2, -hd + 5.0, w - 4.4, d - 7.0, 0.9);
+        ctx.fill();
+        ctx.fillStyle = '#ef4444';
+        this._roundRect(ctx, -hw + 3.8, -hd + 6.4, w - 7.6, d - 9.8, 0.6);
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(-hw + 2.6, -hd + 5.2, w - 5.2, 0.8);
+        // Twin engine bay aprons in front
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(-7.2, -hd + 2.0, 5.4, 3.2);
+        ctx.fillRect(1.8, -hd + 2.0, 5.4, 3.2);
+        // Hose drying tower on right rear corner
+        ctx.fillStyle = '#991b1b';
+        this._roundRect(ctx, hw - 6.8, hd - 7.4, 4.2, 4.2, 0.5);
+        ctx.fill();
+        // Standby red firetruck nose peeking out
+        ctx.fillStyle = '#ef4444';
+        this._roundRect(ctx, -6.2, -hd + 2.4, 3.4, 2.2, 0.4);
+        ctx.fill();
+      } else if (zone.type === 'school') {
+        // SEKOLAH NUSANTARA: U-shaped terracotta-roofed classrooms + central ceremony field + Merah Putih flag!
+        ctx.fillStyle = '#e2e8d4';
+        ctx.fillRect(-hw + 1.0, -hd + 1.0, w - 2.0, d - 2.0);
+        // Central ceremony courtyard (Lapangan Upacara)
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-7.8, -hd + 2.2, 15.6, d - 9.2);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.35;
+        ctx.strokeRect(-6.8, -hd + 3.0, 13.6, d - 10.8);
+        // U-shaped terracotta classroom wings (Left, Right, Back)
+        ctx.fillStyle = '#c85a32';
+        ctx.fillRect(-hw + 1.8, -hd + 2.2, 6.2, d - 4.0);
+        ctx.fillRect(hw - 8.0, -hd + 2.2, 6.2, d - 4.0);
+        ctx.fillRect(-hw + 1.8, hd - 7.4, w - 3.6, 5.6);
+        // Roof ridge highlights
+        ctx.strokeStyle = '#f3d2bc';
+        ctx.lineWidth = 0.35;
+        ctx.beginPath();
+        ctx.moveTo(-hw + 4.9, -hd + 2.6);
+        ctx.lineTo(-hw + 4.9, hd - 4.6);
+        ctx.lineTo(hw - 4.9, hd - 4.6);
+        ctx.lineTo(hw - 4.9, -hd + 2.6);
+        ctx.stroke();
+        // Merah Putih flagpole in courtyard
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(0.2, -2.8, 2.2, 0.75);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0.2, -2.05, 2.2, 0.75);
+      } else if (zone.type === 'worship') {
+        // MASJID NUSANTARA: Cream ceramic courtyard, emerald-green dome + gold crescent finial & minaret!
+        ctx.fillStyle = '#e7e5d8';
+        ctx.fillRect(-hw + 1.0, -hd + 1.0, w - 2.0, d - 2.0);
+        // Main prayer hall
+        ctx.fillStyle = '#f8faf8';
+        this._roundRect(ctx, -hw + 3.2, -hd + 4.4, w - 6.4, d - 6.6, 1.1);
+        ctx.fill();
+        ctx.strokeStyle = '#059669';
+        ctx.lineWidth = 0.5;
+        ctx.stroke();
+        // Large emerald green central dome (Kubah Hijau)
+        const domeR = Math.min(hw, hd) * 0.56;
+        const dGrad = ctx.createRadialGradient(-1.2, -0.4, 0.8, 0, 1.0, domeR);
+        dGrad.addColorStop(0, '#34d399');
+        dGrad.addColorStop(0.65, '#059669');
+        dGrad.addColorStop(1, '#065f46');
+        ctx.fillStyle = dGrad;
+        ctx.beginPath();
+        ctx.arc(0, 1.0, domeR, 0, Math.PI * 2);
+        ctx.fill();
+        // Gold pinnacle finial
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(0, 1.0, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+        // Minaret tower on front-right corner
+        ctx.fillStyle = '#f8faf8';
+        ctx.beginPath();
+        ctx.arc(hw - 3.4, -hd + 3.6, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#059669';
+        ctx.beginPath();
+        ctx.arc(hw - 3.4, -hd + 3.6, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (isLit) {
+        ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 240, 180, 0.52)' : 'rgba(255, 240, 180, 0.25)';
+        ctx.fillRect(-hw + 3.0, -hd + 4.6, w - 6.0, 1.1);
+      }
     }
 
-    // Disconnected-from-road OR Industrial-pollution warning badge (TheoTown/SimCity rule!)
+    // Disconnected-from-road, Industrial-pollution, OR TheoTown-style Citizen Service Protest bubble!
     if (!zone.hasRoadAccess && showDetail) {
       const badgeR = Math.max(4.0, 5.8 * invScale);
       ctx.fillStyle = 'rgba(239, 68, 68, 0.94)';
@@ -1820,6 +1985,44 @@ export class GameRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('☠', 0, 0.3);
+    } else if (zone.type === 'residential' && zone.protesting && zone.missingServices && zone.missingServices.length > 0 && showDetail) {
+      // Animated gently bobbing TheoTown-style Citizen Protest Bubble cycling through missing services!
+      ctx.save();
+      // Undo lot rotation so protest icon always reads upright!
+      ctx.rotate(-(zone.angle || 0));
+      const bob = Math.sin(simTime * 3.8 + (zone.seed || 0) * 12) * 1.4 * invScale;
+      const missIdx = Math.floor((simTime * 0.65 + (zone.seed || 0) * 4) % zone.missingServices.length);
+      const missKey = zone.missingServices[missIdx];
+      const srv = SERVICE_TYPES[missKey] || SERVICE_TYPES.hospital;
+      const br = Math.max(4.4, 6.2 * invScale);
+      const by = -br * 0.9 + bob;
+
+      // Speech bubble tail + white pill with bold red protest border
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = Math.max(0.9, 1.35 * invScale);
+      ctx.beginPath();
+      ctx.arc(0, by, br, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Colored inner dot / missing service icon
+      ctx.fillStyle = srv.color;
+      ctx.font = `800 ${Math.max(5.2, 7.2 * invScale)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(srv.badgeIcon, 0, by + 0.3 * invScale);
+
+      // Tiny red "!" protest badge on top-right corner of bubble
+      const pr = br * 0.42;
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.arc(br * 0.72, by - br * 0.72, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 ${Math.max(3.6, 4.8 * invScale)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillText('!', br * 0.72, by - br * 0.70);
+      ctx.restore();
     }
 
     ctx.restore();
@@ -1839,7 +2042,9 @@ export class GameRenderer {
     const showDetail = camera.zoom >= 0.38;
     const invScale = 1 / Math.max(0.25, camera.zoom);
     const selectedId = uiState ? uiState.selectedZoneId : null;
-    const showEnvAuras = Boolean(uiState && (uiState.tool === 'zone' || uiState.selectedZoneId));
+    const showEnvAuras = Boolean(uiState && (uiState.tool === 'zone' || uiState.tool === 'service' || uiState.selectedZoneId));
+    const activeServiceFilter =
+      uiState && uiState.tool === 'service' && isServiceType(uiState.serviceBrush) ? uiState.serviceBrush : null;
 
     const tracePoly = (poly) => {
       ctx.beginPath();
@@ -1850,18 +2055,31 @@ export class GameRenderer {
 
     ctx.save();
 
-    // 0. TheoTown / SimCity Environmental Auras (visible when placing/editing buildings or parks)
+    // 0. TheoTown / SimCity Environmental & City Service Coverage Auras
     if (showEnvAuras) {
       for (const z of zoneManager.zones.values()) {
         const aura = getZoneAuraSpec(z);
         if (!aura) continue;
+        // Filter service auras cleanly: show matching service type when placing in Layanan mode,
+        // or show the selected service's aura when inspecting in Edit mode!
+        if (aura.kind === 'service') {
+          const matchesBrush = activeServiceFilter && aura.serviceType === activeServiceFilter;
+          const isSel = selectedId && z.id === selectedId;
+          if (!matchesBrush && !isSel) continue;
+        } else if (uiState.tool === 'service') {
+          continue;
+        }
         const zx = z.center ? z.center.x : z.bounds.cx;
         const zy = z.center ? z.center.y : z.bounds.cy;
         if (zx + aura.radius < bounds.minX || zx - aura.radius > bounds.maxX || zy + aura.radius < bounds.minY || zy - aura.radius > bounds.maxY) {
           continue;
         }
         const grad = ctx.createRadialGradient(zx, zy, 6, zx, zy, aura.radius);
-        if (aura.kind === 'pollution') {
+        if (aura.kind === 'service') {
+          grad.addColorStop(0, aura.fill);
+          grad.addColorStop(0.78, aura.fill.replace('0.16', '0.07'));
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        } else if (aura.kind === 'pollution') {
           grad.addColorStop(0, 'rgba(147, 51, 234, 0.24)');
           grad.addColorStop(0.65, 'rgba(180, 83, 9, 0.14)');
           grad.addColorStop(1, 'rgba(147, 51, 234, 0)');
@@ -1874,8 +2092,13 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(zx, zy, aura.radius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = aura.kind === 'pollution' ? 'rgba(168, 85, 247, 0.45)' : 'rgba(20, 184, 166, 0.42)';
-        ctx.lineWidth = Math.max(0.8, 1.2 * invScale);
+        ctx.strokeStyle =
+          aura.kind === 'service'
+            ? aura.stroke
+            : aura.kind === 'pollution'
+              ? 'rgba(168, 85, 247, 0.45)'
+              : 'rgba(20, 184, 166, 0.42)';
+        ctx.lineWidth = Math.max(0.8, 1.3 * invScale);
         ctx.setLineDash([5 * invScale, 4 * invScale]);
         ctx.stroke();
         ctx.setLineDash([]);
@@ -7278,10 +7501,11 @@ export class GameRenderer {
       ctx.restore();
     };
 
-    // Flexible 2D Zoning live preview (Rectangle drag, Freeform Polygon vertices, or Erase highlight)
-    if (tool === 'zone' && pointerWorld) {
-      const isErase = uiState.zoneBrush === 'erase';
-      const zSpec = ZONE_TYPES[uiState.zoneBrush] || ZONE_TYPES.residential;
+    // Flexible 2D Zoning & City Services live preview (Road-snapped Buildings, Services with Coverage Aura, Parks, or Erase)
+    if ((tool === 'zone' || tool === 'service') && pointerWorld) {
+      const activeBrush = tool === 'service' ? (uiState.serviceBrush || 'hospital') : uiState.zoneBrush;
+      const isErase = activeBrush === 'erase';
+      const zSpec = ZONE_TYPES[activeBrush] || ZONE_TYPES.residential;
       const shape = uiState.zoneShape || 'rect';
 
       ctx.save();
@@ -7297,14 +7521,19 @@ export class GameRenderer {
           ctx.strokeStyle = '#ef4444';
           ctx.lineWidth = Math.max(1.5, 2.2 * invScale);
           ctx.stroke();
-          drawPinLabel(hit.bounds.cx, hit.bounds.minY, hit.type === 'park' ? 'HAPUS TAMAN' : 'HAPUS BANGUNAN', '#c93338');
+          drawPinLabel(
+            hit.bounds.cx,
+            hit.bounds.minY,
+            hit.type === 'park' ? 'HAPUS TAMAN' : isServiceType(hit.type) ? 'HAPUS LAYANAN' : 'HAPUS BANGUNAN',
+            '#c93338'
+          );
         } else {
           ctx.beginPath();
           ctx.arc(pointerWorld.x, pointerWorld.y, 10 * invScale, 0, Math.PI * 2);
           ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
           ctx.lineWidth = 1.6 * invScale;
           ctx.stroke();
-          drawPinLabel(pointerWorld.x, pointerWorld.y - 10 * invScale, 'KLIK BANGUNAN / TAMAN', '#c93338');
+          drawPinLabel(pointerWorld.x, pointerWorld.y - 10 * invScale, tool === 'service' ? 'KLIK LAYANAN' : 'KLIK BANGUNAN / TAMAN', '#c93338');
         }
         ctx.restore();
         return;
@@ -7443,23 +7672,42 @@ export class GameRenderer {
         return;
       }
 
-      // Road-Connected 3-Level Building Live Snap Preview (Penduduk / Komersil / Industri — Kecil / Sedang / Besar)
+      // Road-Connected 3-Level Building OR City Service Live Snap Preview
       if (
-        (uiState.zoneBrush === 'residential' || uiState.zoneBrush === 'commercial' || uiState.zoneBrush === 'industrial') &&
+        (activeBrush === 'residential' ||
+          activeBrush === 'commercial' ||
+          activeBrush === 'industrial' ||
+          isServiceType(activeBrush)) &&
         zoneManager
       ) {
         const snap = zoneManager.computeRoadSnapPlacement(
           pointerWorld.x,
           pointerWorld.y,
-          uiState.zoneBrush,
-          uiState.zoneDensity,
+          activeBrush,
+          isServiceType(activeBrush) ? 'medium' : uiState.zoneDensity,
           roadGraph,
           terrain
         );
 
-        // Draw translucent live preview of the actual 2D building + driveway when snapped!
-        // Live Industrial pollution radius ring so player sees exact danger zone before placing!
-        if (snap.ok && snap.type === 'industrial' && snap.center) {
+        // Live Service Coverage Radius Ring OR Industrial Pollution Radius Ring!
+        if (snap.ok && isServiceType(snap.type) && snap.center) {
+          const srv = SERVICE_TYPES[snap.type];
+          ctx.save();
+          const grad = ctx.createRadialGradient(snap.center.x, snap.center.y, 6, snap.center.x, snap.center.y, srv.radius);
+          grad.addColorStop(0, srv.auraFill);
+          grad.addColorStop(0.75, srv.auraFill.replace('0.16', '0.07'));
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.beginPath();
+          ctx.arc(snap.center.x, snap.center.y, srv.radius, 0, Math.PI * 2);
+          ctx.fillStyle = grad;
+          ctx.fill();
+          ctx.strokeStyle = srv.auraEdge;
+          ctx.lineWidth = Math.max(1.1, 1.6 * invScale);
+          ctx.setLineDash([6 * invScale, 4 * invScale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        } else if (snap.ok && snap.type === 'industrial' && snap.center) {
           const pSpec = POLLUTION_BY_LEVEL[snap.levelKey] || POLLUTION_BY_LEVEL.medium;
           ctx.save();
           ctx.beginPath();
@@ -7523,11 +7771,14 @@ export class GameRenderer {
           ctx.setLineDash([]);
         }
 
+        const srvPreview = isServiceType(snap.type) ? SERVICE_TYPES[snap.type] : null;
         const badge = !snap.ok
           ? `⚠ ${snap.reason || 'HARUS DI TEPI JALAN'}`
           : snap.envWarning
             ? `⚠ ${snap.envWarning.toUpperCase()}`
-            : `${snap.spec.name.toUpperCase()} (${snap.spec.sizeLabel.toUpperCase()}) · ${snap.width}×${snap.depth}m`;
+            : srvPreview
+              ? `${srvPreview.name.toUpperCase()} · JANGKAUAN ${srvPreview.radius}M`
+              : `${snap.spec.name.toUpperCase()} (${snap.spec.sizeLabel.toUpperCase()}) · ${snap.width}×${snap.depth}m`;
         drawPinLabel(
           snap.bounds.cx,
           snap.bounds.minY,

@@ -54,7 +54,126 @@ export const ZONE_TYPES = {
     popByLevel: [0, 0, 0, 0],
     jobsByLevel: [0, 1, 2, 4],
   },
+  hospital: {
+    id: 'hospital',
+    code: 'RS',
+    name: 'Rumah Sakit',
+    fill: 'rgba(239, 68, 68, 0.18)',
+    stroke: '#ef4444',
+    ground: '#e8efec',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 32, 32, 32],
+  },
+  police: {
+    id: 'police',
+    code: 'POL',
+    name: 'Kantor Polisi',
+    fill: 'rgba(37, 99, 235, 0.18)',
+    stroke: '#2563eb',
+    ground: '#dde4ec',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 22, 22, 22],
+  },
+  fire: {
+    id: 'fire',
+    code: 'DMK',
+    name: 'Kantor Damkar',
+    fill: 'rgba(234, 88, 12, 0.18)',
+    stroke: '#ea580c',
+    ground: '#e6dfd9',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 20, 20, 20],
+  },
+  school: {
+    id: 'school',
+    code: 'SKL',
+    name: 'Sekolah',
+    fill: 'rgba(234, 179, 8, 0.18)',
+    stroke: '#eab308',
+    ground: '#e5e8d8',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 18, 18, 18],
+  },
+  worship: {
+    id: 'worship',
+    code: 'IBD',
+    name: 'Masjid',
+    fill: 'rgba(5, 150, 105, 0.18)',
+    stroke: '#059669',
+    ground: '#dcead9',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 6, 6, 6],
+  },
 };
+
+export const SERVICE_TYPES = {
+  hospital: {
+    id: 'hospital',
+    name: 'Rumah Sakit (RSUD)',
+    shortName: 'RS',
+    radius: 210,
+    required: true,
+    color: '#ef4444',
+    auraFill: 'rgba(239, 68, 68, 0.16)',
+    auraEdge: 'rgba(239, 68, 68, 0.56)',
+    badgeIcon: '+',
+  },
+  police: {
+    id: 'police',
+    name: 'Kantor Polisi (Polsek)',
+    shortName: 'Polisi',
+    radius: 195,
+    required: true,
+    color: '#2563eb',
+    auraFill: 'rgba(37, 99, 235, 0.16)',
+    auraEdge: 'rgba(37, 99, 235, 0.56)',
+    badgeIcon: '★',
+  },
+  fire: {
+    id: 'fire',
+    name: 'Kantor Damkar',
+    shortName: 'Damkar',
+    radius: 200,
+    required: true,
+    color: '#ea580c',
+    auraFill: 'rgba(234, 88, 12, 0.16)',
+    auraEdge: 'rgba(234, 88, 12, 0.56)',
+    badgeIcon: '▲',
+  },
+  school: {
+    id: 'school',
+    name: 'Sekolah Nusantara',
+    shortName: 'Sekolah',
+    radius: 185,
+    required: true,
+    color: '#d97706',
+    auraFill: 'rgba(234, 179, 8, 0.16)',
+    auraEdge: 'rgba(217, 119, 6, 0.56)',
+    badgeIcon: 'S',
+  },
+  worship: {
+    id: 'worship',
+    name: 'Masjid Nusantara',
+    shortName: 'Masjid',
+    radius: 170,
+    required: false,
+    color: '#059669',
+    auraFill: 'rgba(5, 150, 105, 0.16)',
+    auraEdge: 'rgba(5, 150, 105, 0.54)',
+    badgeIcon: '☪',
+  },
+};
+
+export const REQUIRED_SERVICE_KEYS = ['hospital', 'police', 'fire', 'school'];
+
+export function isServiceType(type) {
+  return Boolean(SERVICE_TYPES[type]);
+}
 
 export const DENSITY_LEVELS = {
   low: { id: 'low', name: 'Kecil', level: 1, maxLevel: 1, spacing: 18, pad: 4.5 },
@@ -62,7 +181,7 @@ export const DENSITY_LEVELS = {
   high: { id: 'high', name: 'Besar', level: 3, maxLevel: 3, spacing: 15, pad: 2.8 },
 };
 
-// 9 Distinct Road-Connected 2D Building Types (3 Categories × 3 Sizes: Kecil / Sedang / Besar)
+// 9 Distinct Road-Connected 2D Building Types + 5 Indonesian City Services (TheoTown-style!)
 export const BUILDING_SPECS = {
   residential: {
     low: {
@@ -106,6 +225,36 @@ export const BUILDING_SPECS = {
       width: 52, depth: 38, drivewayW: 8.6, pop: 0, jobs: 145, trafficWeight: 14,
     },
   },
+  hospital: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Layanan', name: 'Rumah Sakit (RSUD)',
+      width: 32, depth: 26, drivewayW: 6.4, pop: 0, jobs: 32, trafficWeight: 4, serviceRadius: 210,
+    },
+  },
+  police: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Layanan', name: 'Kantor Polisi (Polsek)',
+      width: 26, depth: 22, drivewayW: 5.6, pop: 0, jobs: 22, trafficWeight: 3, serviceRadius: 195,
+    },
+  },
+  fire: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Layanan', name: 'Kantor Damkar',
+      width: 28, depth: 22, drivewayW: 6.2, pop: 0, jobs: 20, trafficWeight: 3, serviceRadius: 200,
+    },
+  },
+  school: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Layanan', name: 'Sekolah Nusantara',
+      width: 34, depth: 24, drivewayW: 6.0, pop: 0, jobs: 18, trafficWeight: 4, serviceRadius: 185,
+    },
+  },
+  worship: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Layanan', name: 'Masjid Nusantara',
+      width: 24, depth: 22, drivewayW: 5.2, pop: 0, jobs: 6, trafficWeight: 2, serviceRadius: 170,
+    },
+  },
 };
 
 export function getBuildingSpec(type, levelKey = 'medium') {
@@ -125,6 +274,17 @@ export const POLLUTION_BY_LEVEL = {
 
 export function getZoneAuraSpec(zone) {
   if (!zone) return null;
+  if (isServiceType(zone.type)) {
+    const srv = SERVICE_TYPES[zone.type];
+    return {
+      kind: 'service',
+      serviceType: zone.type,
+      radius: srv.radius,
+      stroke: srv.auraEdge,
+      fill: srv.auraFill,
+      color: srv.color,
+    };
+  }
   if (zone.type === 'industrial') {
     const p = POLLUTION_BY_LEVEL[zone.density] || POLLUTION_BY_LEVEL.medium;
     return { kind: 'pollution', radius: p.radius, intensity: p.intensity };
@@ -1925,15 +2085,48 @@ export class ZoneManager {
   }
 
   _recomputeParkBonuses(congMap = null) {
+    // 1. Collect all road-connected City Service buildings for O(S) coverage checks
+    const services = [];
+    for (const z of this.zones.values()) {
+      if (isServiceType(z.type)) {
+        const srv = SERVICE_TYPES[z.type];
+        const sx = z.center ? z.center.x : z.bounds.cx;
+        const sy = z.center ? z.center.y : z.bounds.cy;
+        services.push({ zone: z, type: z.type, x: sx, y: sy, radius: srv.radius, active: z.hasRoadAccess !== false });
+        z.servedCount = 0;
+      }
+    }
+
+    let protestingCount = 0;
+
     for (const z of this.zones.values()) {
       if (z.type === 'park') {
         z.parkBonus = 0;
         z.pollution = 0;
         z.trafficNoise = 0;
         z.happiness = 100;
+        z.protesting = false;
+        z.missingServices = [];
         z.statusIssues = ['Menyerap Polusi & +Nilai Lahan'];
         continue;
       }
+      if (isServiceType(z.type)) {
+        const srv = SERVICE_TYPES[z.type];
+        z.parkBonus = 0;
+        z.pollution = 0;
+        z.trafficNoise = 0;
+        z.protesting = false;
+        z.missingServices = [];
+        if (!z.hasRoadAccess) {
+          z.happiness = 20;
+          z.statusIssues = ['Putus dari Jalan — Tidak Beroperasi!'];
+        } else {
+          z.happiness = 100;
+          z.statusIssues = [`Jangkauan ${srv.radius}m`];
+        }
+        continue;
+      }
+
       const zx = z.center ? z.center.x : z.bounds.cx;
       const zy = z.center ? z.center.y : z.bounds.cy;
       const env = this.evaluateEnvironmentAt(zx, zy, z.id);
@@ -1943,14 +2136,44 @@ export class ZoneManager {
       z.pollution = Math.round(env.pollution);
       z.parkBonus = Number(clamp(env.parkAppeal / 25, 0, 1.8).toFixed(2));
       z.trafficNoise = trafficNoise;
+      z.protesting = false;
+      z.missingServices = [];
 
-      let happy = 78;
+      let happy = 80;
       const issues = [];
 
       if (!z.hasRoadAccess) {
         happy = 18;
         issues.push('Putus dari Jalan');
       } else if (z.type === 'residential') {
+        // TheoTown City Service Coverage Check (RS, Polisi, Damkar, Sekolah = wajib; Masjid = bonus!)
+        const cov = { hospital: false, police: false, fire: false, school: false, worship: false };
+        for (let si = 0; si < services.length; si++) {
+          const s = services[si];
+          if (!s.active) continue;
+          if (dist(zx, zy, s.x, s.y) <= s.radius) {
+            cov[s.type] = true;
+            s.zone.servedCount = (s.zone.servedCount || 0) + 1;
+          }
+        }
+        z.serviceCoverage = cov;
+        const missing = REQUIRED_SERVICE_KEYS.filter((k) => !cov[k]);
+        z.missingServices = missing;
+        if (missing.length > 0) {
+          z.protesting = true;
+          protestingCount++;
+          happy -= missing.length * 13;
+          const missNames = missing.map((k) => SERVICE_TYPES[k].shortName).join(', ');
+          issues.push(`Protes Warga! Butuh: ${missNames}`);
+        } else {
+          happy += 12;
+          issues.push('Layanan Lengkap ✓');
+        }
+        if (cov.worship) {
+          happy += 8;
+          issues.push('Masjid ✓');
+        }
+
         // Residential HATES Industrial pollution & heavy traffic noise, LOVES Parks & nearby Commercial!
         if (env.pollution >= 12) {
           const pen = Math.min(62, env.pollution * 0.78);
@@ -2000,6 +2223,15 @@ export class ZoneManager {
       z.happiness = Math.round(clamp(happy, 15, 100));
       z.statusIssues = issues;
     }
+
+    // Update served residential count label on every active service building
+    for (let si = 0; si < services.length; si++) {
+      const s = services[si];
+      if (s.active) {
+        s.zone.statusIssues = [`Jangkauan ${s.radius}m`, `Melayani ${s.zone.servedCount || 0} Pemukiman ✓`];
+      }
+    }
+    this.stats.protestingCount = protestingCount;
   }
 
   /**
