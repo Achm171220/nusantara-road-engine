@@ -2868,48 +2868,71 @@ export class GameRenderer {
    * Concrete level crossing planks, yellow hazard borders, solid white Garis Henti (Stop Line),
    * and Indonesian Dishub/KAI "X KA" pavement warning markings so vehicles always drive cleanly ON TOP!
    */
+  _getRailCrossingSkew(rc) {
+    const halfP = Math.max(4.5, rc.roadHalfP || 6.5);
+    const halfC = Math.max(3.4, halfP - 0.8);
+    // Normalize relative angle of railway w.r.t. road into (0, PI) so uy = sin(relAng) > 0
+    let relAng = (rc.railAngle || 0) - (rc.roadAngle || 0);
+    relAng = ((relAng % Math.PI) + Math.PI) % Math.PI;
+    if (relAng < 0.01) relAng = Math.PI * 0.5;
+    const ux = Math.cos(relAng);
+    const uy = Math.sin(relAng);
+    const sinA = Math.max(0.28, uy);
+    const k = ux / sinA; // cot(relAng): x_rail(y) = y * k
+    return { halfP, halfC, relAng, ux, uy, sinA, k };
+  }
+
   _drawRailCrossingMarkings(ctx, sim, camera) {
     if (!sim || !sim.railCrossings || sim.railCrossings.length === 0) return;
     const bounds = camera.getVisibleBounds();
-    const pad = 42;
+    const pad = 54;
     ctx.save();
     for (const rc of sim.railCrossings) {
       if (rc.x < bounds.minX - pad || rc.x > bounds.maxX + pad || rc.y < bounds.minY - pad || rc.y > bounds.maxY + pad) {
         continue;
       }
-      const halfP = Math.max(4.5, rc.roadHalfP || 6.5);
-      const halfC = Math.max(3.4, halfP - 0.8);
+      const { halfP, halfC, sinA, k } = this._getRailCrossingSkew(rc);
+      const deckHalfX = 2.65 / sinA;
+      const stopOffX = 5.4 / sinA;
+
       ctx.save();
       ctx.translate(rc.x, rc.y);
       ctx.rotate(rc.roadAngle || 0);
 
-      // 1. Concrete/timber level crossing deck planks with yellow-black hazard borders
-      ctx.fillStyle = 'rgba(71, 85, 105, 0.62)';
-      ctx.fillRect(-2.5, -halfP, 5.0, halfP * 2);
+      // 1. Skewed Concrete/Timber Level Crossing Deck Parallelogram aligned EXACTLY to railway angle!
+      ctx.fillStyle = 'rgba(71, 85, 105, 0.64)';
+      ctx.beginPath();
+      ctx.moveTo(-halfP * k - deckHalfX, -halfP);
+      ctx.lineTo(-halfP * k + deckHalfX, -halfP);
+      ctx.lineTo(halfP * k + deckHalfX, halfP);
+      ctx.lineTo(halfP * k - deckHalfX, halfP);
+      ctx.closePath();
+      ctx.fill();
+
+      // Yellow dashed hazard borders parallel to the skewed railway track
       ctx.strokeStyle = '#facc15';
       ctx.lineWidth = 0.34;
       ctx.setLineDash([0.9, 0.9]);
       ctx.beginPath();
-      ctx.moveTo(-2.55, -halfC);
-      ctx.lineTo(-2.55, halfC);
-      ctx.moveTo(2.55, -halfC);
-      ctx.lineTo(2.55, halfC);
+      ctx.moveTo(-halfC * k - deckHalfX, -halfC);
+      ctx.lineTo(halfC * k - deckHalfX, halfC);
+      ctx.moveTo(-halfC * k + deckHalfX, -halfC);
+      ctx.lineTo(halfC * k + deckHalfX, halfC);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 2. Authentic Indonesian Railway Crossing Asphalt Markings (Garis Henti + Marka X KA) on BOTH approaches
+      // 2. Authentic Indonesian Railway Crossing Asphalt Markings (Skewed Garis Henti + Marka X KA) on BOTH approaches
       for (const side of [-1, 1]) {
-        // Solid white Stop Line (Garis Henti) before barrier gate
-        const stopX = side * 5.2;
+        // Solid white Stop Line (Garis Henti) parallel to the skewed railway & boom gate
         ctx.strokeStyle = 'rgba(248, 250, 248, 0.94)';
         ctx.lineWidth = 0.52;
         ctx.beginPath();
-        ctx.moveTo(stopX, -halfC + 0.25);
-        ctx.lineTo(stopX, halfC - 0.25);
+        ctx.moveTo((-halfC + 0.25) * k + side * stopOffX, -halfC + 0.25);
+        ctx.lineTo((halfC - 0.25) * k + side * stopOffX, halfC - 0.25);
         ctx.stroke();
 
-        // Large white "X" + "KA" asphalt warning marking ~10.6m before crossing
-        const markX = side * 10.6;
+        // Large white "X" + "KA" asphalt warning marking cleanly clear of the skewed crossing envelope
+        const markX = side * (stopOffX + halfP * Math.abs(k) * 0.55 + 5.8);
         const xHalfW = Math.min(2.3, halfC * 0.56);
         const xHalfL = 2.1;
         ctx.strokeStyle = 'rgba(248, 250, 248, 0.84)';
@@ -2941,49 +2964,150 @@ export class GameRenderer {
 
   /**
    * Fase C (Above-Asphalt Layer — ABOVE Ground Vehicles):
-   * Automated Indonesian Vertical Boom Gates (Palang Naik-Turun Merah-Putih), Twin Alternating
-   * Flashing Red Lights, St. Andrew's Cross Sign, and the 4-Car KRL Commuter Line Train!
+   * Skew-Aligned Automated Indonesian Vertical Boom Gates (Palang Naik-Turun Merah-Putih),
+   * Twin Alternating Flashing Red Lights, St. Andrew's Cross Sign, Jakarta Pos PJL Guardhouse,
+   * and the 4-Car KRL Commuter Line Train!
    */
   _drawRailCrossingsAndTrains(ctx, sim, camera) {
     const bounds = camera.getVisibleBounds();
-    const pad = 42;
+    const pad = 54;
     const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
     const flashA = Math.floor((sim.time || 0) * 5.0) % 2 === 0;
 
-    // 1. Physical Boom Gates (Palang Naik-Turun Merah-Putih) + Twin Flashing Red Lights + Rambu Silang X
+    // 1. Skew-Aligned Boom Gates (Palang Naik-Turun Merah-Putih) + Pos PJL Khas Jakarta + Twin Flashing Lights
     if (sim.railCrossings && sim.railCrossings.length > 0) {
       ctx.save();
       for (const rc of sim.railCrossings) {
         if (rc.x < bounds.minX - pad || rc.x > bounds.maxX + pad || rc.y < bounds.minY - pad || rc.y > bounds.maxY + pad) {
           continue;
         }
-        const halfP = Math.max(4.5, rc.roadHalfP || 6.5);
+        const { halfP, ux, uy, sinA, k } = this._getRailCrossingSkew(rc);
+        const gateOffX = 4.15 / sinA;
+
         ctx.save();
         ctx.translate(rc.x, rc.y);
         ctx.rotate(rc.roadAngle || 0);
 
-        // Indonesian Vertical Boom Gates (Palang Naik-Turun Merah-Putih) + Twin Flashing Red Lights + Rambu Silang X
         const closed = rc.gateClosed || 0;
         // Vertical pitch angle: 0 = nearly upright (open), PI/2 = fully lowered across road (closed)
         const pitchRad = 0.14 + closed * (Math.PI * 0.5 - 0.14);
-        const fullArmLen = Math.min(halfP * 1.45, halfP + 2.4);
-        const projArmLen = fullArmLen * Math.sin(pitchRad); // Top-down foreshortening as boom rises/lowers!
-        const liftHeight = fullArmLen * Math.cos(pitchRad); // Height above asphalt -> casts realistic shadow!
+        // Full arm spans proportionally across the skewed road width parallel to the railway track
+        const fullArmLen = Math.min((halfP * 1.42) / sinA, 24);
+        const projArmLen = fullArmLen * Math.sin(pitchRad);
+        const liftHeight = fullArmLen * Math.cos(pitchRad);
 
+        // A. Iconic Jakarta KAI Pos PJL (Pos Penjaga Jalan Lintasan) placed safely in the wide obtuse corner!
+        const posY = -(halfP + 5.4);
+        const obtuseSign = k >= 0 ? 1 : -1;
+        const posX = posY * k + obtuseSign * (5.8 / sinA + 3.4);
+        ctx.save();
+        ctx.translate(posX, posY);
+        // Soft 2-layer ground shadow
+        ctx.fillStyle = 'rgba(24, 36, 28, 0.085)';
+        this._roundRect(ctx, -3.5 + 0.8, -2.5 + 1.0, 7.6, 5.6, 0.9);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(20, 30, 24, 0.14)';
+        this._roundRect(ctx, -3.4 + 0.4, -2.4 + 0.55, 7.0, 5.0, 0.7);
+        ctx.fill();
+
+        // Concrete apron / teras pos
+        ctx.fillStyle = '#d4d8d4';
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 0.22;
+        this._roundRect(ctx, -3.5, -2.5, 7.0, 5.0, 0.6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Pos PJL cream-white walls + KAI Daop 1 Jakarta orange & navy stripes
+        ctx.fillStyle = '#f5f3ec';
+        this._roundRect(ctx, -2.7, -2.0, 5.4, 3.6, 0.35);
+        ctx.fill();
+        ctx.fillStyle = '#f26522'; // KAI signature orange band
+        ctx.fillRect(-2.7, 1.15, 5.4, 0.45);
+        ctx.fillStyle = '#1e4e8c'; // KAI navy blue trim
+        ctx.fillRect(-2.7, 0.82, 5.4, 0.33);
+
+        // Observation bay window facing the road/crossing (+y)
+        ctx.fillStyle = isLit ? '#fef08a' : '#38bdf8';
+        ctx.fillRect(-1.5, 1.48, 3.0, 0.34);
+
+        // Jakarta PJL terracotta-red hipped roof (atap limas genteng) with sunlit/shaded facets
+        ctx.fillStyle = '#c95432';
+        ctx.beginPath();
+        ctx.moveTo(-3.0, -2.25);
+        ctx.lineTo(3.0, -2.25);
+        ctx.lineTo(1.7, -0.3);
+        ctx.lineTo(-1.7, -0.3);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#b44324';
+        ctx.beginPath();
+        ctx.moveTo(-3.0, 1.35);
+        ctx.lineTo(3.0, 1.35);
+        ctx.lineTo(1.7, -0.3);
+        ctx.lineTo(-1.7, -0.3);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#d86440';
+        ctx.beginPath();
+        ctx.moveTo(-3.0, -2.25);
+        ctx.lineTo(-3.0, 1.35);
+        ctx.lineTo(-1.7, -0.3);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#9e381d';
+        ctx.beginPath();
+        ctx.moveTo(3.0, -2.25);
+        ctx.lineTo(3.0, 1.35);
+        ctx.lineTo(1.7, -0.3);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp roof ridge cap
+        ctx.strokeStyle = '#f8e6dc';
+        ctx.lineWidth = 0.28;
+        ctx.beginPath();
+        ctx.moveTo(-1.7, -0.3);
+        ctx.lineTo(1.7, -0.3);
+        ctx.stroke();
+
+        // Tiny PJL attendant in high-vis orange vest standing on apron when train approaches!
+        if (rc.flashing || closed > 0.2) {
+          ctx.fillStyle = '#f97316';
+          ctx.beginPath();
+          ctx.arc(-obtuseSign * 2.1, 1.95, 0.52, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath();
+          ctx.arc(-obtuseSign * 2.1, 1.95, 0.26, 0, Math.PI * 2);
+          ctx.fill();
+          // Red warning flag
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(-obtuseSign * 2.1 + 0.38, 1.65, 0.65, 0.42);
+        }
+        ctx.restore();
+
+        // B. Skew-Aligned Boom Gates (tilted parallel to railway track!)
         for (const side of [-1, 1]) {
-          const postX = side * 4.1;
-          const postY = side * (halfP + 1.15);
-          const acrossDir = -side; // Boom extends from sidewalk post across the road (-y or +y)
+          const postY = side * (halfP + 1.2);
+          const postX = postY * k + side * gateOffX;
+          // Unit vector parallel to railway extending across the road from this kerb post
+          const armDirX = -side * ux;
+          const armDirY = -side * uy;
 
-          // Dynamic ground shadow of the rising/lowering boom arm
+          // Soft dynamic ground shadow of the rising/lowering boom arm
           ctx.save();
-          ctx.strokeStyle = 'rgba(15, 23, 42, 0.30)';
-          ctx.lineWidth = 0.56;
+          ctx.strokeStyle = 'rgba(20, 30, 24, 0.16)';
+          ctx.lineWidth = 0.62;
+          ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(postX + 0.25, postY + 0.25);
           ctx.lineTo(
-            postX + 0.25 + liftHeight * 0.16,
-            postY + acrossDir * projArmLen + 0.25 + liftHeight * 0.14
+            postX + armDirX * projArmLen + 0.25 + liftHeight * 0.15,
+            postY + armDirY * projArmLen + 0.25 + liftHeight * 0.14
           );
           ctx.stroke();
           ctx.restore();
@@ -2995,14 +3119,14 @@ export class GameRenderer {
           ctx.fillRect(postX - 0.8, postY - 0.8, 1.6, 1.6);
           ctx.strokeRect(postX - 0.8, postY - 0.8, 1.6, 1.6);
 
-          // Boom gate arm extending vertically down across the road (iconic Indonesian Merah-Putih stripes!)
+          // Boom gate arm extending parallel to the skewed railway track (Merah-Putih stripes!)
           ctx.save();
           ctx.translate(postX, postY);
           // Counterweight stub behind pivot
           ctx.strokeStyle = '#334155';
           ctx.lineWidth = 0.62;
           ctx.beginPath();
-          ctx.moveTo(0, -acrossDir * 0.9);
+          ctx.moveTo(-armDirX * 0.9, -armDirY * 0.9);
           ctx.lineTo(0, 0);
           ctx.stroke();
 
@@ -3012,7 +3136,7 @@ export class GameRenderer {
           ctx.lineWidth = 0.56;
           ctx.beginPath();
           ctx.moveTo(0, 0);
-          ctx.lineTo(0, acrossDir * projArmLen);
+          ctx.lineTo(armDirX * projArmLen, armDirY * projArmLen);
           ctx.stroke();
 
           ctx.strokeStyle = '#dc2626';
@@ -3020,22 +3144,22 @@ export class GameRenderer {
           ctx.setLineDash([0.95, 0.95]);
           ctx.beginPath();
           ctx.moveTo(0, 0);
-          ctx.lineTo(0, acrossDir * projArmLen);
+          ctx.lineTo(armDirX * projArmLen, armDirY * projArmLen);
           ctx.stroke();
           ctx.setLineDash([]);
 
           // Mid-boom blinking red warning LED when closing/closed
           if (rc.flashing && projArmLen > 2.2) {
-            const ledY = acrossDir * (projArmLen * 0.58);
+            const ledDist = projArmLen * 0.58;
             ctx.fillStyle = flashA ? '#ff2d20' : '#7f1d1d';
             ctx.beginPath();
-            ctx.arc(0, ledY, 0.34, 0, Math.PI * 2);
+            ctx.arc(armDirX * ledDist, armDirY * ledDist, 0.34, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
 
           // St. Andrew's Cross (Rambu Silang Datar Merah-Putih KAI) mounted beside post
-          const signX = postX + side * 1.15;
+          const signX = postX + side * 1.25;
           const signY = postY;
           ctx.save();
           ctx.translate(signX, signY);

@@ -1115,15 +1115,19 @@ export class TrafficSimulation {
       }
 
       // 4. Railway Level Crossing (Perlintasan Sebidang KRL) Automatic Barrier Compliance:
-      // Ground vehicles brake smoothly before closed/flashing railway barriers and resume once KRL clears!
+      // Ground vehicles brake smoothly before closed/flashing skewed railway barriers and resume once KRL clears!
       if (!lane.isConnector && this.railCrossings.length > 0 && Math.abs(v.elevation || 0) < 0.45) {
         for (let ci = 0; ci < this.railCrossings.length; ci++) {
           const rc = this.railCrossings[ci];
           if (rc.segId !== lane.segId) continue;
           if (!rc.flashing && rc.gateClosed < 0.25) continue;
-          const crossStopS = Math.max(1.5, this._projectPointOntoLUT(lane.lut, rc.x, rc.y) - 5.2);
+          const relA = ((rc.railAngle || 0) - (rc.roadAngle || 0));
+          const sinA = Math.max(0.28, Math.abs(Math.sin(relA)));
+          const cotA = Math.abs(Math.cos(relA)) / sinA;
+          const skewStopBack = 5.6 / sinA + (rc.roadHalfP || 6.5) * cotA * 0.55;
+          const crossStopS = Math.max(1.5, this._projectPointOntoLUT(lane.lut, rc.x, rc.y) - skewStopBack);
           const distToBar = crossStopS - v.s;
-          if (distToBar >= -0.8 && distToBar < 46) {
+          if (distToBar >= -0.8 && distToBar < 48) {
             const barGap = Math.max(0.05, distToBar - 0.25);
             if (barGap < gap) {
               gap = barGap;
