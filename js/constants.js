@@ -23,6 +23,8 @@ export const ROAD_TYPES = {
     barrier: false,
     elevation: 0,
     busway: false,
+    noHeavyVehicles: true,
+    trafficWeight: 0.25,
   },
   paving: {
     id: 'paving',
@@ -41,6 +43,8 @@ export const ROAD_TYPES = {
     barrier: false,
     elevation: 0,
     busway: false,
+    noHeavyVehicles: true,
+    trafficWeight: 0.3,
   },
   plain_asphalt: {
     id: 'plain_asphalt',
@@ -59,6 +63,8 @@ export const ROAD_TYPES = {
     barrier: false,
     elevation: 0,
     busway: false,
+    noHeavyVehicles: true,
+    trafficWeight: 0.35,
   },
   local: {
     id: 'local',
@@ -306,6 +312,7 @@ export const VEHICLE_TYPES = {
     minGap: 3.8,
     headway: 1.65,
     weight: 9,
+    heavy: true,
     colors: ['#1e5fa8', '#d44c3c', '#2b8a5c', '#e59a28'],
   },
   truck: {
@@ -319,6 +326,7 @@ export const VEHICLE_TYPES = {
     minGap: 3.5,
     headway: 1.75,
     weight: 9,
+    heavy: true,
     colors: ['#e9ece8', '#d49a2a', '#4d6f8a', '#b64a3e'],
   },
   ambulance: {

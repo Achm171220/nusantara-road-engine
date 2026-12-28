@@ -300,15 +300,18 @@ export class TrafficSimulation {
     v.routeSegs = null;
     v.routeIdx = 0;
     if (!this.laneGraph.findFastestRoute || this.laneGraph.despawnLanes.size < 2) return;
-    // Collect candidate open destination lanes on different segments
+    const isHeavy = Boolean(v && v.spec && v.spec.heavy);
+    // Collect candidate open destination lanes on different segments (heavy vehicles skip residential dirt/paving/plain_asphalt!)
     const candidates = [];
     for (const id of this.laneGraph.despawnLanes) {
       const dl = this.laneGraph.lanes.get(id);
-      if (dl && dl.segId !== spawnLane.segId) candidates.push(dl);
+      if (!dl || dl.segId === spawnLane.segId) continue;
+      if (isHeavy && dl.noHeavyVehicles) continue;
+      candidates.push(dl);
     }
     if (candidates.length === 0) return;
     const dest = candidates[Math.floor(Math.random() * candidates.length)];
-    const route = this.laneGraph.findFastestRoute(spawnLane, dest, this.congestionBySeg);
+    const route = this.laneGraph.findFastestRoute(spawnLane, dest, this.congestionBySeg, { isHeavy });
     if (route && route.length >= 2) {
       v.routeSegs = route;
       v.routeIdx = 0;
@@ -322,6 +325,16 @@ export class TrafficSimulation {
       ? conns.filter((c) => (c.fromTriggerS !== undefined ? c.fromTriggerS : lane.lut.length) >= minTriggerS)
       : conns;
     let pool = eligible.length > 0 ? eligible : conns;
+
+    // Hard restriction: Buses & Trucks (heavy vehicles) NEVER enter residential dirt, paving, or plain_asphalt roads!
+    if (v && v.spec && v.spec.heavy) {
+      pool = pool.filter((c) => {
+        const tl = this.laneGraph.lanes.get(c.toLaneId);
+        return !tl || !tl.noHeavyVehicles;
+      });
+      if (pool.length === 0) return null;
+    }
+
     // Phase 4: Dedicated Busway / TransJakarta Corridor Enforcement
     if (v && pool.length > 1) {
       if (v.type !== 'bus') {
@@ -386,7 +399,9 @@ export class TrafficSimulation {
     }
     let totalW = 0;
     const weights = pool.map((c) => {
-      const w = c.isRoundaboutLink ? 1.8 : c.turnSignal === 'none' ? 2.2 : 1.0;
+      const tl = this.laneGraph.lanes.get(c.toLaneId);
+      const roadFactor = tl && tl.trafficWeight !== undefined ? tl.trafficWeight : 1.0;
+      const w = (c.isRoundaboutLink ? 1.8 : c.turnSignal === 'none' ? 2.2 : 1.0) * roadFactor;
       totalW += w;
       return w;
     });
@@ -410,8 +425,12 @@ export class TrafficSimulation {
     const spawns = this.laneGraph.spawnLanes;
     if (!spawns || spawns.length === 0) return false;
 
+    let effectiveSpawns = 0;
+    for (let i = 0; i < spawns.length; i++) {
+      effectiveSpawns += spawns[i].trafficWeight ?? 1.0;
+    }
     const popBoost = this.zoneManager ? Math.min(48, Math.floor((this.zoneManager.stats.population || 0) * 0.14)) : 0;
-    const targetMax = Math.min(MAX_VEHICLES_CAP, Math.max(12, Math.floor(spawns.length * 10) + popBoost));
+    const targetMax = Math.min(MAX_VEHICLES_CAP, Math.max(6, Math.floor(effectiveSpawns * 10) + popBoost));
     if (this.vehicles.length >= targetMax) return false;
 
     // Count currently active emergency vehicles so Ambulance & Damkar appear occasionally (max 3 active)
@@ -425,13 +444,22 @@ export class TrafficSimulation {
       const lane = spawns[Math.floor(Math.random() * spawns.length)];
       if (!lane || lane.lut.length < 10 || lane.isSlipRoad || lane.isRoundabout) continue;
 
+      // Reduce traffic spawn intensity on residential dirt, paving & plain_asphalt roads
+      const tw = lane.trafficWeight ?? 1.0;
+      if (tw < 1.0 && Math.random() > tw) continue;
+
       let typeId = this._weightedTypes[Math.floor(Math.random() * this._weightedTypes.length)];
       if (VEHICLE_TYPES[typeId]?.emergency && activeEmergencyCount >= 3) {
         typeId = 'car';
       }
-      // Zone-driven traffic mix: active Industrial zones generate extra logistics trucks!
-      if (!VEHICLE_TYPES[typeId]?.emergency && this.zoneManager && (this.zoneManager.stats.iCells || 0) >= 2 && Math.random() < 0.16) {
+      // Zone-driven traffic mix: active Industrial zones generate extra logistics trucks (only on heavy-allowed roads!)
+      if (!lane.noHeavyVehicles && !VEHICLE_TYPES[typeId]?.emergency && this.zoneManager && (this.zoneManager.stats.iCells || 0) >= 2 && Math.random() < 0.16) {
         typeId = 'truck';
+      }
+      // Block heavy vehicles (bus/truck) from spawning on residential dirt, paving & plain_asphalt roads
+      if (lane.noHeavyVehicles && VEHICLE_TYPES[typeId]?.heavy) {
+        const lightPool = ['motorcycle', 'motorcycle', 'ojol', 'car', 'car', 'angkot'];
+        typeId = lightPool[Math.floor(Math.random() * lightPool.length)];
       }
       const spec = VEHICLE_TYPES[typeId];
       // Respect busway preference: buses dominate busway lanes (emergency vehicles may also use busway!)

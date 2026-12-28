@@ -14,6 +14,7 @@ import {
 import { computeRoadGeometrySpec, computeJunctionArmSetbacks, computeSlipRoadGeometry, computeBottleneckTransition } from './roadGraph.js';
 import { computeIndependentSlipGeometry } from './slipRoads.js';
 import { computeRoundaboutSpec } from './roundaboutGeometry.js';
+import { ROAD_TYPES } from './constants.js';
 
 export class LaneGraph {
   constructor() {
@@ -137,10 +138,14 @@ export class LaneGraph {
         const endElev = dir === 1 ? (n1.elevation || 0) : (n0.elevation || 0);
         const id = `${seg.id}_L${lSpec.index}_${dir > 0 ? 'f' : 'r'}`;
 
+        const rtSpec = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
         const lane = {
           id,
           isConnector: false,
           segId: seg.id,
+          roadType: seg.type || 'local',
+          noHeavyVehicles: Boolean(rtSpec.noHeavyVehicles),
+          trafficWeight: rtSpec.trafficWeight ?? 1.0,
           laneIndex: lSpec.index,
           dir,
           busway: Boolean(seg.busway),
@@ -758,8 +763,10 @@ export class LaneGraph {
    * open dead-end using travel-time Dijkstra weighted by speedLimitMS and live congestion!
    * Makes highways, flyovers, bypasses & roundabouts genuinely draw traffic off jammed local roads.
    */
-  findFastestRoute(startLane, targetDespawnLane, congestionBySeg = null) {
+  findFastestRoute(startLane, targetDespawnLane, congestionBySeg = null, options = null) {
     if (!startLane || !targetDespawnLane) return null;
+    const isHeavy = Boolean(options && options.isHeavy);
+    if (isHeavy && targetDespawnLane.noHeavyVehicles) return null;
     if (startLane.segId === targetDespawnLane.segId && startLane.dir === targetDespawnLane.dir) {
       return [startLane.segId];
     }
@@ -804,6 +811,7 @@ export class LaneGraph {
         for (const conn of pl.outgoingConnectors) {
           const nextLane = this.lanes.get(conn.toLaneId);
           if (!nextLane) continue;
+          if (isHeavy && nextLane.noHeavyVehicles) continue;
           const nKey = `${nextLane.segId}_${nextLane.dir}`;
           if (seenNext.has(nKey) || visited.has(nKey)) continue;
           seenNext.add(nKey);
@@ -811,8 +819,10 @@ export class LaneGraph {
           const cong = congestionBySeg ? (congestionBySeg.get(nextLane.segId) || 0) : 0;
           const speedFactor = Math.max(4, nextLane.speedLimitMS || 12);
           // Travel time in seconds + congestion penalty; free-flow Slip Roads bypass signal delay!
+          // Discourage through-traffic from cutting through quiet residential dirt/paving/plain_asphalt streets.
           const slipBonus = nextLane.isSlipRoad ? 0.62 : 1.0;
-          const edgeCost = (nextLane.lut.length / speedFactor) * (1 + cong * 2.4) * slipBonus + (conn.isRoundaboutLink ? 0.3 : nextLane.isSlipRoad ? 0.2 : 1.0);
+          const resPenalty = (nextLane.trafficWeight ?? 1.0) < 1.0 ? 1.55 : 1.0;
+          const edgeCost = (nextLane.lut.length / speedFactor) * (1 + cong * 2.4) * slipBonus * resPenalty + (conn.isRoundaboutLink ? 0.3 : nextLane.isSlipRoad ? 0.2 : 1.0);
           const nextCost = cur.cost + edgeCost;
           if (nextCost < (distMap.get(nKey) ?? Infinity)) {
             distMap.set(nKey, nextCost);
