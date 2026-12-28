@@ -357,16 +357,9 @@ function updateBuildHint() {
       if (uiState.zoneBrush === 'pakogah') return 'Pak Ogah: Klik pertigaan/perempatan tanpa lampu lalin untuk menugaskan pengatur simpang';
       if (uiState.zoneBrush === 'tollgate') return 'Gerbang Tol Otomatis (GTO): Klik pada ruas Jalan Tol (Elevasi 0) untuk pasang gerbang e-Toll';
       if (uiState.zoneBrush === 'polantas') return 'Pos Polantas: Klik tepi jalan (radius 75m menertibkan Angkot ngetem & optimalkan lampu lalin)';
-      if (uiState.zoneBrush === 'park') {
-        return uiState.zoneShape === 'polygon'
-          ? uiState.zonePolyPoints.length >= 3
-            ? `Taman Poligon (${uiState.zonePolyPoints.length} titik): Klik titik awal / "Selesai" untuk menutup`
-            : 'Taman Poligon: Klik titik-titik bebas membentuk area taman'
-          : 'Taman Kotak: Tarik persegi bebas atau klik untuk membuat taman kustom';
-      }
       const bSpec = getBuildingSpec(uiState.zoneBrush, uiState.zoneDensity);
       const bLabel = bSpec ? `${bSpec.name} (${bSpec.sizeLabel} · ${bSpec.width}×${bSpec.depth}m)` : zoneNames[uiState.zoneBrush];
-      return `${bLabel}: Klik di tepi jalan untuk menempatkan bangunan terhubung jalan`;
+      return `${bLabel}: Klik di tepi jalan untuk menempatkan ${uiState.zoneBrush === 'park' ? 'taman' : 'bangunan'} terhubung jalan`;
     })(),
     service: (() => {
       if (uiState.serviceBrush === 'erase') return 'Klik bangunan layanan yang ingin dihapus';
@@ -936,12 +929,15 @@ function initGameUI() {
     const sepLevel = document.getElementById('zone-sep-level');
     const sepShape = document.getElementById('zone-sep-shape');
     const syncZoneBrushSubchips = () => {
-      const isBuilding = uiState.zoneBrush === 'residential' || uiState.zoneBrush === 'commercial' || uiState.zoneBrush === 'industrial';
-      const isPark = uiState.zoneBrush === 'park';
+      const isBuilding =
+        uiState.zoneBrush === 'residential' ||
+        uiState.zoneBrush === 'commercial' ||
+        uiState.zoneBrush === 'industrial' ||
+        uiState.zoneBrush === 'park';
       if (sepLevel) sepLevel.classList.toggle('hidden', !isBuilding);
       el.zoneBrushStrip.querySelectorAll('.zone-density-chip').forEach((b) => b.classList.toggle('hidden', !isBuilding));
-      if (sepShape) sepShape.classList.toggle('hidden', !isPark);
-      el.zoneBrushStrip.querySelectorAll('.zone-shape-chip').forEach((b) => b.classList.toggle('hidden', !isPark));
+      if (sepShape) sepShape.classList.add('hidden');
+      el.zoneBrushStrip.querySelectorAll('.zone-shape-chip').forEach((b) => b.classList.add('hidden'));
     };
     el.zoneBrushStrip.querySelectorAll('.zone-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1638,8 +1634,9 @@ function syncPropsPanel() {
     const isSrv = isServiceType(selZone.type);
     const srvSpec = isSrv ? SERVICE_TYPES[selZone.type] : null;
     const bSpec = isBld ? getBuildingSpec(selZone.type, selZone.density) : null;
+    const isCustomPolyPark = selZone.type === 'park' && !isBld;
     el.propsTitle.textContent =
-      selZone.type === 'park'
+      isCustomPolyPark
         ? 'Custom Park Builder'
         : srvSpec
           ? srvSpec.name
@@ -1651,19 +1648,21 @@ function syncPropsPanel() {
       el.propZoneTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.ztype === selZone.type));
     }
     if (el.propZoneDensityRow) {
-      el.propZoneDensityRow.classList.toggle('hidden', selZone.type === 'park' || isSrv);
+      el.propZoneDensityRow.classList.toggle('hidden', isCustomPolyPark || isSrv);
     }
     if (el.propZoneDensityGroup) {
       el.propZoneDensityGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.zdens === selZone.density));
     }
     if (el.parkBuilderBlock) {
-      el.parkBuilderBlock.classList.toggle('hidden', selZone.type !== 'park');
+      el.parkBuilderBlock.classList.toggle('hidden', !isCustomPolyPark);
     }
     if (el.btnDeleteZone) {
       el.btnDeleteZone.textContent = selZone.type === 'park' ? 'Hapus Taman' : isSrv ? 'Hapus Layanan' : 'Hapus Bangunan';
     }
     if (el.propZoneMeta) {
-      if (selZone.type === 'park') {
+      if (selZone.type === 'park' && isBld && bSpec) {
+        el.propZoneMeta.textContent = `${bSpec.width}×${bSpec.depth}m · Radius Hijau ${bSpec.parkRadius || 118}m · Menyerap Polusi & +Nilai Lahan`;
+      } else if (selZone.type === 'park') {
         el.propZoneMeta.textContent = `Luas: ${Math.round(selZone.areaSqM || 0)} m² · ${selZone.props.length} objek · Menyerap Polusi & +Nilai Lahan`;
       } else if (isSrv && srvSpec) {
         const served = selZone.servedCount || 0;
@@ -2197,8 +2196,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       return;
     }
 
-    // Penduduk / Komersil / Industri: direct 3-level road-connected building placement (NOT zoning!)
-    if (uiState.zoneBrush === 'residential' || uiState.zoneBrush === 'commercial' || uiState.zoneBrush === 'industrial') {
+    // Penduduk / Komersil / Industri / Taman: direct 3-level road-connected building placement!
+    if (
+      uiState.zoneBrush === 'residential' ||
+      uiState.zoneBrush === 'commercial' ||
+      uiState.zoneBrush === 'industrial' ||
+      uiState.zoneBrush === 'park'
+    ) {
       const res = zoneManager.addBuilding(wx, wy, uiState.zoneBrush, uiState.zoneDensity, roadGraph, currentTerrain);
       if (res.ok) {
         const bSpec = getBuildingSpec(res.zone.type, res.zone.density);
@@ -2908,12 +2912,10 @@ function initInput() {
         uiState.draggingNodeMoved = false;
       } else if (uiState.selectedZoneId) {
         const zHit = zoneManager.findZoneAt(world.x, world.y);
-        if (zHit && zHit.id === uiState.selectedZoneId && (zHit.type !== 'park' || uiState.parkPropBrush === 'move')) {
+        if (zHit && zHit.id === uiState.selectedZoneId && (zHit.type !== 'park' || zHit.kind === 'building' || uiState.parkPropBrush === 'move')) {
           uiState.draggingZoneMove = { zoneId: zHit.id, lastX: world.x, lastY: world.y, moved: false };
         }
       }
-    } else if (uiState.tool === 'zone' && uiState.zoneBrush === 'park' && uiState.zoneShape === 'rect') {
-      uiState.zoneDragStart = { x: world.x, y: world.y };
     } else if ((uiState.tool === 'straight' || uiState.tool === 'slip') && !uiState.buildStart && !uiState.slipStartAnchor) {
       // Allow optional fluid drag-to-build (press, drag > 22px, release) alongside normal click-click!
       dragBuildOrigin = { screenX: e.clientX, screenY: e.clientY, worldX: world.x, worldY: world.y, startedDrag: false };

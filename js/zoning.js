@@ -313,6 +313,20 @@ export const BUILDING_SPECS = {
       width: 30, depth: 24, drivewayW: 5.8, pop: 0, jobs: 14, trafficWeight: 2, serviceRadius: 0, mapWide: true,
     },
   },
+  park: {
+    low: {
+      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Taman Lingkungan',
+      width: 18, depth: 16, drivewayW: 4.0, pop: 0, jobs: 2, trafficWeight: 1, parkRadius: 85,
+    },
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Taman Kota',
+      width: 28, depth: 24, drivewayW: 5.4, pop: 0, jobs: 5, trafficWeight: 2, parkRadius: 118,
+    },
+    high: {
+      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Alun-Alun Nusantara',
+      width: 42, depth: 34, drivewayW: 6.8, pop: 0, jobs: 10, trafficWeight: 4, parkRadius: 155,
+    },
+  },
 };
 
 export function getBuildingSpec(type, levelKey = 'medium') {
@@ -349,6 +363,13 @@ export function getZoneAuraSpec(zone) {
     return { kind: 'pollution', radius: p.radius, intensity: p.intensity };
   }
   if (zone.type === 'park') {
+    if (zone.kind === 'building') {
+      const lvl = zone.level || (zone.density === 'low' ? 1 : zone.density === 'high' ? 3 : 2);
+      const radius = lvl === 1 ? 85 : lvl === 3 ? 155 : 118;
+      const cleansing = lvl === 1 ? 38 : lvl === 3 ? 78 : 56;
+      const appeal = lvl === 1 ? 22 : lvl === 3 ? 44 : 32;
+      return { kind: 'park', radius, cleansing, appeal };
+    }
     const propCount = zone.props ? zone.props.length : 0;
     const areaFactor = Math.sqrt(Math.max(100, zone.areaSqM || 400)) * 0.72;
     const radius = clamp(66 + areaFactor + propCount * 3.8, 66, 150);

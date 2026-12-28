@@ -1328,28 +1328,7 @@ export class GameRenderer {
     const cy = zone.center ? zone.center.y : zone.bounds.cy;
     const angle = zone.angle || 0;
 
-    // 1. Physical Paved Driveway Apron bridging the road asphalt directly into the front gate!
-    if (zone.driveway && zone.hasRoadAccess) {
-      const dw = zone.driveway;
-      ctx.save();
-      ctx.lineCap = 'butt';
-      ctx.beginPath();
-      ctx.moveTo(dw.roadEdgePt.x, dw.roadEdgePt.y);
-      ctx.lineTo(dw.lotFrontPt.x, dw.lotFrontPt.y);
-      ctx.strokeStyle = '#d3d9d4';
-      ctx.lineWidth = (dw.width || 4.8) + 1.2;
-      ctx.stroke();
-      ctx.strokeStyle = '#50585e';
-      ctx.lineWidth = dw.width || 4.8;
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(248, 250, 248, 0.60)';
-      ctx.lineWidth = 0.34;
-      ctx.setLineDash([1.6, 1.4]);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 2. Oriented Building Lot (Local -Y = FRONT facing road, +Y = BACK)
+    // 1. Oriented Building Lot (Local -Y = FRONT facing road, +Y = BACK; no external asphalt driveway apron)
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
@@ -2076,6 +2055,172 @@ export class GameRenderer {
       if (isLit) {
         ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 240, 180, 0.52)' : 'rgba(255, 240, 180, 0.25)';
         ctx.fillRect(-hw + 3.0, -hd + 4.6, w - 6.0, 1.1);
+      }
+    } else if (zone.type === 'park') {
+      // 3-SIZE ROAD-CONNECTED NUSANTARA PARKS (Kecil / Sedang / Besar)
+      // Local -Y (-hd) faces the main road with a clean pedestrian entrance plaza!
+      const drawParkTree = (tx, ty, tr) => {
+        ctx.fillStyle = 'rgba(28, 46, 26, 0.22)';
+        ctx.beginPath();
+        ctx.ellipse(tx + tr * 0.35, ty + tr * 0.42, tr * 0.92, tr * 0.66, 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#366534';
+        ctx.beginPath();
+        ctx.arc(tx + tr * 0.12, ty + tr * 0.14, tr * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#4e8445';
+        ctx.beginPath();
+        ctx.arc(tx, ty, tr * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#79ae61';
+        ctx.beginPath();
+        ctx.arc(tx - tr * 0.24, ty - tr * 0.24, tr * 0.48, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      const drawFlowerBed = (fx, fy, rx, ry) => {
+        ctx.fillStyle = '#5c7f43';
+        ctx.beginPath();
+        ctx.ellipse(fx, fy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const dots = ['#f472b6', '#fbbf24', '#fb7185', '#fef08a'];
+        for (let k = 0; k < 4; k++) {
+          const a = (k / 4) * Math.PI * 2 + 0.4;
+          ctx.fillStyle = dots[k];
+          ctx.beginPath();
+          ctx.arc(fx + Math.cos(a) * rx * 0.48, fy + Math.sin(a) * ry * 0.48, 0.72, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      };
+
+      // Lush manicured lawn base with crisp stone kerb border
+      ctx.fillStyle = '#7ea862';
+      ctx.fillRect(-hw + 0.5, -hd + 0.5, w - 1.0, d - 1.0);
+      ctx.strokeStyle = '#c8cec4';
+      ctx.lineWidth = 0.85;
+      ctx.strokeRect(-hw + 0.7, -hd + 0.7, w - 1.4, d - 1.4);
+
+      if (lvl === 1) {
+        // LEVEL 1 — TAMAN LINGKUNGAN (Kecil 18x16m): Pocket park with front entry path, flower circle & shade trees
+        ctx.fillStyle = '#d4d0c2';
+        ctx.fillRect(-2.1, -hd + 0.5, 4.2, d * 0.58);
+        ctx.beginPath();
+        ctx.arc(0, 0.8, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        // Central ornamental flower bed
+        drawFlowerBed(0, 0.8, 2.2, 2.2);
+        // Two wooden benches
+        ctx.fillStyle = '#8b5e34';
+        ctx.fillRect(-5.2, -0.8, 1.1, 3.2);
+        ctx.fillRect(4.1, -0.8, 1.1, 3.2);
+        // Corner shade trees
+        drawParkTree(-hw + 3.6, -hd + 4.0, 2.6);
+        drawParkTree(hw - 3.6, -hd + 4.2, 2.4);
+        drawParkTree(-hw + 4.2, hd - 3.8, 2.8);
+        drawParkTree(hw - 4.0, hd - 3.6, 2.5);
+      } else if (lvl === 2) {
+        // LEVEL 2 — TAMAN KOTA (Sedang 28x24m): Crossed stone walkways, central circular fountain, flower beds & trees
+        ctx.fillStyle = '#d6d2c4';
+        ctx.fillRect(-2.4, -hd + 0.5, 4.8, d - 1.0);
+        ctx.fillRect(-hw + 0.8, -2.0, w - 1.6, 4.0);
+        // Front entry apron flush at road edge (-hd)
+        ctx.fillStyle = '#c6c2b4';
+        ctx.fillRect(-4.6, -hd + 0.5, 9.2, 2.4);
+        // Central stone plaza & turquoise fountain
+        ctx.fillStyle = '#d9d5c8';
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.4, 0, Math.PI * 2);
+        ctx.fill();
+        const fg = ctx.createRadialGradient(-0.8, -0.8, 0.5, 0, 0, 3.8);
+        fg.addColorStop(0, '#bae6fd');
+        fg.addColorStop(0.65, '#38bdf8');
+        fg.addColorStop(1, '#0284c7');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+        // Symmetrical flower beds & benches
+        drawFlowerBed(-hw * 0.52, -hd * 0.45, 2.6, 1.9);
+        drawFlowerBed(hw * 0.52, -hd * 0.45, 2.6, 1.9);
+        drawFlowerBed(-hw * 0.52, hd * 0.45, 2.6, 1.9);
+        drawFlowerBed(hw * 0.52, hd * 0.45, 2.6, 1.9);
+        ctx.fillStyle = '#8b5e34';
+        ctx.fillRect(-6.8, -3.1, 2.6, 0.9);
+        ctx.fillRect(4.2, -3.1, 2.6, 0.9);
+        ctx.fillRect(-6.8, 2.2, 2.6, 0.9);
+        ctx.fillRect(4.2, 2.2, 2.6, 0.9);
+        // Corner lush trees
+        drawParkTree(-hw + 3.6, -hd + 3.6, 3.0);
+        drawParkTree(hw - 3.6, -hd + 3.6, 2.9);
+        drawParkTree(-hw + 3.8, hd - 3.6, 3.2);
+        drawParkTree(hw - 3.8, hd - 3.6, 3.1);
+      } else {
+        // LEVEL 3 — ALUN-ALUN NUSANTARA (Besar 42x34m): Grand city square with perimeter promenade, reflecting pool & Pendopo gazebo
+        ctx.fillStyle = '#d6d2c4';
+        // Outer perimeter walkway
+        ctx.fillRect(-hw + 2.6, -hd + 2.6, w - 5.2, d - 5.2);
+        ctx.fillStyle = '#7ea862';
+        ctx.fillRect(-hw + 5.0, -hd + 5.0, w - 10.0, d - 10.0);
+        // Wide crossed promenades + front ceremonial entrance plaza facing road (-hd)
+        ctx.fillStyle = '#d6d2c4';
+        ctx.fillRect(-3.0, -hd + 0.5, 6.0, d - 1.0);
+        ctx.fillRect(-hw + 2.6, -2.6, w - 5.2, 5.2);
+        ctx.fillStyle = '#c5c1b3';
+        ctx.fillRect(-6.8, -hd + 0.5, 13.6, 3.0);
+        // Central grand plaza & reflecting pool
+        ctx.fillStyle = '#dcd8cb';
+        ctx.beginPath();
+        ctx.arc(0, 0, 8.6, 0, Math.PI * 2);
+        ctx.fill();
+        const pg = ctx.createRadialGradient(-1.2, -1.2, 1.0, 0, 0, 6.6);
+        pg.addColorStop(0, '#bae6fd');
+        pg.addColorStop(0.65, '#38bdf8');
+        pg.addColorStop(1, '#0284c7');
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(0, 0, 6.6, 0, Math.PI * 2);
+        ctx.fill();
+        // Central Nusantara Pendopo / Gazebo pavilion roof
+        ctx.fillStyle = 'rgba(20, 32, 22, 0.25)';
+        ctx.fillRect(-2.7, -2.4, 6.0, 6.0);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(-3.0, -3.0, 6.0, 6.0);
+        ctx.fillStyle = '#d97706';
+        ctx.beginPath();
+        ctx.moveTo(-3.0, -3.0);
+        ctx.lineTo(3.0, -3.0);
+        ctx.lineTo(0, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        // 4 quadrant floral gardens
+        drawFlowerBed(-hw * 0.52, -hd * 0.48, 4.0, 2.6);
+        drawFlowerBed(hw * 0.52, -hd * 0.48, 4.0, 2.6);
+        drawFlowerBed(-hw * 0.52, hd * 0.48, 4.0, 2.6);
+        drawFlowerBed(hw * 0.52, hd * 0.48, 4.0, 2.6);
+        // Perimeter lush tropical trees
+        const treePts = [
+          [-hw + 3.2, -hd + 3.2, 3.1], [hw - 3.2, -hd + 3.2, 3.1],
+          [-hw + 3.2, hd - 3.2, 3.3], [hw - 3.2, hd - 3.2, 3.3],
+          [-hw + 3.0, 0, 2.7], [hw - 3.0, 0, 2.7],
+          [-hw * 0.45, hd - 3.0, 2.6], [hw * 0.45, hd - 3.0, 2.6],
+        ];
+        for (const [tx, ty, tr] of treePts) drawParkTree(tx, ty, tr);
+      }
+      if (isLit) {
+        // Warm park pathway lamps at dusk/night
+        ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 240, 170, 0.55)' : 'rgba(255, 240, 170, 0.25)';
+        for (const lx of [-hw * 0.45, hw * 0.45]) {
+          ctx.beginPath();
+          ctx.arc(lx, -hd + 3.2, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
@@ -8071,11 +8216,12 @@ export class GameRenderer {
         return;
       }
 
-      // Road-Connected 3-Level Building OR City Service Live Snap Preview
+      // Road-Connected 3-Level Building (Penduduk/Komersil/Industri/Taman) OR City Service Live Snap Preview
       if (
         (activeBrush === 'residential' ||
           activeBrush === 'commercial' ||
           activeBrush === 'industrial' ||
+          activeBrush === 'park' ||
           isServiceType(activeBrush)) &&
         zoneManager
       ) {
@@ -8088,7 +8234,7 @@ export class GameRenderer {
           terrain
         );
 
-        // Live Service Coverage Radius Ring OR Map-Wide Utility Beacon OR Industrial Pollution Radius Ring!
+        // Live Service Coverage Radius Ring OR Park Air-Cleansing Aura OR Industrial Pollution Radius Ring!
         if (snap.ok && isServiceType(snap.type) && snap.center) {
           const srv = SERVICE_TYPES[snap.type];
           ctx.save();
@@ -8118,6 +8264,23 @@ export class GameRenderer {
             ctx.stroke();
             ctx.setLineDash([]);
           }
+          ctx.restore();
+        } else if (snap.ok && snap.type === 'park' && snap.center) {
+          const pRad = snap.spec?.parkRadius || 118;
+          ctx.save();
+          const grad = ctx.createRadialGradient(snap.center.x, snap.center.y, 6, snap.center.x, snap.center.y, pRad);
+          grad.addColorStop(0, 'rgba(20, 184, 166, 0.20)');
+          grad.addColorStop(0.72, 'rgba(34, 197, 94, 0.08)');
+          grad.addColorStop(1, 'rgba(20, 184, 166, 0)');
+          ctx.beginPath();
+          ctx.arc(snap.center.x, snap.center.y, pRad, 0, Math.PI * 2);
+          ctx.fillStyle = grad;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(20, 184, 166, 0.56)';
+          ctx.lineWidth = Math.max(1.0, 1.5 * invScale);
+          ctx.setLineDash([6 * invScale, 4 * invScale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
           ctx.restore();
         } else if (snap.ok && snap.type === 'industrial' && snap.center) {
           const pSpec = POLLUTION_BY_LEVEL[snap.levelKey] || POLLUTION_BY_LEVEL.medium;
