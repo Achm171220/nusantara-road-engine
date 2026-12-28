@@ -674,17 +674,15 @@ export class GameRenderer {
       this._drawTrees(ctx, terrain, camera);
     }
 
-    // LAYER 7: Adaptive Thin Alignment Grid (clipped inside region) & Minimalist Region Border
+    // LAYER 7: Adaptive Thin Alignment Grid (road tools only; buildings/services use gridless smart guides!) & Region Border
     if (terrain) {
-      const isBuildTool =
+      const isRoadBuildTool =
         uiState.tool === 'straight' ||
         uiState.tool === 'curve' ||
         uiState.tool === 'roundabout' ||
-        uiState.tool === 'slip' ||
-        uiState.tool === 'zone' ||
-        uiState.tool === 'service';
-      if (uiState.showGrid && (camera.zoom >= 0.45 || (isBuildTool && camera.zoom >= 0.25))) {
-        this._drawAlignmentGrid(ctx, terrain, camera, isBuildTool);
+        uiState.tool === 'slip';
+      if (uiState.showGrid && isRoadBuildTool && camera.zoom >= 0.25) {
+        this._drawAlignmentGrid(ctx, terrain, camera, true);
       }
       this._drawRegionBorder(ctx, terrain, camera);
     }
@@ -8165,7 +8163,48 @@ export class GameRenderer {
           ctx.restore();
         }
 
-        // Crisp footprint outline (amber if polluted/warning, category color if clean, red if invalid)
+        // Smart Gridless Precision & Symmetry Guides (SEJAJAR RAPI / SIMETRIS SEBERANG / LURUS BLOK)
+        if (snap.ok && Array.isArray(snap.guides) && snap.guides.length > 0) {
+          ctx.save();
+          for (const g of snap.guides) {
+            if (!g.from || !g.to) continue;
+            const col = g.kind === 'mirror' ? '#06b6d4' : g.kind === 'axis' ? '#38bdf8' : '#10b981';
+            ctx.strokeStyle = col;
+            ctx.lineWidth = Math.max(1.2, 1.8 * invScale);
+            ctx.setLineDash([5 * invScale, 3.5 * invScale]);
+            ctx.beginPath();
+            ctx.moveTo(g.from.x, g.from.y);
+            ctx.lineTo(g.to.x, g.to.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Crisp anchor dots at aligned building centers
+            ctx.fillStyle = col;
+            for (const pt of [g.from, g.to]) {
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.y, Math.max(2.0, 3.0 * invScale), 0, Math.PI * 2);
+              ctx.fill();
+            }
+            // Center symmetry diamond on road centerline for opposite-side mirror snap
+            if (g.kind === 'mirror' && g.roadPt) {
+              const dr = Math.max(2.6, 3.8 * invScale);
+              ctx.fillStyle = '#ffffff';
+              ctx.strokeStyle = col;
+              ctx.lineWidth = Math.max(1.0, 1.5 * invScale);
+              ctx.beginPath();
+              ctx.moveTo(g.roadPt.x, g.roadPt.y - dr);
+              ctx.lineTo(g.roadPt.x + dr, g.roadPt.y);
+              ctx.lineTo(g.roadPt.x, g.roadPt.y + dr);
+              ctx.lineTo(g.roadPt.x - dr, g.roadPt.y);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        }
+
+        // Crisp footprint outline (amber if polluted/warning, emerald/cyan if aligned, category color if clean, red if invalid)
         if (snap.polygon && snap.polygon.length >= 3) {
           ctx.beginPath();
           ctx.moveTo(snap.polygon[0].x, snap.polygon[0].y);
@@ -8178,7 +8217,7 @@ export class GameRenderer {
             ctx.fillStyle = 'rgba(217, 119, 6, 0.22)';
             ctx.fill();
           }
-          ctx.strokeStyle = !snap.ok ? '#ef4444' : snap.envWarning ? '#f59e0b' : zSpec.stroke;
+          ctx.strokeStyle = !snap.ok ? '#ef4444' : snap.envWarning ? '#f59e0b' : snap.alignLabel ? '#10b981' : zSpec.stroke;
           ctx.lineWidth = Math.max(1.6, 2.2 * invScale);
           ctx.setLineDash([6 * invScale, 4 * invScale]);
           ctx.stroke();
@@ -8186,20 +8225,21 @@ export class GameRenderer {
         }
 
         const srvPreview = isServiceType(snap.type) ? SERVICE_TYPES[snap.type] : null;
+        const alignSuffix = snap.alignLabel ? ` · ${snap.alignLabel}` : '';
         const badge = !snap.ok
           ? `⚠ ${snap.reason || 'HARUS DI TEPI JALAN'}`
           : snap.envWarning
             ? `⚠ ${snap.envWarning.toUpperCase()}`
             : srvPreview
               ? srvPreview.mapWide
-                ? `${srvPreview.name.toUpperCase()} · SELURUH PETA`
-                : `${srvPreview.name.toUpperCase()} · JANGKAUAN ${srvPreview.radius}M`
-              : `${snap.spec.name.toUpperCase()} (${snap.spec.sizeLabel.toUpperCase()}) · ${snap.width}×${snap.depth}m`;
+                ? `${srvPreview.name.toUpperCase()} · SELURUH PETA${alignSuffix}`
+                : `${srvPreview.name.toUpperCase()} · JANGKAUAN ${srvPreview.radius}M${alignSuffix}`
+              : `${snap.spec.name.toUpperCase()} (${snap.spec.sizeLabel.toUpperCase()}) · ${snap.width}×${snap.depth}m${alignSuffix}`;
         drawPinLabel(
           snap.bounds.cx,
           snap.bounds.minY,
           badge,
-          !snap.ok ? '#c93338' : snap.envWarning ? '#b45309' : zSpec.stroke
+          !snap.ok ? '#c93338' : snap.envWarning ? '#b45309' : snap.alignLabel ? '#059669' : zSpec.stroke
         );
         ctx.restore();
         return;

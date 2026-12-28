@@ -9,7 +9,7 @@
 
 import { isPointInBoundary, isPointInWater } from './osm.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
-import { dist, quadPoint, quadTangent, quadNormal, clamp, pointInPolygon } from './geometry.js';
+import { dist, quadPoint, quadTangent, quadNormal, closestPointOnQuad, clamp, pointInPolygon } from './geometry.js';
 
 export const ZONE_CELL_SIZE = 16; // Backward-compat grid constant for legacy saves
 
@@ -1072,10 +1072,13 @@ export class ZoneManager {
   }
 
   /**
-   * Compute exact road-snapped placement, orientation, footprint polygon, and physical driveway
-   * for a 3-level Building (Penduduk / Komersil / Industri — Kecil / Sedang / Besar).
-   * Strictly requires a nearby ground road (elevation === 0), stays inside region boundary,
-   * avoids water & other buildings, and never interferes with flyovers (+1/+2) or underpasses (-1/-2).
+   * Gridless Precision Road-Snap Placement with Smart Symmetry & Row Alignment Guides:
+   * - Smooth sub-centimeter sliding along any ground road (no coarse stepping or rigid world-grid lock!)
+   * - Flexible setback distance from road edge (magnetically snaps to neat default 1.4m or neighbor setback)
+   * - Smart magnetic precision guides:
+   *   1) SEJAJAR RAPI: neat uniform yard gap (1.8m) next to adjacent building on the same road side
+   *   2) SIMETRIS SEBERANG: exact mirror alignment opposite a building across the street
+   *   3) LURUS BLOK: clean cross-block alignment with parallel-street buildings
    */
   computeRoadSnapPlacement(wx, wy, type, levelKey = 'medium', roadGraph, terrain, ignoreZoneId = null) {
     const bSpec = getBuildingSpec(type, levelKey);
@@ -1098,7 +1101,10 @@ export class ZoneManager {
         bounds: polygonBounds(poly),
         roadSegId: null,
         roadT: 0.5,
+        setback: 1.4,
         driveway: null,
+        guides: [],
+        alignLabel: null,
       };
     };
 
@@ -1106,50 +1112,202 @@ export class ZoneManager {
       return makeFallbackGhost('Bangun jalan terlebih dahulu');
     }
 
-    // Find nearest ground road segment (prefer normal roads over slip roads / roundabouts)
-    let hit = roadGraph.findNearestSegment(wx, wy, 68, 0);
-    if (hit && (hit.seg.isSlipRoad || hit.seg.isRoundabout)) {
-      hit = null;
+    // 1. Find nearest eligible ground road segment (skip slip roads & roundabouts cleanly so they never steal focus)
+    let bestSeg = null;
+    let bestRes = null;
+    let bestD = 82;
+    for (const seg of roadGraph.segments.values()) {
+      if (seg.isSlipRoad || seg.isRoundabout) continue;
+      const n0 = roadGraph.nodes.get(seg.n0);
+      const n1 = roadGraph.nodes.get(seg.n1);
+      if (!n0 || !n1) continue;
+      const res = closestPointOnQuad(n0, seg.ctrl, n1, wx, wy, 36);
+      const segElev = roadGraph.getSegmentElevationAt
+        ? roadGraph.getSegmentElevationAt(seg, res.t)
+        : (seg.elevation || 0);
+      if (Math.abs(segElev) >= 0.45) continue;
+      if (res.dist < bestD) {
+        bestD = res.dist;
+        bestSeg = seg;
+        bestRes = res;
+      }
     }
-    if (!hit) {
+
+    if (!bestSeg || !bestRes) {
       return makeFallbackGhost('Harus terhubung di tepi jalan');
     }
 
-    const elev = roadGraph.getSegmentElevationAt
-      ? roadGraph.getSegmentElevationAt(hit.seg, hit.t)
-      : (hit.seg.elevation || 0);
-    if (Math.abs(elev) >= 0.45) {
-      return makeFallbackGhost('Hanya bisa terhubung di jalan permukaan (Elevasi 0)');
-    }
-
-    const n0 = roadGraph.nodes.get(hit.seg.n0);
-    const n1 = roadGraph.nodes.get(hit.seg.n1);
+    const n0 = roadGraph.nodes.get(bestSeg.n0);
+    const n1 = roadGraph.nodes.get(bestSeg.n1);
     if (!n0 || !n1) return makeFallbackGhost('Jalan tidak valid');
 
-    const roadPt = hit.point;
-    const tan = quadTangent(n0, hit.seg.ctrl, n1, hit.t);
-    let outN = { x: -tan.y, y: tan.x };
+    // 2. High-precision local refinement along Bezier curve -> 100% smooth sub-centimeter gridless sliding!
+    let tLo = Math.max(0.01, bestRes.t - 0.04);
+    let tHi = Math.min(0.99, bestRes.t + 0.04);
+    for (let iter = 0; iter < 14; iter++) {
+      const m1 = tLo + (tHi - tLo) / 3;
+      const m2 = tHi - (tHi - tLo) / 3;
+      const p1 = quadPoint(n0, bestSeg.ctrl, n1, m1);
+      const p2 = quadPoint(n0, bestSeg.ctrl, n1, m2);
+      const d1 = (p1.x - wx) ** 2 + (p1.y - wy) ** 2;
+      const d2 = (p2.x - wx) ** 2 + (p2.y - wy) ** 2;
+      if (d1 < d2) tHi = m2;
+      else tLo = m1;
+    }
+    let roadT = (tLo + tHi) * 0.5;
+    let roadPt = quadPoint(n0, bestSeg.ctrl, n1, roadT);
+    let tan = quadTangent(n0, bestSeg.ctrl, n1, roadT);
+
+    // Side of the road (+1 or -1 relative to left-hand normal (-tan.y, tan.x))
+    let baseN = { x: -tan.y, y: tan.x };
     const toPtrX = wx - roadPt.x;
     const toPtrY = wy - roadPt.y;
-    if (toPtrX * outN.x + toPtrY * outN.y < 0) {
-      outN = { x: -outN.x, y: -outN.y };
+    const sideSign = toPtrX * baseN.x + toPtrY * baseN.y >= 0 ? 1 : -1;
+    let outN = { x: baseN.x * sideSign, y: baseN.y * sideSign };
+
+    const roadSpec = computeRoadGeometrySpec(bestSeg);
+    const defaultSetback = 1.4;
+    const perpDist = Math.abs(toPtrX * outN.x + toPtrY * outN.y);
+    const rawSetback = clamp(perpDist - roadSpec.totalW * 0.5 - bSpec.depth * 0.5, 0.8, 16.0);
+    // Gentle snap to clean 1.4m roadside frontage if cursor is near the road edge, else allow flexible setback!
+    let setback = Math.abs(rawSetback - defaultSetback) < 3.4 ? defaultSetback : Number(rawSetback.toFixed(1));
+
+    // Helper: project a world point onto this road segment with high precision
+    const projectOntoRoad = (px, py) => {
+      const r0 = closestPointOnQuad(n0, bestSeg.ctrl, n1, px, py, 36);
+      let lo = Math.max(0.01, r0.t - 0.04);
+      let hi = Math.min(0.99, r0.t + 0.04);
+      for (let it = 0; it < 14; it++) {
+        const a = lo + (hi - lo) / 3;
+        const b = hi - (hi - lo) / 3;
+        const pa = quadPoint(n0, bestSeg.ctrl, n1, a);
+        const pb = quadPoint(n0, bestSeg.ctrl, n1, b);
+        if ((pa.x - px) ** 2 + (pa.y - py) ** 2 < (pb.x - px) ** 2 + (pb.y - py) ** 2) hi = b;
+        else lo = a;
+      }
+      const rt = (lo + hi) * 0.5;
+      return { t: rt, pt: quadPoint(n0, bestSeg.ctrl, n1, rt) };
+    };
+
+    // 3. Smart Precision & Symmetry Guides (Row Spacing, Opposite Mirror, Cross-Block Alignment)
+    const guides = [];
+    let alignLabel = null;
+    let snappedAlongRoad = false;
+    let bestRowDelta = 5.6;
+    let bestRowTarget = null;
+    let bestMirrorDelta = 5.2;
+    let bestMirrorTarget = null;
+    let bestAxisDelta = 3.8;
+    let bestAxisTarget = null;
+
+    const curRight = { x: outN.y, y: -outN.x };
+    for (const other of this.zones.values()) {
+      if (other.id === ignoreZoneId || other.kind !== 'building' || !other.center) continue;
+      const dRough = dist(roadPt.x, roadPt.y, other.center.x, other.center.y);
+      if (dRough > 110) continue;
+
+      if (other.roadSegId === bestSeg.id) {
+        const oT = other.roadT != null ? other.roadT : projectOntoRoad(other.center.x, other.center.y).t;
+        const oRoadPt = quadPoint(n0, bestSeg.ctrl, n1, oT);
+        const oTan = quadTangent(n0, bestSeg.ctrl, n1, oT);
+        const oBaseN = { x: -oTan.y, y: oTan.x };
+        const oSide = (other.center.x - oRoadPt.x) * oBaseN.x + (other.center.y - oRoadPt.y) * oBaseN.y >= 0 ? 1 : -1;
+
+        if (oSide === sideSign) {
+          // A. Same-side neat residential row spacing (1.8m tidy gap between lots)
+          const idealGap = (other.width || 20) * 0.5 + bSpec.width * 0.5 + 1.8;
+          for (const dir of [-1, 1]) {
+            const candX = oRoadPt.x + oTan.x * dir * idealGap;
+            const candY = oRoadPt.y + oTan.y * dir * idealGap;
+            const delta = dist(roadPt.x, roadPt.y, candX, candY);
+            if (delta < bestRowDelta) {
+              bestRowDelta = delta;
+              bestRowTarget = { other, candX, candY, oSetback: other.setback ?? defaultSetback };
+            }
+          }
+        } else {
+          // B. Opposite-side exact mirror symmetry across the street
+          const delta = dist(roadPt.x, roadPt.y, oRoadPt.x, oRoadPt.y);
+          if (delta < bestMirrorDelta) {
+            bestMirrorDelta = delta;
+            bestMirrorTarget = { other, oT, oRoadPt, oSetback: other.setback ?? defaultSetback };
+          }
+        }
+      } else if (dRough <= 95) {
+        // C. Parallel-street cross-block alignment (lines up housing rows cleanly across parallel roads!)
+        const oRightX = Math.cos(other.angle || 0);
+        const oRightY = Math.sin(other.angle || 0);
+        if (Math.abs(curRight.x * oRightX + curRight.y * oRightY) > 0.96) {
+          const toOtherX = other.center.x - roadPt.x;
+          const toOtherY = other.center.y - roadPt.y;
+          const alongDelta = toOtherX * tan.x + toOtherY * tan.y;
+          if (Math.abs(alongDelta) < bestAxisDelta) {
+            bestAxisDelta = Math.abs(alongDelta);
+            bestAxisTarget = {
+              other,
+              candX: roadPt.x + tan.x * alongDelta,
+              candY: roadPt.y + tan.y * alongDelta,
+            };
+          }
+        }
+      }
     }
 
-    const roadSpec = computeRoadGeometrySpec(hit.seg);
-    const frontDist = roadSpec.totalW * 0.5 + 1.4;
+    if (bestRowTarget) {
+      const proj = projectOntoRoad(bestRowTarget.candX, bestRowTarget.candY);
+      roadT = proj.t;
+      roadPt = proj.pt;
+      if (Math.abs(rawSetback - bestRowTarget.oSetback) < 4.5) {
+        setback = bestRowTarget.oSetback;
+      }
+      snappedAlongRoad = true;
+      alignLabel = 'SEJAJAR RAPI ✓';
+      guides.push({ kind: 'row', from: bestRowTarget.other.center, other: bestRowTarget.other });
+    }
+
+    if (bestMirrorTarget) {
+      if (!snappedAlongRoad || dist(roadPt.x, roadPt.y, bestMirrorTarget.oRoadPt.x, bestMirrorTarget.oRoadPt.y) < 2.2) {
+        roadT = bestMirrorTarget.oT;
+        roadPt = bestMirrorTarget.oRoadPt;
+        if (Math.abs(rawSetback - bestMirrorTarget.oSetback) < 4.5) {
+          setback = bestMirrorTarget.oSetback;
+        }
+        snappedAlongRoad = true;
+        alignLabel = guides.length > 0 ? 'SEJAJAR & SIMETRIS ✓' : 'SIMETRIS SEBERANG ✓';
+        guides.push({ kind: 'mirror', from: bestMirrorTarget.other.center, roadPt });
+      }
+    }
+
+    if (!snappedAlongRoad && bestAxisTarget) {
+      const proj = projectOntoRoad(bestAxisTarget.candX, bestAxisTarget.candY);
+      roadT = proj.t;
+      roadPt = proj.pt;
+      snappedAlongRoad = true;
+      alignLabel = 'LURUS BLOK ✓';
+      guides.push({ kind: 'axis', from: bestAxisTarget.other.center });
+    }
+
+    // Recompute exact tangent & outward normal at final refined/aligned roadT
+    tan = quadTangent(n0, bestSeg.ctrl, n1, roadT);
+    baseN = { x: -tan.y, y: tan.x };
+    outN = { x: baseN.x * sideSign, y: baseN.y * sideSign };
+
+    const frontDist = roadSpec.totalW * 0.5 + setback;
     const centerDist = frontDist + bSpec.depth * 0.5;
     const cx = roadPt.x + outN.x * centerDist;
     const cy = roadPt.y + outN.y * centerDist;
 
-    // Local +X along road, local -Y maps to (-sin, -cos) = (-rightDir.y, -rightDir.x)?
-    // Rotation by angle maps (0, -1) -> (+sin(angle), -cos(angle)) = (+rightDir.y, -rightDir.x).
-    // Setting rightDir = (outN.y, -outN.x) guarantees local (0, -1) === -outN (ALWAYS facing directly toward the road!).
+    // Attach final lot center to guide entries
+    for (const g of guides) {
+      g.to = { x: cx, y: cy };
+    }
+
     const rightDir = { x: outN.y, y: -outN.x };
     const angle = Math.atan2(rightDir.y, rightDir.x);
     const poly = makeOrientedRectPolygon(cx, cy, bSpec.width, bSpec.depth, angle);
     const bounds = polygonBounds(poly);
 
-    // Physical driveway bridging road asphalt edge to the front of the building lot
+    // Physical driveway bridging road asphalt edge to the front of the building lot (adapts to flexible setback!)
     const roadEdgePt = {
       x: roadPt.x + outN.x * Math.max(1.0, roadSpec.pavedW * 0.5 - 0.5),
       y: roadPt.y + outN.y * Math.max(1.0, roadSpec.pavedW * 0.5 - 0.5),
@@ -1178,9 +1336,12 @@ export class ZoneManager {
       depth: bSpec.depth,
       polygon: poly,
       bounds,
-      roadSegId: hit.seg.id,
-      roadT: hit.t,
+      roadSegId: bestSeg.id,
+      roadT,
+      setback,
       driveway,
+      guides,
+      alignLabel,
     };
 
     // Sample center + 4 corners + 4 edge midpoints for boundary, water, and ground-road clearance
@@ -1201,7 +1362,7 @@ export class ZoneManager {
           return { ...result, ok: false, reason: 'Tidak bisa di atas sungai / perairan' };
         }
       }
-      if (!this.isPointClearOfRoadsAndWater(sp.x, sp.y, 0.4, roadGraph, null)) {
+      if (!this.isPointClearOfRoadsAndWater(sp.x, sp.y, 0.25, roadGraph, null)) {
         return { ...result, ok: false, reason: 'Menabrak badan jalan lain' };
       }
     }
@@ -1255,7 +1416,7 @@ export class ZoneManager {
   }
 
   /**
-   * Place a concrete 3-Level Road-Connected Building (Penduduk / Komersil / Industri — Kecil / Sedang / Besar).
+   * Place a concrete 3-Level Road-Connected Building (Penduduk / Komersil / Industri / Layanan).
    */
   addBuilding(wx, wy, type, levelKey = 'medium', roadGraph, terrain) {
     const snap = this.computeRoadSnapPlacement(wx, wy, type, levelKey, roadGraph, terrain);
@@ -1279,6 +1440,7 @@ export class ZoneManager {
       areaSqM: snap.width * snap.depth,
       roadSegId: snap.roadSegId,
       roadT: snap.roadT,
+      setback: snap.setback ?? 1.4,
       hasRoadAccess: true,
       driveway: snap.driveway,
       parkBonus: 0,
