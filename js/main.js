@@ -371,7 +371,8 @@ function updateBuildHint() {
     service: (() => {
       if (uiState.serviceBrush === 'erase') return 'Klik bangunan layanan yang ingin dihapus';
       const srv = SERVICE_TYPES[uiState.serviceBrush] || SERVICE_TYPES.hospital;
-      return `${srv.name} (Jangkauan ${srv.radius}m): Klik tepi jalan agar seluruh zona Penduduk tercakup & warga tidak protes!`;
+      const rangeTxt = srv.mapWide ? 'Seluruh Peta' : `Jangkauan ${srv.radius}m`;
+      return `${srv.name} (${rangeTxt}): Klik tepi jalan agar seluruh zona Penduduk tercakup & warga tidak protes!`;
     })(),
     upgrade: `Klik ruas jalan untuk upgrade ke ${(ROAD_TYPES[uiState.buildConfig.type]?.name || 'Jalan')} (${uiState.buildConfig.lanes} lajur)`,
     delete: 'Klik ruas jalan, slip road, kawasan, atau simpul untuk menghapus',
@@ -1667,7 +1668,8 @@ function syncPropsPanel() {
       } else if (isSrv && srvSpec) {
         const served = selZone.servedCount || 0;
         const reqTag = srvSpec.required ? 'Layanan Wajib' : 'Bonus Kenyamanan';
-        el.propZoneMeta.textContent = `${reqTag} · Jangkauan ${srvSpec.radius}m · Melayani ${served} Pemukiman · ${selZone.hasRoadAccess ? 'Aktif ✓' : 'Putus Jalan!'}`;
+        const rangeTxt = srvSpec.mapWide ? 'Jangkauan Seluruh Peta' : `Jangkauan ${srvSpec.radius}m`;
+        el.propZoneMeta.textContent = `${reqTag} · ${rangeTxt} · Melayani ${served} Pemukiman · ${selZone.hasRoadAccess ? 'Aktif ✓' : 'Putus Jalan!'}`;
       } else if (isBld && bSpec) {
         const capTxt = bSpec.pop > 0 ? `Pop +${bSpec.pop}` : `Kerja +${bSpec.jobs}`;
         const happyTxt = `Nyaman ${selZone.happiness ?? 80}%`;
@@ -2253,7 +2255,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       const res = zoneManager.addBuilding(wx, wy, uiState.serviceBrush, 'medium', roadGraph, currentTerrain);
       if (res.ok) {
         const served = res.zone.servedCount || 0;
-        showToast(`${srv.name} terbangun (Jangkauan ${srv.radius}m · Melayani ${served} Pemukiman)!`, 2000);
+        const rangeTxt = srv.mapWide ? 'Seluruh Peta' : `Jangkauan ${srv.radius}m`;
+        showToast(`${srv.name} terbangun (${rangeTxt} · Melayani ${served} Pemukiman)!`, 2000);
       } else if (res.reason) {
         showToast(`⚠ ${res.reason}`, 1800);
       }

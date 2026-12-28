@@ -691,7 +691,6 @@ export class GameRenderer {
 
     // LAYER 8: Player Roads, Road Bridges, Buildings & Vehicles
     if (terrain) {
-      this._drawRoadsideLandPlots(ctx);
       this._drawHillEmbankments(ctx);
       this._drawBridgeShadows(ctx);
       this._drawRoadsideBuildings(ctx, camera);
@@ -980,62 +979,6 @@ export class GameRenderer {
             if ((hEnd - hStart) * approxLen >= 12) {
               this.hillEmbankments.push({ seg, n0, n1, spec, tA: hStart, tB: hEnd, approxLen });
             }
-          }
-        }
-      }
-
-      // 2c. New rice paddies (sawah) or green plots forming on the opposite/flanking sides of roads
-      if (elev === 0 && !seg.isRoundabout && approxLen >= 28 && this.roadsidePlots.length < 180) {
-        const plotStep = 28;
-        const numPlots = Math.min(8, Math.floor((approxLen - 16) / plotStep));
-        for (let pIdx = 0; pIdx < numPlots; pIdx++) {
-          const tMid = (pIdx + 0.5) / numPlots;
-          const t0 = Math.max(0.08, tMid - 0.36 / numPlots);
-          const t1 = Math.min(0.92, tMid + 0.36 / numPlots);
-          const pCenter = quadPoint(n0, seg.ctrl, n1, tMid);
-          if (isPointInWater(pCenter.x, pCenter.y, terrain)) continue;
-
-          const crossesFarm = isPointInList(pCenter.x, pCenter.y, terrain.farmlands);
-          const crossesGreen =
-            !crossesFarm &&
-            (isPointInList(pCenter.x, pCenter.y, terrain.parks) ||
-              isPointInList(pCenter.x, pCenter.y, terrain.orchards) ||
-              isPointInList(pCenter.x, pCenter.y, terrain.forests));
-          if (!crossesFarm && !crossesGreen) continue;
-
-          const pA = quadPoint(n0, seg.ctrl, n1, t0);
-          const pB = quadPoint(n0, seg.ctrl, n1, t1);
-          const nA = quadNormal(n0, seg.ctrl, n1, t0);
-          const nB = quadNormal(n0, seg.ctrl, n1, t1);
-          const nM = quadNormal(n0, seg.ctrl, n1, tMid);
-          const tanM = quadTangent(n0, seg.ctrl, n1, tMid);
-          const baseOff = spec.totalW * 0.5 + 3.2;
-          const depth = crossesFarm ? 16 + ((pIdx * 7) % 9) : 13 + ((pIdx * 5) % 8);
-
-          for (const side of [-1, 1]) {
-            const cx = pCenter.x + nM.x * side * (baseOff + depth * 0.52);
-            const cy = pCenter.y + nM.y * side * (baseOff + depth * 0.52);
-            if (!isPointInBoundary(cx, cy, terrain)) continue;
-            if (isPointInWater(cx, cy, terrain)) continue;
-            if (isPointNearAnyRoad(cx, cy, seg.id, depth * 0.45)) continue;
-
-            const quadPts = [
-              { x: pA.x + nA.x * side * baseOff, y: pA.y + nA.y * side * baseOff },
-              { x: pB.x + nB.x * side * baseOff, y: pB.y + nB.y * side * baseOff },
-              { x: pB.x + nB.x * side * (baseOff + depth), y: pB.y + nB.y * side * (baseOff + depth) },
-              { x: pA.x + nA.x * side * (baseOff + depth), y: pA.y + nA.y * side * (baseOff + depth) },
-            ];
-            if (!quadPts.every((qp) => isPointInBoundary(qp.x, qp.y, terrain))) continue;
-            this.roadsidePlots.push({
-              kind: crossesFarm ? 'sawah' : 'green',
-              pts: quadPts,
-              cx,
-              cy,
-              angle: Math.atan2(tanM.y, tanM.x),
-              depth,
-              len: dist(pA.x, pA.y, pB.x, pB.y),
-              tone: (pIdx + (side > 0 ? 1 : 0)) % 2,
-            });
           }
         }
       }
@@ -2054,6 +1997,83 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(hw - 3.4, -hd + 3.6, 1.35, 0, Math.PI * 2);
         ctx.fill();
+      } else if (zone.type === 'pln') {
+        // GARDU INDUK PLN (LISTRIK): Concrete substation yard, 3 HV transformers, blue-yellow control room & ⚡ badge!
+        ctx.fillStyle = '#d6d8d2';
+        ctx.fillRect(-hw + 1.0, -hd + 1.0, w - 2.0, d - 2.0);
+        // Yellow-black safety perimeter lines
+        ctx.strokeStyle = '#ca8a04';
+        ctx.lineWidth = 0.65;
+        ctx.strokeRect(-hw + 1.5, -hd + 1.5, w - 3.0, d - 3.0);
+        // Left: Blue-yellow PLN control building
+        ctx.fillStyle = '#1d4ed8';
+        this._roundRect(ctx, -hw + 2.4, -hd + 3.0, w * 0.38, d - 6.0, 0.8);
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-hw + 2.4, -hd + 3.0, w * 0.38, 1.6);
+        // Lightning emblem on control roof
+        ctx.fillStyle = '#fef08a';
+        ctx.font = '800 5.4px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('⚡', -hw + 2.4 + w * 0.19, 0.4);
+        // Right: 3 metallic HV transformer bays + busbars
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(0.2, -hd + 3.2, hw - 2.8, d - 6.4);
+        for (let ti = 0; ti < 3; ti++) {
+          const ty = -hd + 4.4 + ti * ((d - 9.4) / 2.2);
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(1.2, ty, hw - 5.2, 3.6);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(1.6, ty + 0.5, hw - 6.2, 1.2);
+          // Ceramic insulator dots
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(hw - 4.4, ty + 1.8, 0.75, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (zone.type === 'pdam') {
+        // INSTALASI PDAM (PENGAIRAN): Water treatment plant with 2 circular clarifier basins, pump house & 💧 badge!
+        ctx.fillStyle = '#dce6ec';
+        ctx.fillRect(-hw + 1.0, -hd + 1.0, w - 2.0, d - 2.0);
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 0.6;
+        ctx.strokeRect(-hw + 1.5, -hd + 1.5, w - 3.0, d - 3.0);
+        // Two circular turquoise-blue water clarifier tanks on the right
+        const tankR = Math.min(hw * 0.33, hd * 0.40);
+        for (const ty of [-tankR * 1.12, tankR * 1.12]) {
+          ctx.fillStyle = '#94a3b8';
+          ctx.beginPath();
+          ctx.arc(hw * 0.34, ty, tankR + 0.85, 0, Math.PI * 2);
+          ctx.fill();
+          const wg = ctx.createRadialGradient(hw * 0.34 - 1, ty - 1, 0.6, hw * 0.34, ty, tankR);
+          wg.addColorStop(0, '#7dd3fc');
+          wg.addColorStop(0.6, '#0ea5e9');
+          wg.addColorStop(1, '#0369a1');
+          ctx.fillStyle = wg;
+          ctx.beginPath();
+          ctx.arc(hw * 0.34, ty, tankR, 0, Math.PI * 2);
+          ctx.fill();
+          // Rotating clarifier bridge arm
+          const armAng = simTime * 0.45 + ty;
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.moveTo(hw * 0.34, ty);
+          ctx.lineTo(hw * 0.34 + Math.cos(armAng) * tankR * 0.92, ty + Math.sin(armAng) * tankR * 0.92);
+          ctx.stroke();
+        }
+        // Left: White-blue PDAM pump & filtration house
+        ctx.fillStyle = '#f8fafc';
+        this._roundRect(ctx, -hw + 2.4, -hd + 3.0, w * 0.40, d - 6.0, 0.9);
+        ctx.fill();
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(-hw + 2.4, -hd + 3.0, w * 0.40, 2.2);
+        ctx.fillStyle = '#0284c7';
+        ctx.font = '800 5.4px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('💧', -hw + 2.4 + w * 0.20, 0.8);
       }
       if (isLit) {
         ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 240, 180, 0.52)' : 'rgba(255, 240, 180, 0.25)';
@@ -2173,6 +2193,22 @@ export class GameRenderer {
         }
         const zx = z.center ? z.center.x : z.bounds.cx;
         const zy = z.center ? z.center.y : z.bounds.cy;
+        if (aura.mapWide) {
+          // Map-wide utility (PLN / PDAM): draw soft region-wide tint + pulsing beacon around station
+          ctx.save();
+          ctx.fillStyle = aura.fill;
+          ctx.fillRect(bounds.minX, bounds.minY, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
+          const pulseR = 34 + Math.sin(simTime * 2.4) * 5;
+          ctx.strokeStyle = aura.stroke;
+          ctx.lineWidth = Math.max(1.1, 1.8 * invScale);
+          ctx.setLineDash([5 * invScale, 4 * invScale]);
+          ctx.beginPath();
+          ctx.arc(zx, zy, pulseR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+          continue;
+        }
         if (zx + aura.radius < bounds.minX || zx - aura.radius > bounds.maxX || zy + aura.radius < bounds.minY || zy - aura.radius > bounds.maxY) {
           continue;
         }
@@ -8054,23 +8090,36 @@ export class GameRenderer {
           terrain
         );
 
-        // Live Service Coverage Radius Ring OR Industrial Pollution Radius Ring!
+        // Live Service Coverage Radius Ring OR Map-Wide Utility Beacon OR Industrial Pollution Radius Ring!
         if (snap.ok && isServiceType(snap.type) && snap.center) {
           const srv = SERVICE_TYPES[snap.type];
           ctx.save();
-          const grad = ctx.createRadialGradient(snap.center.x, snap.center.y, 6, snap.center.x, snap.center.y, srv.radius);
-          grad.addColorStop(0, srv.auraFill);
-          grad.addColorStop(0.75, srv.auraFill.replace('0.16', '0.07'));
-          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.beginPath();
-          ctx.arc(snap.center.x, snap.center.y, srv.radius, 0, Math.PI * 2);
-          ctx.fillStyle = grad;
-          ctx.fill();
-          ctx.strokeStyle = srv.auraEdge;
-          ctx.lineWidth = Math.max(1.1, 1.6 * invScale);
-          ctx.setLineDash([6 * invScale, 4 * invScale]);
-          ctx.stroke();
-          ctx.setLineDash([]);
+          if (srv.mapWide) {
+            const vb = camera.getVisibleBounds();
+            ctx.fillStyle = srv.auraFill;
+            ctx.fillRect(vb.minX, vb.minY, vb.maxX - vb.minX, vb.maxY - vb.minY);
+            ctx.strokeStyle = srv.auraEdge;
+            ctx.lineWidth = Math.max(1.2, 1.8 * invScale);
+            ctx.setLineDash([6 * invScale, 4 * invScale]);
+            ctx.beginPath();
+            ctx.arc(snap.center.x, snap.center.y, 38, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          } else {
+            const grad = ctx.createRadialGradient(snap.center.x, snap.center.y, 6, snap.center.x, snap.center.y, srv.radius);
+            grad.addColorStop(0, srv.auraFill);
+            grad.addColorStop(0.75, srv.auraFill.replace('0.16', '0.07'));
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.beginPath();
+            ctx.arc(snap.center.x, snap.center.y, srv.radius, 0, Math.PI * 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+            ctx.strokeStyle = srv.auraEdge;
+            ctx.lineWidth = Math.max(1.1, 1.6 * invScale);
+            ctx.setLineDash([6 * invScale, 4 * invScale]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
           ctx.restore();
         } else if (snap.ok && snap.type === 'industrial' && snap.center) {
           const pSpec = POLLUTION_BY_LEVEL[snap.levelKey] || POLLUTION_BY_LEVEL.medium;
@@ -8142,7 +8191,9 @@ export class GameRenderer {
           : snap.envWarning
             ? `⚠ ${snap.envWarning.toUpperCase()}`
             : srvPreview
-              ? `${srvPreview.name.toUpperCase()} · JANGKAUAN ${srvPreview.radius}M`
+              ? srvPreview.mapWide
+                ? `${srvPreview.name.toUpperCase()} · SELURUH PETA`
+                : `${srvPreview.name.toUpperCase()} · JANGKAUAN ${srvPreview.radius}M`
               : `${snap.spec.name.toUpperCase()} (${snap.spec.sizeLabel.toUpperCase()}) · ${snap.width}×${snap.depth}m`;
         drawPinLabel(
           snap.bounds.cx,

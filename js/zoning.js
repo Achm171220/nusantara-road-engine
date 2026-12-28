@@ -109,6 +109,28 @@ export const ZONE_TYPES = {
     popByLevel: [0, 0, 0, 0],
     jobsByLevel: [0, 6, 6, 6],
   },
+  pln: {
+    id: 'pln',
+    code: 'PLN',
+    name: 'Gardu Induk PLN',
+    fill: 'rgba(250, 204, 21, 0.18)',
+    stroke: '#ca8a04',
+    ground: '#e6e4d6',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 16, 16, 16],
+  },
+  pdam: {
+    id: 'pdam',
+    code: 'PDM',
+    name: 'Instalasi PDAM',
+    fill: 'rgba(14, 165, 233, 0.18)',
+    stroke: '#0284c7',
+    ground: '#dbe8ef',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 14, 14, 14],
+  },
 };
 
 export const SERVICE_TYPES = {
@@ -167,9 +189,33 @@ export const SERVICE_TYPES = {
     auraEdge: 'rgba(5, 150, 105, 0.54)',
     badgeIcon: '☪',
   },
+  pln: {
+    id: 'pln',
+    name: 'Gardu Induk PLN (Listrik)',
+    shortName: 'PLN',
+    radius: 0,
+    mapWide: true,
+    required: true,
+    color: '#ca8a04',
+    auraFill: 'rgba(250, 204, 21, 0.12)',
+    auraEdge: 'rgba(202, 138, 4, 0.62)',
+    badgeIcon: '⚡',
+  },
+  pdam: {
+    id: 'pdam',
+    name: 'Instalasi PDAM (Pengairan)',
+    shortName: 'PDAM',
+    radius: 0,
+    mapWide: true,
+    required: true,
+    color: '#0284c7',
+    auraFill: 'rgba(14, 165, 233, 0.12)',
+    auraEdge: 'rgba(2, 132, 199, 0.62)',
+    badgeIcon: '💧',
+  },
 };
 
-export const REQUIRED_SERVICE_KEYS = ['hospital', 'police', 'fire', 'school'];
+export const REQUIRED_SERVICE_KEYS = ['hospital', 'police', 'fire', 'school', 'pln', 'pdam'];
 
 export function isServiceType(type) {
   return Boolean(SERVICE_TYPES[type]);
@@ -255,6 +301,18 @@ export const BUILDING_SPECS = {
       width: 24, depth: 22, drivewayW: 5.2, pop: 0, jobs: 6, trafficWeight: 2, serviceRadius: 170,
     },
   },
+  pln: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Utilitas', name: 'Gardu Induk PLN (Listrik)',
+      width: 30, depth: 24, drivewayW: 5.8, pop: 0, jobs: 16, trafficWeight: 2, serviceRadius: 0, mapWide: true,
+    },
+  },
+  pdam: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Utilitas', name: 'Instalasi PDAM (Pengairan)',
+      width: 30, depth: 24, drivewayW: 5.8, pop: 0, jobs: 14, trafficWeight: 2, serviceRadius: 0, mapWide: true,
+    },
+  },
 };
 
 export function getBuildingSpec(type, levelKey = 'medium') {
@@ -280,6 +338,7 @@ export function getZoneAuraSpec(zone) {
       kind: 'service',
       serviceType: zone.type,
       radius: srv.radius,
+      mapWide: Boolean(srv.mapWide),
       stroke: srv.auraEdge,
       fill: srv.auraFill,
       color: srv.color,
@@ -2092,7 +2151,15 @@ export class ZoneManager {
         const srv = SERVICE_TYPES[z.type];
         const sx = z.center ? z.center.x : z.bounds.cx;
         const sy = z.center ? z.center.y : z.bounds.cy;
-        services.push({ zone: z, type: z.type, x: sx, y: sy, radius: srv.radius, active: z.hasRoadAccess !== false });
+        services.push({
+          zone: z,
+          type: z.type,
+          x: sx,
+          y: sy,
+          radius: srv.radius,
+          mapWide: Boolean(srv.mapWide),
+          active: z.hasRoadAccess !== false,
+        });
         z.servedCount = 0;
       }
     }
@@ -2122,7 +2189,7 @@ export class ZoneManager {
           z.statusIssues = ['Putus dari Jalan — Tidak Beroperasi!'];
         } else {
           z.happiness = 100;
-          z.statusIssues = [`Jangkauan ${srv.radius}m`];
+          z.statusIssues = [srv.mapWide ? 'Jangkauan Seluruh Peta' : `Jangkauan ${srv.radius}m`];
         }
         continue;
       }
@@ -2146,12 +2213,12 @@ export class ZoneManager {
         happy = 18;
         issues.push('Putus dari Jalan');
       } else if (z.type === 'residential') {
-        // TheoTown City Service Coverage Check (RS, Polisi, Damkar, Sekolah = wajib; Masjid = bonus!)
-        const cov = { hospital: false, police: false, fire: false, school: false, worship: false };
+        // TheoTown City Service Coverage Check (RS, Polisi, Damkar, Sekolah, PLN, PDAM = wajib; Masjid = bonus!)
+        const cov = { hospital: false, police: false, fire: false, school: false, worship: false, pln: false, pdam: false };
         for (let si = 0; si < services.length; si++) {
           const s = services[si];
           if (!s.active) continue;
-          if (dist(zx, zy, s.x, s.y) <= s.radius) {
+          if (s.mapWide || dist(zx, zy, s.x, s.y) <= s.radius) {
             cov[s.type] = true;
             s.zone.servedCount = (s.zone.servedCount || 0) + 1;
           }
@@ -2162,7 +2229,7 @@ export class ZoneManager {
         if (missing.length > 0) {
           z.protesting = true;
           protestingCount++;
-          happy -= missing.length * 13;
+          happy -= missing.length * 11;
           const missNames = missing.map((k) => SERVICE_TYPES[k].shortName).join(', ');
           issues.push(`Protes Warga! Butuh: ${missNames}`);
         } else {
