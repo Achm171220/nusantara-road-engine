@@ -807,9 +807,31 @@ export class GameRenderer {
     this._drawBuildPreview(ctx, roadGraph, uiState, camera, terrain, zoneManager);
   }
 
-  _syncRoadTerrainInteractions(terrain, roadGraph) {
+  _syncRoadTerrainInteractions(terrain, roadGraph, zoneManager = null) {
     const tKey = terrain.boundaryHash || `${terrain.regionName}_${terrain.size}`;
-    const key = `${tKey}_v${roadGraph.version}`;
+    let zSig = '0';
+    const bBoxes = [];
+    if (zoneManager && zoneManager.zones && zoneManager.zones.size > 0) {
+      let sum = 0;
+      for (const z of zoneManager.zones.values()) {
+        sum += (z.cx || 0) * 0.13 + (z.cy || 0) * 0.17 + (z.width || 20) + (z.depth || 20);
+        const hw = (z.width || 22) * 0.5 + 2.6;
+        const hd = (z.depth || 18) * 0.5 + 2.6;
+        const rad = Math.hypot(hw, hd);
+        const ang = z.angle || 0;
+        bBoxes.push({
+          cx: z.cx,
+          cy: z.cy,
+          hw,
+          hd,
+          rad,
+          cos: Math.cos(-ang),
+          sin: Math.sin(-ang),
+        });
+      }
+      zSig = `${zoneManager.zones.size}_${Math.round(sum)}`;
+    }
+    const key = `${tKey}_v${roadGraph.version}_z${zSig}`;
     if (this._interactionKey === key) return;
 
     const isSameTerrain = this._lastTerrainKey === tKey;
