@@ -29,11 +29,12 @@ let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
 const uiState = {
   tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'zone' | 'service' | 'upgrade' | 'delete' | 'pan'
+  roadSubTool: 'straight', // 'straight' | 'curve' | 'slip'
   zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'nature' | 'erase'
   natureBrush: 'tree_shade', // 'tree_shade' | 'tree_pine' | 'tree_palm' | 'flower' | 'bush' | 'rock' | 'bench' | 'lamp'
   serviceBrush: 'hospital', // 'hospital' | 'police' | 'fire' | 'school' | 'worship' | 'sports_small' | 'sports_large' | 'pln' | 'pdam' | 'erase'
   zoneShape: 'rect', // 'rect' | 'polygon'
-  zoneDensity: 'medium', // 'low' | 'medium' | 'high'
+  zoneDensity: 'low', // 'low' (Kecil default) | 'medium' | 'high'
   zoneDragStart: null,
   zonePolyPoints: [],
   selectedZoneId: null,
@@ -1948,9 +1949,19 @@ function initGameUI() {
   document.getElementById('btn-zoom-fit').addEventListener('click', () => {
     camera.fitWorld(false);
   });
+  document.querySelectorAll('.road-mode-btn[data-roadmode]').forEach((btn) => {
+    btn.addEventListener('click', () => setTool(btn.dataset.roadmode));
+  });
 }
 
 function setTool(tool) {
+  if (tool === 'road') {
+    tool = uiState.roadSubTool || 'straight';
+  }
+  const isRoadMode = tool === 'straight' || tool === 'curve' || tool === 'slip';
+  if (isRoadMode) {
+    uiState.roadSubTool = tool;
+  }
   uiState.tool = tool;
   uiState.buildStart = null;
   uiState.buildStartNode = null;
@@ -1974,7 +1985,17 @@ function setTool(tool) {
   lastPinchDist = null;
   lastPinchCenter = null;
   if (tool !== 'select') clearSelection();
-  document.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+  document.querySelectorAll('.tool-btn[data-tool]').forEach((b) => {
+    const t = b.dataset.tool;
+    b.classList.toggle('active', t === 'road' ? isRoadMode : t === tool);
+  });
+  document.querySelectorAll('.road-mode-btn[data-roadmode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.roadmode === tool);
+  });
+  const dockSubBar = document.getElementById('dock-sub-bar');
+  if (dockSubBar) {
+    dockSubBar.classList.toggle('hidden', !isRoadMode);
+  }
   if (el.zoneBrushStrip && el.roadTypeStrip) {
     const isZone = tool === 'zone';
     const isService = tool === 'service';

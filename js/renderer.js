@@ -8551,6 +8551,32 @@ export class GameRenderer {
         return;
       }
 
+      // Live Free-Placement RTH Nature Prop Preview (trees, flowers, bushes, rocks, benches, lamps)
+      if (tool === 'zone' && uiState.zoneBrush === 'nature') {
+        const nKind = uiState.natureBrush || 'tree_shade';
+        const labels = {
+          tree_shade: '🌳 POHON RINDANG',
+          tree_pine: '🌲 CEMARA',
+          tree_palm: '🌴 PALEM',
+          flower: '🌸 TAMAN BUNGA',
+          bush: '🌿 SEMAK',
+          rock: '🪨 BATU TAMAN',
+          bench: '🪑 BANGKU',
+          lamp: '💡 LAMPU TAMAN',
+        };
+        const r = nKind.startsWith('tree') ? 4.4 : 3.0;
+        ctx.beginPath();
+        ctx.arc(pointerWorld.x, pointerWorld.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.34)';
+        ctx.fill();
+        ctx.strokeStyle = '#16a34a';
+        ctx.lineWidth = Math.max(1.2, 1.8 * invScale);
+        ctx.stroke();
+        drawPinLabel(pointerWorld.x, pointerWorld.y - r - 6 * invScale, labels[nKind] || '🌿 RTH', '#15803d');
+        ctx.restore();
+        return;
+      }
+
       // Live Sudirman / TransJabodetabek Roadside Bus Stop Preview
       if (uiState.zoneBrush === 'busstop' && zoneManager) {
         const snap = zoneManager.computeBusStopPlacement(pointerWorld.x, pointerWorld.y, roadGraph, terrain);

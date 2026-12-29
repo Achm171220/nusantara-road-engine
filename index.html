@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229m" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20261229m" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229n" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20261229n" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261229m" />
+  <link rel="stylesheet" href="css/styles.css?v=20261229n" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -507,12 +507,17 @@
 
   <!-- Clean, Fresh & Responsive Floating Bottom Construction Dock -->
   <nav id="tool-dock" class="tool-dock hidden" aria-label="Peralatan pembangunan jalan">
-    <!-- Contextual Quick Controls Bar (Finish Road, Elevation, Parallel Road, Lane/Properties Drawer) -->
-    <div class="dock-sub-bar" aria-label="Pengaturan cepat pembangunan">
+    <!-- Contextual Road Controls Bar (ONLY shown inside Jalan: Lurus/Lengkung/Slip + Elevasi + Paralel + Lajur) -->
+    <div id="dock-sub-bar" class="dock-sub-bar" aria-label="Pengaturan cepat jalan">
       <button id="btn-finish-road" class="sub-pill-btn finish-road-btn hidden" type="button" title="Selesai / Putus Sambungan Jalan (Klik Kanan / Esc)">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg>
         <span>Selesai</span>
       </button>
+      <div class="road-mode-pill" role="group" aria-label="Bentuk jalan">
+        <button type="button" class="road-mode-btn active" data-roadmode="straight" title="Jalan Lurus (1)">Lurus</button>
+        <button type="button" class="road-mode-btn" data-roadmode="curve" title="Jalan Lengkung (2)">Lengkung</button>
+        <button type="button" class="road-mode-btn" data-roadmode="slip" title="Slip Road / Bypass (4)">Slip</button>
+      </div>
       <div class="elev-quick-pill" title="Elevasi Jalan: PgUp / PgDn atau [ / ] (-2 s/d +2)">
         <button id="btn-elev-down" class="elev-step-btn" type="button" aria-label="Turunkan elevasi">−</button>
         <span id="dock-elev-badge" class="elev-val">0m</span>
@@ -528,34 +533,26 @@
       </button>
     </div>
 
-    <!-- Main Fresh Glassmorphic Tool Card -->
+    <!-- Main Fresh Glassmorphic Tool Card (Simplified 6 Core Tools) -->
     <div class="dock-main-card">
       <div class="tool-row" id="mode-tools">
         <button class="tool-btn" data-tool="select" title="Pilih & Edit (V)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3l5.5 13.5 2.2-5 5-2.2L4 3z"/></svg>
           <span class="tool-txt">Edit</span>
         </button>
-        <button class="tool-btn active" data-tool="straight" title="Jalan Lurus (1)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 16L16 4"/><circle cx="4" cy="16" r="1.8" fill="currentColor"/><circle cx="16" cy="4" r="1.8" fill="currentColor"/></svg>
-          <span class="tool-txt">Lurus</span>
-        </button>
-        <button class="tool-btn" data-tool="curve" title="Jalan Lengkung Bezier (2)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3.5 15.5Q4 4.5 16.5 4.5"/><circle cx="3.5" cy="15.5" r="1.6" fill="currentColor"/><circle cx="16.5" cy="4.5" r="1.6" fill="currentColor"/></svg>
-          <span class="tool-txt">Lengkung</span>
-        </button>
-        <button class="tool-btn" data-tool="slip" title="Slip Road / Jalur Bypass Sudut Simpang ala Trafficity (4)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V3M3 10h14" opacity="0.35"/><path d="M4 15.5Q5.5 10 15 10"/><path d="M12.5 7.5L15.5 10l-3 2.5"/></svg>
-          <span class="tool-txt">Slip</span>
+        <button class="tool-btn active" data-tool="road" title="Bangun Jalan: Lurus, Lengkung, Slip, Elevasi, Paralel & Lajur (1/2/4)">
+          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 17L8.5 3M15 17L11.5 3"/><path d="M10 6v2M10 11v2M10 15.5v1.5" stroke-width="1.6"/></svg>
+          <span class="tool-txt">Jalan</span>
         </button>
         <button class="tool-btn" data-tool="roundabout" title="Bundaran (3)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3" stroke-linecap="round"/></svg>
           <span class="tool-txt">Bundaran</span>
         </button>
-        <button class="tool-btn" data-tool="zone" title="Bangunan Kota (3 Level) & Taman Kustom (Z)">
+        <button class="tool-btn" data-tool="zone" title="Bangunan Kota (3 Level), Taman & RTH (Z)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 17V8l5-4 5 4v9"/><path d="M13 17v-6h4v6"/><path d="M6.5 17v-3h3v3"/></svg>
           <span class="tool-txt">Bangunan</span>
         </button>
-        <button class="tool-btn" data-tool="service" title="Layanan Kota: Rumah Sakit, Polisi, Damkar, Sekolah, Masjid (L)">
+        <button class="tool-btn" data-tool="service" title="Layanan Kota: RS, Polisi, Damkar, Sekolah, Masjid, Olahraga, PLN & PDAM (L)">
           <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l6 2.5v4.8c0 3.5-2.6 6.1-6 7.2-3.4-1.1-6-3.7-6-7.2V5.5L10 3z"/><path d="M10 7.2v5.2M7.4 9.8h5.2"/></svg>
           <span class="tool-txt">Layanan</span>
         </button>
@@ -581,8 +578,8 @@
         <button type="button" class="road-chip zone-chip" data-zone="polantas" title="Pos Polisi Lalu Lintas (Tertibkan Angkot & Optimalkan Lampu)"><i class="zdot zdot-pol"></i>Polantas</button>
         <button type="button" class="road-chip zone-chip" data-zone="erase"><i class="zdot zdot-x"></i>Hapus</button>
         <span class="zone-strip-sep" id="zone-sep-level" aria-hidden="true"></span>
-        <button type="button" class="road-chip zone-density-chip" data-zdensity="low" title="Level 1 — Bangunan Kecil">Kecil</button>
-        <button type="button" class="road-chip zone-density-chip active" data-zdensity="medium" title="Level 2 — Kompleks Sedang">Sedang</button>
+        <button type="button" class="road-chip zone-density-chip active" data-zdensity="low" title="Level 1 — Bangunan Kecil">Kecil</button>
+        <button type="button" class="road-chip zone-density-chip" data-zdensity="medium" title="Level 2 — Kompleks Sedang">Sedang</button>
         <button type="button" class="road-chip zone-density-chip" data-zdensity="high" title="Level 3 — Kompleks Besar">Besar</button>
         <span class="zone-strip-sep hidden" id="zone-sep-nature" aria-hidden="true"></span>
         <button type="button" class="road-chip nature-kind-chip active hidden" data-nature="tree_shade" title="Pohon Rindang">🌳 Pohon</button>
@@ -992,6 +989,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261229m"></script>
+  <script type="module" src="js/main.js?v=20261229n"></script>
 </body>
 </html>
