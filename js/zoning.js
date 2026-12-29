@@ -335,6 +335,129 @@ export function getBuildingSpec(type, levelKey = 'medium') {
   return cat[levelKey] || cat.medium;
 }
 
+/**
+ * Compute world-space vehicle access spec (entry gate, parking/loading slots, exit point, capacity)
+ * for road-connected residential, commercial, and industrial buildings.
+ * Local -Y faces the road; +Y points into the lot.
+ */
+export function getLotAccessSpec(zone) {
+  if (!zone || zone.kind !== 'building' || !zone.hasRoadAccess || !zone.center || !zone.roadSegId) return null;
+  const type = zone.type;
+  if (type !== 'residential' && type !== 'commercial' && type !== 'industrial') return null;
+
+  const w = zone.width || 18;
+  const d = zone.depth || 16;
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const lvl = zone.level || (zone.density === 'low' ? 1 : zone.density === 'high' ? 3 : 2);
+  const cx = zone.center.x;
+  const cy = zone.center.y;
+  const ang = zone.angle || 0;
+  const ca = Math.cos(ang);
+  const sa = Math.sin(ang);
+  const toWorld = (lx, ly) => ({
+    x: cx + lx * ca - ly * sa,
+    y: cy + lx * sa + ly * ca,
+  });
+
+  if (type === 'residential') {
+    const localSlots =
+      lvl <= 1
+        ? [{ x: 0, y: -hd + 3.2 }]
+        : lvl === 2
+          ? [
+              { x: -8.2, y: -hd + 3.4 },
+              { x: 4.2, y: -hd + 3.4 },
+            ]
+          : [
+              { x: -3.2, y: -hd + 4.4 },
+              { x: 0, y: -hd + 2.8 },
+              { x: 3.2, y: -hd + 4.4 },
+            ];
+    return {
+      zone,
+      type,
+      allowHeavy: false,
+      disappearOnEnter: true,
+      capacity: localSlots.length,
+      entryPt: toWorld(0, -hd + 0.6),
+      exitPt: toWorld(0, -hd + 0.6),
+      parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),
+    };
+  }
+
+  if (type === 'commercial') {
+    const localSlots =
+      lvl <= 1
+        ? [
+            { x: -4.5, y: -hd + 3.0 },
+            { x: 0, y: -hd + 3.0 },
+            { x: 4.5, y: -hd + 3.0 },
+          ]
+        : lvl === 2
+          ? [
+              { x: -9.5, y: -hd + 3.8 },
+              { x: -4.8, y: -hd + 3.8 },
+              { x: 0, y: -hd + 3.8 },
+              { x: 4.8, y: -hd + 3.8 },
+              { x: 9.5, y: -hd + 3.8 },
+            ]
+          : [
+              { x: -16.5, y: -hd + 3.2 },
+              { x: -12.0, y: -hd + 3.2 },
+              { x: -8.0, y: -hd + 3.2 },
+              { x: 8.0, y: -hd + 3.2 },
+              { x: 12.0, y: -hd + 3.2 },
+              { x: 16.5, y: -hd + 3.2 },
+              { x: -14.0, y: -hd + 8.0 },
+              { x: 14.0, y: -hd + 8.0 },
+            ];
+    return {
+      zone,
+      type,
+      allowHeavy: true,
+      disappearOnEnter: false,
+      capacity: localSlots.length,
+      entryPt: toWorld(lvl >= 3 ? -hw * 0.45 : -hw * 0.25, -hd + 0.8),
+      exitPt: toWorld(lvl >= 3 ? hw * 0.45 : hw * 0.25, -hd + 0.8),
+      parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),
+    };
+  }
+
+  // industrial
+  const localSlots =
+    lvl <= 1
+      ? [
+          { x: -3.2, y: -hd + 2.8 },
+          { x: 2.2, y: -hd + 2.8 },
+        ]
+      : lvl === 2
+        ? [
+            { x: -10.0, y: -hd + 3.6 },
+            { x: -4.2, y: -hd + 3.6 },
+            { x: 1.6, y: -hd + 3.6 },
+            { x: 7.4, y: -hd + 3.6 },
+          ]
+        : [
+            { x: -17.0, y: -hd + 4.0 },
+            { x: -10.5, y: -hd + 4.0 },
+            { x: -3.0, y: -hd + 4.0 },
+            { x: 4.5, y: -hd + 4.0 },
+            { x: 11.5, y: -hd + 4.0 },
+            { x: 18.0, y: -hd + 4.0 },
+          ];
+  return {
+    zone,
+    type,
+    allowHeavy: true,
+    disappearOnEnter: false,
+    capacity: localSlots.length,
+    entryPt: toWorld(-hw * 0.35, -hd + 0.8),
+    exitPt: toWorld(hw * 0.35, -hd + 0.8),
+    parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),
+  };
+}
+
 // TheoTown / SimCity-style Environmental Rules:
 // - Industrial emits pollution proportional to size (must be kept away from Residential!)
 // - Parks radiate green air-cleansing & land-value boost (reduces pollution & boosts happiness!)

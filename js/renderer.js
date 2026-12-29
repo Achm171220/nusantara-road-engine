@@ -7945,7 +7945,9 @@ export class GameRenderer {
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
       let vLayer;
-      if (v.lane && v.lane.isElevatedRamp) {
+      if (v.lotState) {
+        vLayer = 0;
+      } else if (v.lane && v.lane.isElevatedRamp) {
         const sRL = v.lane.startRenderLayer ?? Math.round(v.lane.startElev ?? 0);
         const eRL = v.lane.endRenderLayer ?? Math.round(v.lane.endElev ?? 0);
         const sFrac = v.lane.lut && v.lane.lut.length > 0.1 ? Math.max(0, Math.min(1, v.s / v.lane.lut.length)) : 0;
@@ -7963,8 +7965,12 @@ export class GameRenderer {
       // In Normal Mode (buried underpass), hide vehicles once they pass beneath the concrete tunnel portal (-0.42)!
       if (surfaceRampOnly && (v.elevation ?? -1) < -0.42) continue;
 
+      const vAlpha = v.alpha !== undefined ? v.alpha : 1;
+      if (vAlpha <= 0.02) continue;
+
       const { length, width } = v.spec;
       ctx.save();
+      if (vAlpha < 0.999) ctx.globalAlpha = vAlpha;
       ctx.translate(v.x, v.y);
       ctx.rotate(v.angle);
 

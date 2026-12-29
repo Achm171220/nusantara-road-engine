@@ -4,8 +4,9 @@
 // and STRICT open-endpoint spawn/despawn rules.
 
 import { VEHICLE_TYPES } from './constants.js';
-import { sampleLUT, buildCurveLUT, angleDiff, clamp, lerp, SpatialHashGrid, quadPoint, quadTangent, dist } from './geometry.js';
+import { sampleLUT, buildCurveLUT, cubicPoint, angleDiff, clamp, lerp, SpatialHashGrid, quadPoint, quadTangent, dist } from './geometry.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
+import { getLotAccessSpec } from './zoning.js';
 
 const MAX_VEHICLES_CAP = 180;
 
@@ -23,6 +24,9 @@ export class TrafficSimulation {
     this.time = 0;
     this.simSpeed = 1; // 0 = paused, 1, 2, 4
     this.spatialGrid = new SpatialHashGrid(28);
+    // Smooth vehicle entry/parking/exit tracking for residential, commercial & industrial buildings
+    this._lotOccupancy = new Map(); // zoneId -> Map(slotIdx -> vehicleId)
+    this._lotSpawnTimer = 0;
 
     // Fase C: Real OSM Railway Tracks, Periodic KRL Commuter Line Trains & Auto Level Crossings
     this.railTracks = []; // { id, name, lut, nextTrainTimer, nextDir }
@@ -250,19 +254,80 @@ export class TrafficSimulation {
       laneChangeCooldown: 0,
       waitTime: 0,
       dead: false,
+      alpha: 1,
+      lotState: null, // null | 'entering' | 'dwelling' | 'exiting'
+      lotLut: null,
+      lotS: 0,
+      lotZoneId: null,
+      lotSlotIdx: -1,
+      lotDisappear: false,
+      lotDwellTimer: 0,
+      lotExitLaneId: null,
+      lotExitS: 0,
+      lotCooldown: 0,
     };
   }
 
   _releaseVehicle(v) {
+    this._releaseLotSlot(v);
     v.lane = null;
     v.nextConnector = null;
     v.dead = false;
+    v.alpha = 1;
+    v.lotState = null;
+    v.lotLut = null;
+    v.lotS = 0;
+    v.lotZoneId = null;
+    v.lotSlotIdx = -1;
+    v.lotDisappear = false;
+    v.lotDwellTimer = 0;
+    v.lotExitLaneId = null;
+    v.lotExitS = 0;
+    v.lotCooldown = 0;
     this.pool.push(v);
+  }
+
+  _releaseLotSlot(v) {
+    if (!v || !v.lotZoneId) return;
+    const occ = this._lotOccupancy.get(v.lotZoneId);
+    if (occ && v.lotSlotIdx >= 0 && occ.get(v.lotSlotIdx) === v.id) {
+      occ.delete(v.lotSlotIdx);
+      if (occ.size === 0) this._lotOccupancy.delete(v.lotZoneId);
+    }
+    v.lotZoneId = null;
+    v.lotSlotIdx = -1;
+  }
+
+  _findFreeLotSlot(zoneId, capacity) {
+    const occ = this._lotOccupancy.get(zoneId);
+    for (let i = 0; i < capacity; i++) {
+      if (!occ || !occ.has(i)) return i;
+    }
+    return -1;
+  }
+
+  _occupyLotSlot(zoneId, slotIdx, vehicleId) {
+    let occ = this._lotOccupancy.get(zoneId);
+    if (!occ) {
+      occ = new Map();
+      this._lotOccupancy.set(zoneId, occ);
+    }
+    occ.set(slotIdx, vehicleId);
+  }
+
+  _buildBezierLUT(p0, p1, p2, p3, steps = 16) {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      pts.push(cubicPoint(p0, p1, p2, p3, i / steps));
+    }
+    return buildCurveLUT(pts);
   }
 
   reset() {
     for (const v of this.vehicles) this._releaseVehicle(v);
     this.vehicles = [];
+    this._lotOccupancy.clear();
+    this._lotSpawnTimer = 0;
     this.spawnTimer = 0;
     this.congestionBySeg.clear();
     this.spatialGrid.clear();
@@ -528,6 +593,15 @@ export class TrafficSimulation {
       }
     }
 
+    // Periodically spawn motorcycles/ojol/cars smoothly out of residential homes!
+    if (this.zoneManager && this.zoneManager.zones && this.zoneManager.zones.size > 0) {
+      this._lotSpawnTimer += dt;
+      if (this._lotSpawnTimer >= 3.2) {
+        this._lotSpawnTimer = 0;
+        this._trySpawnFromHouse();
+      }
+    }
+
     // Build per-lane sorted occupancy list & live junction demand for smart traffic lights
     const laneMap = new Map();
     const demandByNode = new Map();
@@ -535,6 +609,8 @@ export class TrafficSimulation {
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!v.lane) continue;
+      // Vehicles inside lots (entering/dwelling/exiting) do NOT block road lanes behind them!
+      if (v.lotState) continue;
       let arr = laneMap.get(v.lane.id);
       if (!arr) {
         arr = [];
@@ -603,12 +679,16 @@ export class TrafficSimulation {
     const emergencyVehicles = [];
     for (let i = 0; i < this.vehicles.length; i++) {
       const ev = this.vehicles[i];
-      if (ev.spec && ev.spec.emergency && ev.lane) emergencyVehicles.push(ev);
+      if (ev.spec && ev.spec.emergency && ev.lane && !ev.lotState) emergencyVehicles.push(ev);
     }
 
     // Update each vehicle
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
+      if (v.lotState) {
+        this._stepLotVehicle(v, dt, laneMap);
+        continue;
+      }
       const lane = v.lane;
       if (!lane) {
         v.dead = true;
@@ -618,6 +698,11 @@ export class TrafficSimulation {
       const spec = v.spec;
       const isEmergency = Boolean(spec.emergency);
       const pose = sampleLUT(lane.lut, v.s);
+
+      if (v.lotCooldown > 0) v.lotCooldown -= dt;
+      if (!isEmergency && v.lotCooldown <= 0 && this._tryEnterNearbyLot(v, lane, pose)) {
+        continue;
+      }
 
       // Lookahead curvature anticipation (real drivers ease speed BEFORE entering a curve or roundabout)
       const lookDist = Math.max(10, Math.min(22, v.speed * 1.15));
@@ -1540,6 +1625,292 @@ export class TrafficSimulation {
     this.stats.count = count;
     this.stats.avgSpeedKmh = count > 0 ? Math.round((sumSpeed / count) * 3.6) : 0;
     this.stats.congestionPct = count > 0 ? Math.round((congestedCount / count) * 100) : 0;
+  }
+
+  _trySpawnFromHouse() {
+    if (!this.zoneManager || !this.zoneManager.zones || this.vehicles.length >= MAX_VEHICLES_CAP) return false;
+    const homes = [];
+    for (const z of this.zoneManager.zones.values()) {
+      if (z.kind === 'building' && z.type === 'residential' && z.hasRoadAccess && z.roadSegId) {
+        homes.push(z);
+      }
+    }
+    if (homes.length === 0) return false;
+
+    const home = homes[Math.floor(Math.random() * homes.length)];
+    const access = getLotAccessSpec(home);
+    if (!access || access.parkSlots.length === 0) return false;
+
+    const group = this.laneGraph.segmentLanes.get(home.roadSegId);
+    if (!group) return false;
+    const candidateLanes = [...(group.fwd || []), ...(group.rev || [])].filter(
+      (l) => l && !l.isConnector && !l.isSlipRoad && !l.isRoundabout && Math.abs(l.elevation || 0) < 0.3 && l.lut.length >= 16
+    );
+    if (candidateLanes.length === 0) return false;
+
+    // Pick the outermost lane on the same side as the house so the vehicle exits cleanly on the left kerb
+    let bestLane = null;
+    let bestScore = Infinity;
+    for (const l of candidateLanes) {
+      const s0 = this._projectPointOntoLUT(l.lut, access.exitPt.x, access.exitPt.y);
+      const p = sampleLUT(l.lut, s0);
+      const d = dist(p.x, p.y, access.exitPt.x, access.exitPt.y);
+      if (d < bestScore) {
+        bestScore = d;
+        bestLane = l;
+      }
+    }
+    if (!bestLane || bestScore > 26) return false;
+
+    const exitRoadS = this._projectPointOntoLUT(bestLane.lut, access.exitPt.x, access.exitPt.y);
+    const mergeS = Math.min(bestLane.lut.length - 3, exitRoadS + 10);
+    if (mergeS <= 2) return false;
+
+    // Safe gap check on target lane before emerging from house
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const o = this.vehicles[i];
+      if (!o.lotState && o.lane === bestLane && Math.abs(o.s - exitRoadS) < 12) return false;
+    }
+
+    const lightPool = ['motorcycle', 'motorcycle', 'ojol', 'car', 'car'];
+    const typeId = lightPool[Math.floor(Math.random() * lightPool.length)];
+    const spec = VEHICLE_TYPES[typeId];
+    const startPt = access.parkSlots[Math.floor(Math.random() * access.parkSlots.length)];
+    const endPose = sampleLUT(bestLane.lut, mergeS);
+    const outAng = Math.atan2(access.exitPt.y - startPt.y, access.exitPt.x - startPt.x);
+    const chord = dist(startPt.x, startPt.y, endPose.x, endPose.y);
+    const h = Math.max(2.5, Math.min(7.5, chord * 0.42));
+
+    const lut = this._buildBezierLUT(
+      startPt,
+      { x: startPt.x + Math.cos(outAng) * h, y: startPt.y + Math.sin(outAng) * h },
+      { x: endPose.x - Math.cos(endPose.angle) * h, y: endPose.y - Math.sin(endPose.angle) * h },
+      { x: endPose.x, y: endPose.y },
+      16
+    );
+    if (lut.length < 1.5) return false;
+
+    const v = this._acquireVehicle();
+    v.id = this.nextVehicleId++;
+    v.type = typeId;
+    v.spec = spec;
+    v.color = spec.colors[Math.floor(Math.random() * spec.colors.length)];
+    v.lane = bestLane;
+    v.s = mergeS;
+    this._assignODRoute(v, bestLane);
+    v.nextConnector = this._pickNextConnector(bestLane, 0, v);
+    v.desiredCruiseFactor = 0.88 + Math.random() * 0.2;
+    v.speed = 3.2;
+    v.x = startPt.x;
+    v.y = startPt.y;
+    v.prevX = startPt.x;
+    v.prevY = startPt.y;
+    v.angle = outAng;
+    v.elevation = 0;
+    v.alpha = 0; // fade-in smoothly as vehicle emerges from home!
+    v.lotState = 'exiting';
+    v.lotLut = lut;
+    v.lotS = 0;
+    v.lotDisappear = true; // flag for fade-in curve
+    v.lotExitLaneId = bestLane.id;
+    v.lotExitS = mergeS;
+    v.lotCooldown = 9;
+    this.vehicles.push(v);
+    return true;
+  }
+
+  _tryEnterNearbyLot(v, lane, pose) {
+    if (!this.zoneManager || !this.zoneManager.zones || this.zoneManager.zones.size === 0) return false;
+    if (!lane || lane.isConnector || lane.isSlipRoad || lane.isRoundabout) return false;
+    if (Math.abs(lane.elevation || 0) >= 0.3) return false;
+    if (v.laneChangeProgress < 0.99 || v.inContraflow) return false;
+    if (lane.lut.length - v.s < 8) return false;
+    // Only check from outermost kerbside lane (lanePos === 0 on left-hand drive) so turning never crosses other lanes
+    if (lane.lanePos !== undefined && lane.lanePos !== 0) return false;
+
+    const fx = Math.cos(pose.angle);
+    const fy = Math.sin(pose.angle);
+    // Left-hand side normal in screen coords (Y down): left = (fy, -fx)
+    const lx = fy;
+    const ly = -fx;
+
+    for (const z of this.zoneManager.zones.values()) {
+      if (z.kind !== 'building' || z.roadSegId !== lane.segId || !z.hasRoadAccess) continue;
+      const access = getLotAccessSpec(z);
+      if (!access) continue;
+      if (v.spec.heavy && !access.allowHeavy) continue;
+      if (access.type === 'residential' && v.type !== 'motorcycle' && v.type !== 'ojol' && v.type !== 'car') continue;
+
+      const dx = access.entryPt.x - pose.x;
+      const dy = access.entryPt.y - pose.y;
+      const forward = dx * fx + dy * fy;
+      if (forward < 3.5 || forward > 17.5) continue;
+      const leftDist = dx * lx + dy * ly;
+      if (leftDist < 1.0 || leftDist > 22) continue;
+
+      // Natural entry probability per building type
+      const chance = access.type === 'residential' ? 0.28 : access.type === 'commercial' ? 0.36 : 0.42;
+      if (Math.random() > chance) {
+        v.lotCooldown = 3.5;
+        return false;
+      }
+
+      const slotIdx = this._findFreeLotSlot(z.id, access.capacity);
+      if (slotIdx < 0) continue;
+
+      const parkPt = access.parkSlots[slotIdx];
+      const inAng = Math.atan2(parkPt.y - access.entryPt.y, parkPt.x - access.entryPt.x);
+      const chord = dist(pose.x, pose.y, parkPt.x, parkPt.y);
+      const h = Math.max(2.5, Math.min(8.5, chord * 0.42));
+
+      const lut = this._buildBezierLUT(
+        { x: pose.x, y: pose.y },
+        { x: pose.x + fx * h, y: pose.y + fy * h },
+        { x: parkPt.x - Math.cos(inAng) * h * 0.85, y: parkPt.y - Math.sin(inAng) * h * 0.85 },
+        parkPt,
+        16
+      );
+      if (lut.length < 1.5) continue;
+
+      this._occupyLotSlot(z.id, slotIdx, v.id);
+      v.lotState = 'entering';
+      v.lotLut = lut;
+      v.lotS = 0;
+      v.lotZoneId = z.id;
+      v.lotSlotIdx = slotIdx;
+      v.lotDisappear = access.disappearOnEnter;
+      v.lotDwellTimer =
+        access.type === 'commercial' ? 3.5 + Math.random() * 5.0 : 5.0 + Math.random() * 7.0;
+      v.lotExitLaneId = lane.id;
+      v.lotExitS = this._projectPointOntoLUT(lane.lut, access.exitPt.x, access.exitPt.y);
+      v.signal = 'left';
+      v.braking = true;
+      v.alpha = 1;
+      return true;
+    }
+    return false;
+  }
+
+  _stepLotVehicle(v, dt, laneMap) {
+    v.prevX = v.x;
+    v.prevY = v.y;
+
+    if (v.lotState === 'entering') {
+      const lut = v.lotLut;
+      if (!lut || lut.length < 0.5) {
+        v.dead = true;
+        return;
+      }
+      const frac = clamp(v.lotS / lut.length, 0, 1);
+      const spd = lerp(Math.max(3.6, v.speed * 0.82), 2.4, frac);
+      v.speed = clamp(spd, 2.0, 6.2);
+      v.lotS = Math.min(lut.length, v.lotS + v.speed * dt);
+      const p = sampleLUT(lut, v.lotS);
+      v.x = p.x;
+      v.y = p.y;
+      v.angle = p.angle;
+      v.elevation = 0;
+      v.braking = frac > 0.55;
+      if (v.lotDisappear) {
+        // Residential: fade smoothly into garage/carport then disappear!
+        v.alpha = frac > 0.55 ? clamp(1 - (frac - 0.55) / 0.45, 0, 1) : 1;
+      }
+      if (v.lotS >= lut.length - 0.05) {
+        if (v.lotDisappear) {
+          v.dead = true;
+          this._releaseLotSlot(v);
+        } else {
+          // Commercial / Industrial: stay visibly parked inside lot
+          v.lotState = 'dwelling';
+          v.speed = 0;
+          v.braking = false;
+          v.signal = 'none';
+          v.alpha = 1;
+        }
+      }
+      return;
+    }
+
+    if (v.lotState === 'dwelling') {
+      v.speed = 0;
+      v.lotDwellTimer -= dt;
+      if (v.lotDwellTimer > 0) return;
+
+      const lane = this.laneGraph.lanes.get(v.lotExitLaneId);
+      const zone = this.zoneManager && v.lotZoneId ? this.zoneManager.zones.get(v.lotZoneId) : null;
+      if (!lane || !zone) {
+        v.dead = true;
+        this._releaseLotSlot(v);
+        return;
+      }
+      const access = getLotAccessSpec(zone);
+      if (!access) {
+        v.dead = true;
+        this._releaseLotSlot(v);
+        return;
+      }
+
+      const mergeS = Math.min(lane.lut.length - 2.5, Math.max(2, v.lotExitS + 9.5));
+      if (!this._isLaneSafeForMerge(lane, mergeS, v.spec.length + 7.5, laneMap)) {
+        // Wait smoothly for a safe gap on the main road
+        v.lotDwellTimer = 0.35;
+        return;
+      }
+
+      const endPose = sampleLUT(lane.lut, mergeS);
+      const outAng = Math.atan2(access.exitPt.y - v.y, access.exitPt.x - v.x);
+      const chord = dist(v.x, v.y, endPose.x, endPose.y);
+      const h = Math.max(2.5, Math.min(8.0, chord * 0.44));
+      const lut = this._buildBezierLUT(
+        { x: v.x, y: v.y },
+        { x: v.x + Math.cos(outAng) * h, y: v.y + Math.sin(outAng) * h },
+        { x: endPose.x - Math.cos(endPose.angle) * h, y: endPose.y - Math.sin(endPose.angle) * h },
+        { x: endPose.x, y: endPose.y },
+        16
+      );
+      this._releaseLotSlot(v);
+      v.lane = lane;
+      v.lotState = 'exiting';
+      v.lotLut = lut;
+      v.lotS = 0;
+      v.lotDisappear = false;
+      v.lotExitS = mergeS;
+      v.signal = 'right';
+      return;
+    }
+
+    if (v.lotState === 'exiting') {
+      const lut = v.lotLut;
+      const lane = this.laneGraph.lanes.get(v.lotExitLaneId) || v.lane;
+      if (!lut || lut.length < 0.5 || !lane) {
+        v.dead = true;
+        return;
+      }
+      const frac = clamp(v.lotS / lut.length, 0, 1);
+      v.speed = lerp(2.6, Math.min(lane.speedLimitMS || 8, v.spec.maxSpeed * 0.72), frac);
+      v.lotS = Math.min(lut.length, v.lotS + v.speed * dt);
+      const p = sampleLUT(lut, v.lotS);
+      v.x = p.x;
+      v.y = p.y;
+      v.angle = p.angle;
+      v.elevation = 0;
+      v.braking = false;
+      if (v.lotDisappear) {
+        v.alpha = clamp(frac / 0.45, 0, 1); // fade-in smoothly exiting home!
+      }
+      if (v.lotS >= lut.length - 0.05) {
+        v.alpha = 1;
+        v.lotState = null;
+        v.lotLut = null;
+        v.lotS = 0;
+        v.lotDisappear = false;
+        v.lane = lane;
+        v.s = clamp(v.lotExitS, 0.5, Math.max(0.5, lane.lut.length - 0.5));
+        v.nextConnector = this._pickNextConnector(lane, v.s, v);
+        v.signal = 'none';
+        v.lotCooldown = 10.0;
+      }
+    }
   }
 
   _projectPointOntoLUT(lut, px, py) {
