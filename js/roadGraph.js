@@ -1621,7 +1621,7 @@ export class RoadGraph {
     if (!node || node.signalMode === 'manual') return false;
     const segs = this.getNodeSegments(node.id);
     if (segs.length === 0) return false;
-    return segs.every((s) => s.type === 'dirt' || s.type === 'paving' || s.type === 'plain_asphalt');
+    return segs.every((s) => s.type === 'dirt' || s.type === 'paving' || s.type === 'plain_asphalt' || s.type === 'pedestrian');
   }
 
   updateTrafficLights(dt, demandByNode = null) {

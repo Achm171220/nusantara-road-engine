@@ -665,12 +665,24 @@ function minDistToPolyEdges(px, py, poly) {
   return best;
 }
 
+export const FREE_NATURE_TYPES = {
+  tree_shade: { id: 'tree_shade', name: 'Pohon Rindang', radius: 4.4, appeal: 6 },
+  tree_pine: { id: 'tree_pine', name: 'Pohon Cemara', radius: 3.6, appeal: 5 },
+  tree_palm: { id: 'tree_palm', name: 'Pohon Palem', radius: 4.0, appeal: 6 },
+  flower: { id: 'flower', name: 'Taman Bunga', radius: 2.8, appeal: 5 },
+  bush: { id: 'bush', name: 'Semak Hijau', radius: 2.3, appeal: 3 },
+  rock: { id: 'rock', name: 'Batu Taman', radius: 2.4, appeal: 2 },
+  bench: { id: 'bench', name: 'Bangku Taman', radius: 2.2, appeal: 3 },
+  lamp: { id: 'lamp', name: 'Lampu Taman', radius: 1.8, appeal: 3 },
+};
+
 export class ZoneManager {
   constructor() {
     this.zones = new Map(); // zoneId -> Zone
     this.busStops = new Map(); // stopId -> Sudirman Roadside Bus Stop
     this.streetProps = new Map(); // propId -> Indonesian Street Facility (ojol | pakogah | tollgate | polantas)
-    this.citizens = []; // Active animated 2D pedestrians spawned from Residential buildings
+    this.freeProps = []; // Free-placed RTH nature decorations (trees, flowers, bushes, rocks, benches, lamps)
+    this.citizens = []; // Active animated 2D pedestrians spawned from Residential buildings & Pedestrian walkways
     this._nextId = 1;
     this.version = 1;
     this._growthTimer = 0;
@@ -706,11 +718,57 @@ export class ZoneManager {
     this.zones.clear();
     this.busStops.clear();
     this.streetProps.clear();
+    this.freeProps = [];
     this.citizens = [];
     this.segActivity.clear();
     this.recentPops = [];
     this.version++;
     this._recomputeStats();
+  }
+
+  addFreeProp(kind, wx, wy, terrain = null) {
+    const spec = FREE_NATURE_TYPES[kind];
+    if (!spec) return null;
+    if (terrain && !isPointInBoundary(wx, wy, terrain)) return null;
+    if (terrain && isPointInWater(wx, wy, terrain)) return null;
+    const minSep = Math.max(2.2, spec.radius * 0.72);
+    for (let i = 0; i < this.freeProps.length; i++) {
+      const fp = this.freeProps[i];
+      if (dist(wx, wy, fp.x, fp.y) < minSep) return null;
+    }
+    const flowerColors = ['#ec4899', '#f59e0b', '#a855f7', '#ef4444', '#38bdf8', '#fb7185'];
+    const prop = {
+      id: this._id('nat'),
+      kind,
+      x: Number(wx.toFixed(2)),
+      y: Number(wy.toFixed(2)),
+      r: Number((spec.radius * (0.86 + Math.random() * 0.28)).toFixed(2)),
+      angle: Number((Math.random() * Math.PI * 2).toFixed(2)),
+      variant: Math.floor(Math.random() * 4),
+      color: flowerColors[Math.floor(Math.random() * flowerColors.length)],
+    };
+    this.freeProps.push(prop);
+    this.version++;
+    return prop;
+  }
+
+  removeFreePropAt(wx, wy, maxRadius = 10) {
+    let bestIdx = -1;
+    let bestD = maxRadius;
+    for (let i = 0; i < this.freeProps.length; i++) {
+      const fp = this.freeProps[i];
+      const d = dist(wx, wy, fp.x, fp.y);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      const [removed] = this.freeProps.splice(bestIdx, 1);
+      this.version++;
+      return removed;
+    }
+    return null;
   }
 
   // ==================== Sudirman / TransJabodetabek Roadside Bus Stops ====================
@@ -880,7 +938,10 @@ export class ZoneManager {
       if (!bestNode) {
         return { ok: false, reason: 'Arahkan ke pertigaan / perempatan tanpa lampu lalin' };
       }
-      if (bestNode.signalMode !== 'priority') {
+      const isUnsig =
+        bestNode.signalMode === 'priority' ||
+        (roadGraph.isResidentialUnsignalizedNode && roadGraph.isResidentialUnsignalizedNode(bestNode));
+      if (!isUnsig) {
         return { ok: false, reason: 'Simpang ini memiliki Lampu Lalin — nonaktifkan Lampu Lalin di Properti Simpang dulu' };
       }
       for (const p of this.streetProps.values()) {
@@ -1129,13 +1190,61 @@ export class ZoneManager {
         homes.push(z);
       }
     }
-    // Remove citizens whose home was deleted or who are legacy rooftop 'yard' citizens
-    this.citizens = this.citizens.filter((c) => validHomeIds.has(c.homeId) && c.mode === 'sidewalk');
+    // Remove citizens whose home or pedestrian walkway was deleted
+    this.citizens = this.citizens.filter(
+      (c) =>
+        (c.mode === 'sidewalk' && validHomeIds.has(c.homeId)) ||
+        (c.mode === 'pedestrian' && roadGraph && roadGraph.segments.has(c.segId))
+    );
 
-    const maxTotal = 140;
+    const maxTotal = 160;
     const countByHome = new Map();
+    const countByPedSeg = new Map();
     for (const c of this.citizens) {
-      countByHome.set(c.homeId, (countByHome.get(c.homeId) || 0) + 1);
+      if (c.mode === 'pedestrian') {
+        countByPedSeg.set(c.segId, (countByPedSeg.get(c.segId) || 0) + 1);
+      } else {
+        countByHome.set(c.homeId, (countByHome.get(c.homeId) || 0) + 1);
+      }
+    }
+
+    // Spawn pedestrians walking freely along every Pedestrian road segment!
+    if (roadGraph && roadGraph.segments) {
+      for (const seg of roadGraph.segments.values()) {
+        if (this.citizens.length >= maxTotal) break;
+        if (seg.type !== 'pedestrian') continue;
+        const n0 = roadGraph.nodes.get(seg.n0);
+        const n1 = roadGraph.nodes.get(seg.n1);
+        if (!n0 || !n1) continue;
+        const segLen = Math.max(12, dist(n0.x, n0.y, n1.x, n1.y));
+        const desiredPed = Math.max(3, Math.min(10, Math.round(segLen / 16)));
+        const curPed = countByPedSeg.get(seg.id) || 0;
+        for (let i = curPed; i < desiredPed && this.citizens.length < maxTotal; i++) {
+          const baseT = 0.08 + Math.random() * 0.84;
+          const rp = quadPoint(n0, seg.ctrl, n1, baseT);
+          const nm = quadNormal(n0, seg.ctrl, n1, baseT);
+          const swOffset = (Math.random() - 0.5) * 2.1;
+          const sx = rp.x + nm.x * swOffset;
+          const sy = rp.y + nm.y * swOffset;
+          const speed = 1.2 + Math.random() * 0.7;
+          this.citizens.push({
+            homeId: null,
+            mode: 'pedestrian',
+            segId: seg.id,
+            t: baseT,
+            dir: Math.random() < 0.5 ? 1 : -1,
+            swOffset,
+            speed,
+            tRate: speed / segLen,
+            x: sx,
+            y: sy,
+            angle: 0,
+            phase: Math.random() * Math.PI * 2,
+            shirt: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
+            hidden: false,
+          });
+        }
+      }
     }
 
     for (const home of homes) {
@@ -1189,7 +1298,7 @@ export class ZoneManager {
     for (let i = 0; i < this.citizens.length; i++) {
       const c = this.citizens[i];
       c.phase += dt * 7.5;
-      if (c.mode === 'sidewalk' && roadGraph) {
+      if ((c.mode === 'sidewalk' || c.mode === 'pedestrian') && roadGraph) {
         const seg = roadGraph.segments.get(c.segId);
         const n0 = seg ? roadGraph.nodes.get(seg.n0) : null;
         const n1 = seg ? roadGraph.nodes.get(seg.n1) : null;
@@ -2287,7 +2396,10 @@ export class ZoneManager {
       const node = roadGraph.nodes.get(prop.nodeId);
       if (!node) return false;
       const segs = roadGraph.getNodeSegments ? roadGraph.getNodeSegments(node.id) : [];
-      if (segs.length < 3 || node.signalMode !== 'priority') return false;
+      const isUnsig =
+        node.signalMode === 'priority' ||
+        (roadGraph.isResidentialUnsignalizedNode && roadGraph.isResidentialUnsignalizedNode(node));
+      if (segs.length < 3 || !isUnsig) return false;
       prop.nodeX = node.x;
       prop.nodeY = node.y;
       return true;
@@ -2833,6 +2945,7 @@ export class ZoneManager {
       nextId: this._nextId,
       busStops: Array.from(this.busStops.values()).map((bs) => ({ ...bs })),
       streetProps: Array.from(this.streetProps.values()).map((sp) => ({ ...sp, gateTimers: undefined })),
+      freeProps: Array.isArray(this.freeProps) ? this.freeProps.map((fp) => ({ ...fp })) : [],
       zones: Array.from(this.zones.values()).map((z) => ({
         id: z.id,
         kind: z.kind || (z.type === 'park' ? 'park' : 'zone'),
@@ -2881,6 +2994,7 @@ export class ZoneManager {
     this.zones.clear();
     this.busStops.clear();
     this.streetProps.clear();
+    this.freeProps = [];
     this.citizens = [];
     this.recentPops = [];
     if (!data) {
@@ -2888,9 +3002,12 @@ export class ZoneManager {
       return;
     }
 
-    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, and legacy zones)
+    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, freeProps, and legacy zones)
     if (data.format === 'poly_zones_v2' && Array.isArray(data.zones)) {
       this._nextId = Math.max(this._nextId, data.nextId || 1);
+      if (Array.isArray(data.freeProps)) {
+        this.freeProps = data.freeProps.filter((fp) => fp && fp.kind && typeof fp.x === 'number').map((fp) => ({ ...fp }));
+      }
       if (Array.isArray(data.busStops)) {
         for (const bs of data.busStops) {
           if (bs && bs.id && bs.segId && bs.shelterPos && bs.bayCenter) {

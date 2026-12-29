@@ -6,6 +6,29 @@ export const SHOULDER_WIDTH = 1.4; // meters per side
 export const MEDIAN_WIDTH = 1.8; // meters
 
 export const ROAD_TYPES = {
+  pedestrian: {
+    id: 'pedestrian',
+    name: 'Pedestrian',
+    fullName: 'Jalan Khusus Pejalan Kaki (Pedestrian)',
+    defaultLanes: 1,
+    defaultDir: 'both',
+    speedLimit: 8, // km/h (pejalan kaki)
+    asphalt: '#c9a98d',
+    edgeColor: '#ebe3d5',
+    surface: 'pedestrian',
+    markingStyle: 'none',
+    median: false,
+    sidewalk: true,
+    shoulder: false,
+    barrier: false,
+    elevation: 0,
+    busway: false,
+    pedestrianOnly: true,
+    noHeavyVehicles: true,
+    trafficWeight: 0,
+    buildCost: 280000,
+    maintenance: 5000,
+  },
   dirt: {
     id: 'dirt',
     name: 'Tanah',
@@ -278,6 +301,7 @@ export function formatRupiah(amount) {
 }
 
 export const ROAD_TYPE_ORDER = [
+  'pedestrian',
   'dirt',
   'paving',
   'plain_asphalt',

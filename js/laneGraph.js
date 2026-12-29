@@ -49,8 +49,10 @@ export class LaneGraph {
       }
     }
 
-    // 1. Build directed lanes for every road segment
+    // 1. Build directed lanes for every motorized road segment (skip pedestrian-only walkways!)
     for (const seg of roadGraph.segments.values()) {
+      const rtCheck = ROAD_TYPES[seg.type];
+      if (rtCheck && rtCheck.pedestrianOnly) continue;
       const n0 = roadGraph.nodes.get(seg.n0);
       const n1 = roadGraph.nodes.get(seg.n1);
       if (!n0 || !n1) continue;

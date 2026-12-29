@@ -11,7 +11,7 @@ import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundar
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent, splitQuad, quadLength } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad, buildInterchangePreset } from './slipRoads.js';
-import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
+import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, FREE_NATURE_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
 
 // ==================== App State ====================
 const canvas = document.getElementById('game-canvas');
@@ -29,8 +29,9 @@ let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
 const uiState = {
   tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'zone' | 'service' | 'upgrade' | 'delete' | 'pan'
-  zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'erase'
-  serviceBrush: 'hospital', // 'hospital' | 'police' | 'fire' | 'school' | 'worship' | 'erase'
+  zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'nature' | 'erase'
+  natureBrush: 'tree_shade', // 'tree_shade' | 'tree_pine' | 'tree_palm' | 'flower' | 'bush' | 'rock' | 'bench' | 'lamp'
+  serviceBrush: 'hospital', // 'hospital' | 'police' | 'fire' | 'school' | 'worship' | 'sports_small' | 'sports_large' | 'pln' | 'pdam' | 'erase'
   zoneShape: 'rect', // 'rect' | 'polygon'
   zoneDensity: 'medium', // 'low' | 'medium' | 'high'
   zoneDragStart: null,
@@ -369,7 +370,11 @@ function updateBuildHint() {
       : 'Slip Anchor: Klik lajur jalan untuk pasang Start Node (mendukung banyak slip road di 1 ruas!)',
     roundabout: 'Klik area peta untuk menempatkan bundaran',
     zone: (() => {
-      if (uiState.zoneBrush === 'erase') return 'Klik bangunan, taman, atau halte yang ingin dihapus';
+      if (uiState.zoneBrush === 'erase') return 'Klik bangunan, taman, pohon RTH, atau halte yang ingin dihapus';
+      if (uiState.zoneBrush === 'nature') {
+        const nSpec = FREE_NATURE_TYPES[uiState.natureBrush] || FREE_NATURE_TYPES.tree_shade;
+        return `RTH · ${nSpec.name}: Klik bebas di mana saja dalam peta untuk menambah ruang terbuka hijau`;
+      }
       if (uiState.zoneBrush === 'busstop') return 'Halte Bus Sudirman (TransJabodetabek): Klik tepi jalan untuk pasang Halte & marka merah BUS STOP';
       if (uiState.zoneBrush === 'ojol') return 'Pangkalan Ojol: Klik tepi jalan untuk pasang Shelter & zona drop-off Ojek Online';
       if (uiState.zoneBrush === 'pakogah') return 'Pak Ogah: Klik pertigaan/perempatan tanpa lampu lalin untuk menugaskan pengatur simpang';
@@ -1353,6 +1358,7 @@ function initGameUI() {
   }
   if (el.zoneBrushStrip) {
     const sepLevel = document.getElementById('zone-sep-level');
+    const sepNature = document.getElementById('zone-sep-nature');
     const sepShape = document.getElementById('zone-sep-shape');
     const syncZoneBrushSubchips = () => {
       const isBuilding =
@@ -1360,8 +1366,11 @@ function initGameUI() {
         uiState.zoneBrush === 'commercial' ||
         uiState.zoneBrush === 'industrial' ||
         uiState.zoneBrush === 'park';
+      const isNature = uiState.zoneBrush === 'nature';
       if (sepLevel) sepLevel.classList.toggle('hidden', !isBuilding);
       el.zoneBrushStrip.querySelectorAll('.zone-density-chip').forEach((b) => b.classList.toggle('hidden', !isBuilding));
+      if (sepNature) sepNature.classList.toggle('hidden', !isNature);
+      el.zoneBrushStrip.querySelectorAll('.nature-kind-chip').forEach((b) => b.classList.toggle('hidden', !isNature));
       if (sepShape) sepShape.classList.add('hidden');
       el.zoneBrushStrip.querySelectorAll('.zone-shape-chip').forEach((b) => b.classList.add('hidden'));
     };
@@ -1372,6 +1381,13 @@ function initGameUI() {
         uiState.zoneDragStart = null;
         el.zoneBrushStrip.querySelectorAll('.zone-chip').forEach((b) => b.classList.toggle('active', b === btn));
         syncZoneBrushSubchips();
+        updateBuildHint();
+      });
+    });
+    el.zoneBrushStrip.querySelectorAll('.nature-kind-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.natureBrush = btn.dataset.nature || 'tree_shade';
+        el.zoneBrushStrip.querySelectorAll('.nature-kind-chip').forEach((b) => b.classList.toggle('active', b === btn));
         updateBuildHint();
       });
     });
@@ -2589,6 +2605,20 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         const lbl = hitZ.type === 'park' ? 'Taman' : hitZ.buildingName || 'Bangunan';
         zoneManager.deleteZone(hitZ.id);
         showToast(`${lbl} dihapus`, 1300);
+        return;
+      }
+      const hitNat = zoneManager.removeFreePropAt(wx, wy, Math.max(10, 14 / camera.zoom));
+      if (hitNat) {
+        const nSpec = FREE_NATURE_TYPES[hitNat.kind];
+        showToast(`${nSpec ? nSpec.name : 'Dekorasi RTH'} dihapus`, 1100);
+      }
+      return;
+    }
+
+    if (uiState.zoneBrush === 'nature') {
+      const added = zoneManager.addFreeProp(uiState.natureBrush, wx, wy, currentTerrain);
+      if (!added) {
+        showToast('⚠ Tempatkan di lahan darat dalam wilayah peta (tidak terlalu berdempetan)', 1500);
       }
       return;
     }

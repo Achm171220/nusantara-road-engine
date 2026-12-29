@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229l" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20261229l" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229m" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20261229m" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261229l" />
+  <link rel="stylesheet" href="css/styles.css?v=20261229m" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -573,6 +573,7 @@
         <button type="button" class="road-chip zone-chip" data-zone="commercial"><i class="zdot zdot-c"></i>Komersil</button>
         <button type="button" class="road-chip zone-chip" data-zone="industrial"><i class="zdot zdot-i"></i>Industri</button>
         <button type="button" class="road-chip zone-chip" data-zone="park"><i class="zdot zdot-p"></i>Taman</button>
+        <button type="button" class="road-chip zone-chip" data-zone="nature" title="Ruang Terbuka Hijau (RTH): Tanam Pohon, Cemara, Palem, Bunga, Semak, Batu, Bangku & Lampu secara bebas di mana saja"><i class="zdot zdot-rth"></i>RTH</button>
         <button type="button" class="road-chip zone-chip" data-zone="busstop" title="Halte Bus Tepi Jalan (Gaya TransJabodetabek Sudirman)"><i class="zdot zdot-b"></i>Halte</button>
         <button type="button" class="road-chip zone-chip" data-zone="ojol" title="Pangkalan Ojol (Shelter Ojek Online & Zona Drop-Off)"><i class="zdot zdot-o"></i>Ojol</button>
         <button type="button" class="road-chip zone-chip" data-zone="pakogah" title="Pak Ogah (Pengatur Lalu Lintas di Simpang Tanpa Lampu)"><i class="zdot zdot-po"></i>Pak Ogah</button>
@@ -583,6 +584,15 @@
         <button type="button" class="road-chip zone-density-chip" data-zdensity="low" title="Level 1 — Bangunan Kecil">Kecil</button>
         <button type="button" class="road-chip zone-density-chip active" data-zdensity="medium" title="Level 2 — Kompleks Sedang">Sedang</button>
         <button type="button" class="road-chip zone-density-chip" data-zdensity="high" title="Level 3 — Kompleks Besar">Besar</button>
+        <span class="zone-strip-sep hidden" id="zone-sep-nature" aria-hidden="true"></span>
+        <button type="button" class="road-chip nature-kind-chip active hidden" data-nature="tree_shade" title="Pohon Rindang">🌳 Pohon</button>
+        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="tree_pine" title="Pohon Cemara">🌲 Cemara</button>
+        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="tree_palm" title="Pohon Palem Tropis">🌴 Palem</button>
+        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="flower" title="Taman Bunga Warna-warni">🌸 Bunga</button>
+        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="bush" title="Semak Hijau">🌿 Semak</button>
+        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="rock" title="Batu Taman">🪨 Batu</button>
+        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="bench" title="Bangku Taman">🪑 Bangku</button>
+        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="lamp" title="Lampu Taman">💡 Lampu</button>
         <span class="zone-strip-sep hidden" id="zone-sep-shape" aria-hidden="true"></span>
         <button type="button" class="road-chip zone-shape-chip active hidden" data-zshape="rect" title="Tarik area taman persegi">Kotak</button>
         <button type="button" class="road-chip zone-shape-chip hidden" data-zshape="polygon" title="Klik titik bebas membentuk taman poligon">Poligon</button>
@@ -982,6 +992,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261229l"></script>
+  <script type="module" src="js/main.js?v=20261229m"></script>
 </body>
 </html>

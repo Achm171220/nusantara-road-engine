@@ -691,6 +691,7 @@ export class GameRenderer {
       this._drawRoadsideBuildings(ctx, camera);
       if (zoneManager) {
         this._drawZones(ctx, zoneManager, camera, sim ? sim.time : 0, uiState);
+        this._drawFreeNatureProps(ctx, zoneManager, camera, sim ? sim.time : 0);
       }
     }
 
@@ -3297,39 +3298,93 @@ export class GameRenderer {
         ctx.restore();
         ctx.restore();
       } else if (sp.type === 'pakogah') {
-        const wave = Math.sin(simTime * 5.5 + (sp.seed || 0) * 6);
+        const px = typeof sp.posX === 'number' ? sp.posX : sp.x;
+        const py = typeof sp.posY === 'number' ? sp.posY : sp.y;
+        const face = typeof sp.facingAngle === 'number' ? sp.facingAngle : (sp.angle || 0);
+        const wave = Math.sin(simTime * 7.2 + (sp.seed || 0) * 6);
+        const stride = sp.isMoving ? Math.sin(sp.walkPhase || 0) * 0.55 : 0;
+
         ctx.save();
-        ctx.translate(sp.x, sp.y);
-        // Subtle regulating aura pulse
+        ctx.translate(px, py);
+
+        // Subtle regulating aura ring (amber when waving, crimson when halting all arms)
         ctx.beginPath();
-        ctx.arc(0, 0, 2.3 + Math.abs(wave) * 0.5, 0, Math.PI * 2);
-        ctx.fillStyle = sp.allClear ? 'rgba(239, 68, 68, 0.18)' : 'rgba(249, 115, 22, 0.2)';
+        ctx.arc(0, 0, 2.2 + Math.abs(wave) * 0.45, 0, Math.PI * 2);
+        ctx.fillStyle = sp.allClear ? 'rgba(239, 68, 68, 0.22)' : 'rgba(249, 115, 22, 0.18)';
         ctx.fill();
-        // Ground shadow
+
+        ctx.rotate(face);
+
+        // Soft directional ground shadow
         ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
         ctx.beginPath();
-        ctx.ellipse(0.3, 0.35, 0.9, 1.1, 0, 0, Math.PI * 2);
+        ctx.ellipse(0.32, 0.42, 0.95, 1.25, 0, 0, Math.PI * 2);
         ctx.fill();
-        // Animated waving arm
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 0.55;
+
+        // Animated stepping feet/shoes when Pak Ogah shifts position
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.ellipse(stride, -0.45, 0.36, 0.22, 0, 0, Math.PI * 2);
+        ctx.ellipse(-stride, 0.45, 0.36, 0.22, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Left arm: raised STOP palm toward cross traffic (extended forward when allClear)
+        ctx.strokeStyle = '#f5cfa0';
+        ctx.lineWidth = 0.42;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(wave * 0.8) * 1.65, Math.sin(wave * 0.8) * 1.65 - 0.3);
+        ctx.moveTo(0.1, -0.75);
+        ctx.lineTo(sp.allClear ? 1.15 : 0.65, sp.allClear ? -1.15 : -1.35);
         ctx.stroke();
-        // Neon-orange safety vest torso & head
+        // Palm / STOP glove
+        ctx.fillStyle = sp.allClear ? '#ef4444' : '#f5cfa0';
+        ctx.beginPath();
+        ctx.arc(sp.allClear ? 1.22 : 0.72, sp.allClear ? -1.2 : -1.42, 0.26, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Right arm: energetically waving yellow/orange baton ("TERUS!")
+        const armSwing = sp.allClear ? 0.15 : wave * 0.75;
+        const handX = 0.55 + Math.cos(armSwing) * 0.95;
+        const handY = 0.75 + Math.sin(armSwing) * 0.85;
+        ctx.strokeStyle = '#f5cfa0';
+        ctx.lineWidth = 0.42;
+        ctx.beginPath();
+        ctx.moveTo(0.1, 0.75);
+        ctx.lineTo(handX, handY);
+        ctx.stroke();
+        // Luminous traffic baton / cardboard paddle in hand
+        ctx.strokeStyle = sp.allClear ? '#ef4444' : '#facc15';
+        ctx.lineWidth = 0.34;
+        ctx.beginPath();
+        ctx.moveTo(handX, handY);
+        ctx.lineTo(handX + Math.cos(armSwing) * 0.85, handY + Math.sin(armSwing) * 0.85);
+        ctx.stroke();
+
+        // Human torso with neon-orange Pak Ogah safety vest + reflective yellow stripes
         ctx.fillStyle = '#f97316';
         ctx.beginPath();
-        ctx.arc(0, 0, 0.85, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, 0.62, 1.02, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#fef08a';
         ctx.lineWidth = 0.22;
+        ctx.beginPath();
+        ctx.moveTo(-0.18, -0.78);
+        ctx.lineTo(-0.18, 0.78);
+        ctx.moveTo(0.18, -0.78);
+        ctx.lineTo(0.18, 0.78);
         ctx.stroke();
+
+        // Head & cap (topi Pak Ogah)
         ctx.fillStyle = '#1e293b';
         ctx.beginPath();
-        ctx.arc(0, 0, 0.42, 0, Math.PI * 2);
+        ctx.arc(0.08, 0, 0.46, 0, Math.PI * 2);
         ctx.fill();
+        // Cap visor pointing forward
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.ellipse(0.45, 0, 0.25, 0.32, 0, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.restore();
       } else if (sp.type === 'tollgate') {
         const angle = sp.angle || 0;
@@ -4158,6 +4213,171 @@ export class GameRenderer {
    * Render Animated 2D Indonesian Citizens / Pedestrians spawned from built Residential zones.
    * Lightweight, viewport-culled, and visible when zoomed in (>= 0.42) for 60 FPS performance!
    */
+  _drawFreeNatureProps(ctx, zoneManager, camera, simTime = 0) {
+    if (!zoneManager || !Array.isArray(zoneManager.freeProps) || zoneManager.freeProps.length === 0) return;
+    const bounds = camera.getVisibleBounds();
+    const pad = 16;
+    const isNight = this._timeOfDay === 'night' || this._timeOfDay === 'dusk';
+
+    ctx.save();
+    // Depth-sort by Y for natural overlap
+    const visible = [];
+    for (let i = 0; i < zoneManager.freeProps.length; i++) {
+      const fp = zoneManager.freeProps[i];
+      if (fp.x < bounds.minX - pad || fp.x > bounds.maxX + pad || fp.y < bounds.minY - pad || fp.y > bounds.maxY + pad) {
+        continue;
+      }
+      visible.push(fp);
+    }
+    visible.sort((a, b) => a.y - b.y);
+
+    for (let i = 0; i < visible.length; i++) {
+      const fp = visible[i];
+      const r = fp.r || 3.4;
+      ctx.save();
+      ctx.translate(fp.x, fp.y);
+
+      if (fp.kind === 'tree_shade') {
+        // Soft directional ground shadow (top-left light -> bottom-right shadow)
+        ctx.fillStyle = 'rgba(20, 38, 24, 0.22)';
+        ctx.beginPath();
+        ctx.ellipse(r * 0.28, r * 0.34, r * 0.96, r * 0.84, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 3-tone leafy shade canopy
+        ctx.fillStyle = '#3f7339';
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#579447';
+        ctx.beginPath();
+        ctx.arc(-r * 0.16, -r * 0.16, r * 0.78, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#7bb85d';
+        ctx.beginPath();
+        ctx.arc(-r * 0.3, -r * 0.3, r * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fp.kind === 'tree_pine') {
+        ctx.fillStyle = 'rgba(18, 34, 24, 0.24)';
+        ctx.beginPath();
+        ctx.ellipse(r * 0.3, r * 0.35, r * 0.9, r * 0.78, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Star-layered evergreen conifer
+        const layers = [
+          { rad: r * 1.02, col: '#245238', pts: 7 },
+          { rad: r * 0.72, col: '#2f6b47', pts: 7 },
+          { rad: r * 0.42, col: '#458a5c', pts: 6 },
+        ];
+        for (const ly of layers) {
+          ctx.fillStyle = ly.col;
+          ctx.beginPath();
+          for (let k = 0; k < ly.pts * 2; k++) {
+            const ang = (k * Math.PI) / ly.pts + (fp.angle || 0);
+            const rr = k % 2 === 0 ? ly.rad : ly.rad * 0.66;
+            const px = Math.cos(ang) * rr;
+            const py = Math.sin(ang) * rr;
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (fp.kind === 'tree_palm') {
+        ctx.fillStyle = 'rgba(18, 36, 22, 0.20)';
+        ctx.beginPath();
+        ctx.ellipse(r * 0.32, r * 0.36, r * 0.85, r * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 7 radiating tropical palm fronds
+        for (let k = 0; k < 7; k++) {
+          const ang = (k * Math.PI * 2) / 7 + (fp.angle || 0);
+          ctx.save();
+          ctx.rotate(ang);
+          ctx.fillStyle = k % 2 === 0 ? '#4d8f42' : '#65a84e';
+          ctx.beginPath();
+          ctx.ellipse(r * 0.56, 0, r * 0.58, r * 0.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.fillStyle = '#8b5e34';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fp.kind === 'flower') {
+        // Lush ornamental flower bed with colorful blossoms
+        ctx.fillStyle = '#4e8a42';
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        const cols = [fp.color || '#ec4899', '#fbbf24', '#f8fafc', '#fb7185'];
+        for (let k = 0; k < 7; k++) {
+          const ang = k * 1.1 + (fp.angle || 0);
+          const distR = k === 0 ? 0 : r * 0.54;
+          ctx.fillStyle = cols[k % cols.length];
+          ctx.beginPath();
+          ctx.arc(Math.cos(ang) * distR, Math.sin(ang) * distR, r * 0.24, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (fp.kind === 'bush') {
+        ctx.fillStyle = 'rgba(20, 38, 24, 0.18)';
+        ctx.beginPath();
+        ctx.ellipse(r * 0.22, r * 0.26, r * 0.95, r * 0.82, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#457e3c';
+        ctx.beginPath();
+        ctx.arc(-r * 0.28, 0.1, r * 0.68, 0, Math.PI * 2);
+        ctx.arc(r * 0.3, -0.1, r * 0.62, 0, Math.PI * 2);
+        ctx.arc(0, -r * 0.25, r * 0.64, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#6da952';
+        ctx.beginPath();
+        ctx.arc(-r * 0.14, -r * 0.2, r * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fp.kind === 'rock') {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+        ctx.beginPath();
+        ctx.ellipse(r * 0.24, r * 0.26, r * 0.95, r * 0.72, fp.angle || 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.rotate(fp.angle || 0);
+        ctx.fillStyle = '#7c858e';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.92, r * 0.68, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#9ea7b0';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.18, -r * 0.14, r * 0.56, r * 0.38, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fp.kind === 'bench') {
+        ctx.rotate(fp.angle || 0);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillRect(-r * 0.8 + 0.3, -r * 0.35 + 0.35, r * 1.6, r * 0.7);
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(-r * 0.8, -r * 0.35, r * 1.6, r * 0.7);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(-r * 0.74, -r * 0.24, r * 1.48, r * 0.2);
+        ctx.fillRect(-r * 0.74, r * 0.04, r * 1.48, r * 0.2);
+      } else if (fp.kind === 'lamp') {
+        if (isNight) {
+          const glow = ctx.createRadialGradient(0, 0, 0.4, 0, 0, r * 3.4);
+          glow.addColorStop(0, 'rgba(254, 240, 138, 0.62)');
+          glow.addColorStop(1, 'rgba(254, 240, 138, 0)');
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 3.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isNight ? '#fef08a' : '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   _drawCitizens(ctx, zoneManager, camera) {
     if (!zoneManager || !zoneManager.citizens || zoneManager.citizens.length === 0) return;
     if (camera.zoom < 0.42) return;
@@ -6192,15 +6412,17 @@ export class GameRenderer {
       const swColor =
         elevation < 0
           ? '#1d2226'
-          : seg.type === 'paving'
-            ? (seg.sidewalk ? '#d6dcd8' : '#788086')
-            : seg.type === 'plain_asphalt'
-              ? (seg.sidewalk ? '#c7ccc7' : '#20252a')
-              : seg.type === 'local'
-                ? (seg.sidewalk ? '#cfd3ce' : '#41484d')
-                : seg.sidewalk
-                  ? '#c7ccc7'
-                  : '#32383c';
+          : seg.type === 'pedestrian'
+            ? '#ebe3d5'
+            : seg.type === 'paving'
+              ? (seg.sidewalk ? '#d6dcd8' : '#788086')
+              : seg.type === 'plain_asphalt'
+                ? (seg.sidewalk ? '#c7ccc7' : '#20252a')
+                : seg.type === 'local'
+                  ? (seg.sidewalk ? '#cfd3ce' : '#41484d')
+                  : seg.sidewalk
+                    ? '#c7ccc7'
+                    : '#32383c';
       const swWidth = spec.totalW + (seg.barrier ? 1.4 : 0);
       traceSegBody(seg, n0, n1);
       ctx.strokeStyle = swColor;

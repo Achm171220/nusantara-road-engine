@@ -650,12 +650,132 @@ export class TrafficSimulation {
       if (arr.length > 1) arr.sort((a, b) => a.s - b.s);
     }
 
-    // Tick Gerbang Tol Otomatis (GTO) animated barrier arms & Polantas adaptive queue boost
+    // Tick Gerbang Tol Otomatis (GTO), Smart Demand-Adaptive Pak Ogah & Polantas queue boost
     const pakOgahByNode = new Map();
     if (this.zoneManager && this.zoneManager.streetProps && this.zoneManager.streetProps.size > 0) {
       for (const sp of this.zoneManager.streetProps.values()) {
         if (sp.type === 'pakogah' && sp.nodeId) {
           pakOgahByNode.set(sp.nodeId, sp);
+          const nd = this.roadGraph.nodes.get(sp.nodeId);
+          if (nd) {
+            const nodeSegs = this.roadGraph
+              .getNodeSegments(nd.id)
+              .filter((s) => !s.isSlipRoad && !s.isRoundabout && s.type !== 'pedestrian');
+            if (nodeSegs.length >= 2) {
+              const d = demandByNode.get(nd.id);
+              const qMap = d ? d.bySeg : null;
+              if (!sp.armWait) sp.armWait = {};
+              if (typeof sp.phaseTimer !== 'number') sp.phaseTimer = 0;
+              if (typeof sp.allClearTimer !== 'number') sp.allClearTimer = 0;
+              if (typeof sp.posX !== 'number') {
+                sp.posX = sp.x;
+                sp.posY = sp.y;
+                sp.walkPhase = 0;
+                sp.facingAngle = sp.angle || 0;
+              }
+
+              // Track waiting time per queued arm so no road starves
+              for (const s of nodeSegs) {
+                const q = qMap ? (qMap.get(s.id) || 0) : 0;
+                if (s.id === sp.activeSegId && sp.allClearTimer <= 0) {
+                  sp.armWait[s.id] = 0;
+                } else if (q > 0) {
+                  sp.armWait[s.id] = Math.min(25, (sp.armWait[s.id] || 0) + dt);
+                } else {
+                  sp.armWait[s.id] = Math.max(0, (sp.armWait[s.id] || 0) - dt * 2);
+                }
+              }
+
+              const curValid = nodeSegs.some((s) => s.id === sp.activeSegId);
+              if (!curValid) {
+                sp.activeSegId = nodeSegs[0].id;
+                sp.phaseTimer = 0;
+              }
+
+              // Pick highest-priority arm based on queue length + wait fairness
+              const pickBestArm = (excludeId = null) => {
+                let bestSeg = nodeSegs[0];
+                let bestScore = -1;
+                for (const s of nodeSegs) {
+                  if (excludeId && s.id === excludeId && nodeSegs.length > 1) continue;
+                  const q = qMap ? (qMap.get(s.id) || 0) : 0;
+                  const w = sp.armWait[s.id] || 0;
+                  const score = q * 2.6 + w * 0.95 + (q > 0 ? 1.0 : 0);
+                  if (score > bestScore) {
+                    bestScore = score;
+                    bestSeg = s;
+                  }
+                }
+                return { seg: bestSeg, score: bestScore };
+              };
+
+              if (sp.allClearTimer > 0) {
+                sp.allClearTimer = Math.max(0, sp.allClearTimer - dt);
+                // Hold slightly longer if intersection box is still occupied (max 1.2s extra)
+                if (sp.allClearTimer <= 0 && d && d.boxOccupied && (sp.boxHold || 0) < 1.2) {
+                  sp.boxHold = (sp.boxHold || 0) + dt;
+                  sp.allClearTimer = 0.08;
+                } else if (sp.allClearTimer <= 0) {
+                  sp.boxHold = 0;
+                  if (sp.pendingSegId && nodeSegs.some((s) => s.id === sp.pendingSegId)) {
+                    sp.activeSegId = sp.pendingSegId;
+                  } else {
+                    sp.activeSegId = pickBestArm().seg.id;
+                  }
+                  sp.pendingSegId = null;
+                  sp.phaseTimer = 0;
+                }
+              } else {
+                sp.phaseTimer += dt;
+                const curQ = qMap ? (qMap.get(sp.activeSegId) || 0) : 0;
+                const other = pickBestArm(sp.activeSegId);
+                const otherQ = qMap ? (qMap.get(other.seg.id) || 0) : 0;
+                const shouldSwitch =
+                  (curQ === 0 && otherQ > 0 && sp.phaseTimer >= 1.1) ||
+                  (otherQ > 0 && sp.phaseTimer >= 5.5) ||
+                  (otherQ >= curQ + 3 && sp.phaseTimer >= 2.8) ||
+                  (otherQ === 0 && curQ === 0 && sp.phaseTimer >= 5.0);
+                if (shouldSwitch) {
+                  sp.pendingSegId = otherQ > 0 ? other.seg.id : nodeSegs[(nodeSegs.findIndex((s) => s.id === sp.activeSegId) + 1) % nodeSegs.length].id;
+                  sp.allClearTimer = 0.72;
+                  sp.boxHold = 0;
+                }
+              }
+
+              sp.allClear = sp.allClearTimer > 0;
+
+              // Dynamic human shifting/walking: Pak Ogah walks to the active arm shoulder to wave traffic smoothly!
+              const activeSeg = nodeSegs.find((s) => s.id === sp.activeSegId) || nodeSegs[0];
+              const otherNodeId = activeSeg.n0 === nd.id ? activeSeg.n1 : activeSeg.n0;
+              const otherNd = this.roadGraph.nodes.get(otherNodeId);
+              if (otherNd) {
+                const armAng = Math.atan2(otherNd.y - nd.y, otherNd.x - nd.x);
+                const sideAng = armAng - Math.PI * 0.5;
+                const distFromCenter = sp.allClear ? 5.2 : 7.6;
+                const sideOffset = sp.allClear ? 1.8 : 3.2;
+                const tx = nd.x + Math.cos(armAng) * distFromCenter + Math.cos(sideAng) * sideOffset;
+                const ty = nd.y + Math.sin(armAng) * distFromCenter + Math.sin(sideAng) * sideOffset;
+                const dx = tx - sp.posX;
+                const dy = ty - sp.posY;
+                const dMove = Math.hypot(dx, dy);
+                if (dMove > 0.12) {
+                  const step = Math.min(dMove, 3.6 * dt);
+                  sp.posX += (dx / dMove) * step;
+                  sp.posY += (dy / dMove) * step;
+                  sp.walkPhase = (sp.walkPhase || 0) + dt * 11.5;
+                  sp.isMoving = true;
+                } else {
+                  sp.isMoving = false;
+                }
+                // Face toward incoming vehicles on the active arm (or toward center during allClear)
+                const desiredFace = sp.allClear ? armAng + Math.PI : armAng;
+                let diff = desiredFace - (sp.facingAngle || 0);
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                sp.facingAngle = (sp.facingAngle || 0) + diff * Math.min(1, dt * 8);
+              }
+            }
+          }
         } else if (sp.type === 'tollgate' && sp.gateTimers) {
           for (const k of Object.keys(sp.gateTimers)) {
             sp.gateTimers[k] = Math.max(0, sp.gateTimers[k] - dt);
@@ -1079,31 +1199,24 @@ export class TrafficSimulation {
       }
 
       // Indonesian Street Life Behaviors (Fase 1 & Fase 2):
-      // 1. Pak Ogah: regulates unsignalized intersections by smoothly alternating arm priority every 5.0s!
+      // 1. Smart Demand-Adaptive Pak Ogah: regulates unsignalized intersections dynamically!
       if (!lane.isConnector && v.nextConnector && !v.nextConnector.isSlipMerge && !v.nextConnector.isRoundaboutLink && pakOgahByNode.size > 0) {
         const toNodeObj = this.roadGraph.nodes.get(lane.toNode);
-        const pakOgah = toNodeObj && toNodeObj.signalMode === 'priority' ? pakOgahByNode.get(toNodeObj.id) : null;
-        if (pakOgah) {
+        const isUnsignalized =
+          toNodeObj &&
+          (toNodeObj.signalMode === 'priority' || this.roadGraph.isResidentialUnsignalizedNode(toNodeObj));
+        const pakOgah = isUnsignalized ? pakOgahByNode.get(toNodeObj.id) : null;
+        if (pakOgah && pakOgah.activeSegId) {
           const distToStop = lane.lut.length - v.s;
           const isLeftFree = v.nextConnector.turnType === 'left';
           if (!isLeftFree && distToStop >= -0.8 && distToStop < 36) {
-            const nodeSegs = this.roadGraph.getNodeSegments(toNodeObj.id).filter((s) => !s.isSlipRoad && !s.isRoundabout);
-            if (nodeSegs.length >= 3) {
-              const cycleLen = 5.0;
-              const phasePos = this.time % cycleLen;
-              const activeIdx = Math.floor(this.time / cycleLen) % nodeSegs.length;
-              const isAllClear = phasePos > cycleLen - 0.85;
-              const activeSegId = nodeSegs[activeIdx].id;
-              pakOgah.activeSegId = activeSegId;
-              pakOgah.allClear = isAllClear;
-              if (isAllClear || lane.segId !== activeSegId) {
-                const poGap = Math.max(0.05, distToStop - 0.35);
-                if (poGap < gap) {
-                  gap = poGap;
-                  leaderSpeed = 0;
-                  mustStopForSignal = true;
-                  if (distToStop <= 0.3) hardStop = true;
-                }
+            if (pakOgah.allClear || lane.segId !== pakOgah.activeSegId) {
+              const poGap = Math.max(0.05, distToStop - 0.35);
+              if (poGap < gap) {
+                gap = poGap;
+                leaderSpeed = 0;
+                mustStopForSignal = true;
+                if (distToStop <= 0.3) hardStop = true;
               }
             }
           }
