@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229p" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20261229p" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229q" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20261229q" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261229p" />
+  <link rel="stylesheet" href="css/styles.css?v=20261229q" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -390,23 +390,23 @@
     </div>
 
     <div class="tsb-metrics" aria-label="Status kota dan lalu lintas">
-      <button id="btn-rci-stats" type="button" class="tsb-metric tsb-metric-btn" title="Anggaran & Pendapatan Kota — Klik untuk rincian statistik">
+      <button id="btn-rci-stats" type="button" class="tsb-metric tsb-metric-btn tsb-primary-metric" title="Anggaran & Pendapatan Kota — Klik untuk rincian statistik">
         <span id="stat-budget" class="tsb-val tsb-budget-val">Rp 150,00 M</span>
-        <span id="stat-income" class="tsb-income-val">+Rp 0</span>
+        <span id="stat-income" class="tsb-income-val tsb-sm-up">+Rp 0</span>
       </button>
 
-      <span class="tsb-sep" aria-hidden="true"></span>
+      <span class="tsb-sep tsb-sm-up" aria-hidden="true"></span>
 
-      <div class="tsb-metric" title="Populasi & Kebahagiaan Warga">
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="5.2" r="2.3"/><path d="M3.6 13c.6-2.4 2.3-3.5 4.4-3.5s3.8 1.1 4.4 3.5"/></svg>
+      <div class="tsb-metric tsb-sm-up" title="Populasi & Kebahagiaan Warga">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="5.2" r="2.3"/><path d="M3.6 13c.6-2.4 2.3-3.5 4.4-3.5s3.8 1.1 4.4 3.5"/></svg>
         <span id="stat-population" class="tsb-val">0</span>
         <span id="stat-happiness" class="tsb-sub">100%</span>
       </div>
 
-      <span class="tsb-sep" aria-hidden="true"></span>
+      <span class="tsb-sep tsb-md-up" aria-hidden="true"></span>
 
-      <div class="tsb-metric" title="Lalu Lintas: Kendaraan Aktif, Kecepatan & Kepadatan">
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="11" height="5.8" rx="1.6"/><circle cx="5" cy="11.4" r="1.1"/><circle cx="11" cy="11.4" r="1.1"/></svg>
+      <div class="tsb-metric tsb-md-up" title="Lalu Lintas: Kendaraan Aktif, Kecepatan & Kepadatan">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="11" height="5.8" rx="1.6"/><circle cx="5" cy="11.4" r="1.1"/><circle cx="11" cy="11.4" r="1.1"/></svg>
         <span id="stat-vehicles" class="tsb-val">0</span>
         <span class="tsb-dot-cong" aria-hidden="true"></span>
         <span id="stat-congestion" class="tsb-sub">0%</span>
@@ -428,31 +428,38 @@
 
     <div class="tsb-right">
       <button id="btn-undo" class="tsb-icon-btn" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8H3V5"/><path d="M3.5 8a6.5 6.5 0 111.7 6.8"/></svg>
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8H3V5"/><path d="M3.5 8a6.5 6.5 0 111.7 6.8"/></svg>
       </button>
       <button id="btn-redo" class="tsb-icon-btn tsb-tablet-up" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8h3V5"/><path d="M16.5 8a6.5 6.5 0 10-1.7 6.8"/></svg>
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8h3V5"/><path d="M16.5 8a6.5 6.5 0 10-1.7 6.8"/></svg>
       </button>
       <button id="btn-grid" class="tsb-icon-btn active tsb-desktop-only" type="button" title="Bantuan Grid Lurus (G)" aria-label="Grid">
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M10 3v14M3 10h14"/></svg>
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M10 3v14M3 10h14"/></svg>
       </button>
       <button id="btn-heatmap" class="tsb-icon-btn tsb-desktop-only" type="button" title="Peta Panas Lalu Lintas (M)" aria-label="Heatmap">
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 14c3-5 5-8 7-8s4 3 7 8"/><circle cx="10" cy="11" r="2.1" fill="currentColor"/></svg>
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 14c3-5 5-8 7-8s4 3 7 8"/><circle cx="10" cy="11" r="2.1" fill="currentColor"/></svg>
       </button>
       <button id="btn-time-of-day" class="tsb-icon-btn tsb-desktop-only" type="button" title="Waktu: Siang / Sore / Malam (T)" aria-label="Waktu">
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
       </button>
       <button id="btn-contours" class="tsb-icon-btn active tsb-desktop-only" type="button" title="Kontur Elevasi" aria-label="Kontur">
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 15.5l5-8 4 5.5 2.5-3.5 3.5 6z"/></svg>
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 15.5l5-8 4 5.5 2.5-3.5 3.5 6z"/></svg>
       </button>
       <button id="btn-reset-vehicles-hud" class="tsb-icon-btn hidden" type="button" title="Reset Kendaraan" aria-label="Reset Kendaraan"></button>
-      <button id="btn-more-menu" class="tsb-icon-btn" type="button" title="Menu Simpan, Muat & Pengaturan Peta" aria-label="Menu lainnya">
-        <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><circle cx="10" cy="4.5" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="10" cy="15.5" r="1.4"/></svg>
+      <button id="btn-more-menu" class="tsb-icon-btn" type="button" title="Menu Simpan, Muat & Statistik" aria-label="Menu lainnya">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="currentColor"><circle cx="10" cy="4.5" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="10" cy="15.5" r="1.4"/></svg>
       </button>
     </div>
 
     <!-- Clean Overflow Menu Popover -->
     <div id="more-menu-pop" class="more-menu-pop hidden" role="menu">
+      <div id="menu-stats-summary" class="menu-stats-summary">
+        <div class="mss-item"><span>Penduduk</span><strong id="mss-pop">0</strong></div>
+        <div class="mss-item"><span>Bahagia</span><strong id="mss-happy">100%</strong></div>
+        <div class="mss-item"><span>Kendaraan</span><strong id="mss-veh">0</strong></div>
+        <div class="mss-item"><span>Macet</span><strong id="mss-cong">0%</strong></div>
+      </div>
+      <div class="menu-sep mss-sep"></div>
       <button id="btn-save" class="menu-row-btn" type="button">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 3h10l3 3v11H4V3z"/><path d="M7 3v5h6V3M7 17v-5h6v5"/></svg>
         Simpan Peta
@@ -1053,6 +1060,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261229p"></script>
+  <script type="module" src="js/main.js?v=20261229q"></script>
 </body>
 </html>

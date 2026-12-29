@@ -4000,6 +4000,14 @@ function loop(now) {
         el.statHappiness.textContent = `${h}%`;
         el.statHappiness.style.color = h >= 75 ? '#34d399' : h >= 52 ? '#fbbf24' : '#f87171';
       }
+      const mssPop = document.getElementById('mss-pop');
+      if (mssPop) mssPop.textContent = zoneManager.stats.population;
+      const mssHappy = document.getElementById('mss-happy');
+      if (mssHappy) mssHappy.textContent = `${zoneManager.stats.happiness ?? 100}%`;
+      const mssVeh = document.getElementById('mss-veh');
+      if (mssVeh) mssVeh.textContent = sim.stats.count;
+      const mssCong = document.getElementById('mss-cong');
+      if (mssCong) mssCong.textContent = `${sim.stats.congestionPct}%`;
       computeCityEconomy();
       updateEconomyHUD();
       updateRciStatsModal();
