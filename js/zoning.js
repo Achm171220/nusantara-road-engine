@@ -360,6 +360,9 @@ export function getLotAccessSpec(zone) {
     y: cy + lx * sa + ly * ca,
   });
 
+  const parkAngleIn = ang + Math.PI * 0.5;  // strictly perpendicular facing into lot (+Y local)
+  const parkAngleOut = ang - Math.PI * 0.5; // strictly perpendicular facing out to road (-Y local)
+
   if (type === 'residential') {
     const localSlots =
       lvl <= 1
@@ -380,6 +383,8 @@ export function getLotAccessSpec(zone) {
       allowHeavy: false,
       disappearOnEnter: true,
       capacity: localSlots.length,
+      parkAngleIn,
+      parkAngleOut,
       entryPt: toWorld(0, -hd + 0.6),
       exitPt: toWorld(0, -hd + 0.6),
       parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),
@@ -418,6 +423,8 @@ export function getLotAccessSpec(zone) {
       allowHeavy: true,
       disappearOnEnter: false,
       capacity: localSlots.length,
+      parkAngleIn,
+      parkAngleOut,
       entryPt: toWorld(lvl >= 3 ? -hw * 0.45 : -hw * 0.25, -hd + 0.8),
       exitPt: toWorld(lvl >= 3 ? hw * 0.45 : hw * 0.25, -hd + 0.8),
       parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),
@@ -452,6 +459,8 @@ export function getLotAccessSpec(zone) {
     allowHeavy: true,
     disappearOnEnter: false,
     capacity: localSlots.length,
+    parkAngleIn,
+    parkAngleOut,
     entryPt: toWorld(-hw * 0.35, -hd + 0.8),
     exitPt: toWorld(hw * 0.35, -hd + 0.8),
     parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),

@@ -4781,7 +4781,12 @@ export class GameRenderer {
       isPlainAsphaltJunction: allPlainAsphalt && elevation >= 0,
       isRoundaboutNode: Boolean(node.roundaboutId),
       isSlipJunction: Boolean(shared.isSlipJunction),
-      isSignalized: !node.roundaboutId && !shared.isSlipJunction && node.signalMode !== 'priority' && connected.length >= 3,
+      isSignalized:
+        !node.roundaboutId &&
+        !shared.isSlipJunction &&
+        node.signalMode !== 'priority' &&
+        connected.length >= 3 &&
+        (!(allDirt || allPaving || allPlainAsphalt) || node.signalMode === 'manual'),
     };
   }
 
@@ -7825,22 +7830,27 @@ export class GameRenderer {
         if (inLanes.length === 0) continue;
 
         const segLen = Math.max(1, dist(n0.x, n0.y, n1.x, n1.y));
-        // Align pole precisely beside the Red Motorcycle Box (NEVER inside intersection asphalt!)
-        const distFromNode = arm.setback + 4.4;
+        const isLocalSurface = seg.type === 'dirt' || seg.type === 'paving' || seg.type === 'plain_asphalt';
+        // Align pole precisely beside the stop line / Red Motorcycle Box (NEVER inside junction surface!)
+        const distFromNode = Math.min(segLen * 0.42, arm.setback + (isLocalSurface ? 3.0 : 4.4));
         const t = isStart ? Math.min(0.45, distFromNode / segLen) : Math.max(0.55, 1 - distFromNode / segLen);
         const p = quadPoint(n0, seg.ctrl, n1, t);
         const tan = quadTangent(n0, seg.ctrl, n1, t);
         const outAngle = isStart ? Math.atan2(tan.y, tan.x) : Math.atan2(-tan.y, -tan.x);
         const nrm = { x: -Math.sin(outAngle), y: Math.cos(outAngle) };
 
-        // Position pole neatly on the left sidewalk side for incoming traffic (Indonesia LHT)
-        const sideOffset = spec.carriagewayW * 0.5 + (seg.sidewalk ? 1.85 : 1.55);
+        // Position pole neatly outside the kerb/earthen edge on the left side (Indonesia LHT)
+        const sideOffset = spec.pavedW * 0.5 + (seg.type === 'dirt' ? 2.2 : seg.sidewalk ? 1.65 : 1.35);
         const lx = p.x + nrm.x * sideOffset;
         const ly = p.y + nrm.y * sideOffset;
 
         const color = roadGraph.getApproachSignalColor(node.id, seg.id);
         const isMultiLane = inLanes.length >= 2;
-        const gantryReach = isMultiLane ? Math.min(6.5, inLanes.length * 2.2 + 1.4) : 2.1;
+        const gantryReach = isMultiLane
+          ? Math.min(6.5, inLanes.length * 2.2 + 1.4)
+          : isLocalSurface
+            ? 2.4
+            : 2.1;
 
         ctx.save();
         ctx.translate(lx, ly);

@@ -1617,10 +1617,17 @@ export class RoadGraph {
     }
   }
 
+  isResidentialUnsignalizedNode(node) {
+    if (!node || node.signalMode === 'manual') return false;
+    const segs = this.getNodeSegments(node.id);
+    if (segs.length === 0) return false;
+    return segs.every((s) => s.type === 'dirt' || s.type === 'paving' || s.type === 'plain_asphalt');
+  }
+
   updateTrafficLights(dt, demandByNode = null) {
     for (const node of this.nodes.values()) {
       const deg = this.getNodeDegree(node.id);
-      if (deg < 3 || node.signalMode === 'priority' || node.roundaboutId) {
+      if (deg < 3 || node.signalMode === 'priority' || node.roundaboutId || this.isResidentialUnsignalizedNode(node)) {
         node.signalState = 'green';
         node.pendingPhase = null;
         continue;
@@ -1713,7 +1720,7 @@ export class RoadGraph {
   getApproachSignalColor(nodeId, segId) {
     const node = this.nodes.get(nodeId);
     if (!node) return 'green';
-    if (node.signalMode === 'priority' || node.roundaboutId) return 'green';
+    if (node.signalMode === 'priority' || node.roundaboutId || this.isResidentialUnsignalizedNode(node)) return 'green';
     const phases = this.getJunctionPhases(nodeId);
     if (phases.length < 2) return 'green';
     const activeGroup = phases[node.signalPhase % phases.length];

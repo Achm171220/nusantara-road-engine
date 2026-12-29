@@ -1759,16 +1759,20 @@ export class TrafficSimulation {
       if (slotIdx < 0) continue;
 
       const parkPt = access.parkSlots[slotIdx];
-      const inAng = Math.atan2(parkPt.y - access.entryPt.y, parkPt.x - access.entryPt.x);
+      // Strictly perpendicular entry tangent (facing straight into the bay!)
+      const inAng = access.parkAngleIn;
+      const inDx = Math.cos(inAng);
+      const inDy = Math.sin(inAng);
       const chord = dist(pose.x, pose.y, parkPt.x, parkPt.y);
-      const h = Math.max(2.5, Math.min(8.5, chord * 0.42));
+      const hIn = Math.max(2.6, Math.min(7.2, chord * 0.48));
+      const hOut = Math.max(2.8, Math.min(7.8, chord * 0.46));
 
       const lut = this._buildBezierLUT(
         { x: pose.x, y: pose.y },
-        { x: pose.x + fx * h, y: pose.y + fy * h },
-        { x: parkPt.x - Math.cos(inAng) * h * 0.85, y: parkPt.y - Math.sin(inAng) * h * 0.85 },
+        { x: pose.x + fx * hOut, y: pose.y + fy * hOut },
+        { x: parkPt.x - inDx * hIn, y: parkPt.y - inDy * hIn },
         parkPt,
-        16
+        18
       );
       if (lut.length < 1.5) continue;
 
@@ -1778,11 +1782,12 @@ export class TrafficSimulation {
       v.lotS = 0;
       v.lotZoneId = z.id;
       v.lotSlotIdx = slotIdx;
+      v.lotParkAngle = access.parkAngleIn;
       v.lotDisappear = access.disappearOnEnter;
       v.lotDwellTimer =
         access.type === 'commercial' ? 3.5 + Math.random() * 5.0 : 5.0 + Math.random() * 7.0;
       v.lotExitLaneId = lane.id;
-      v.lotExitS = this._projectPointOntoLUT(lane.lut, access.exitPt.x, access.exitPt.y);
+      v.lotExitS = this._projectPointOntoLUT(lane.lut, parkPt.x, parkPt.y);
       v.signal = 'left';
       v.braking = true;
       v.alpha = 1;
@@ -1802,8 +1807,8 @@ export class TrafficSimulation {
         return;
       }
       const frac = clamp(v.lotS / lut.length, 0, 1);
-      const spd = lerp(Math.max(3.6, v.speed * 0.82), 2.4, frac);
-      v.speed = clamp(spd, 2.0, 6.2);
+      const spd = lerp(Math.max(3.6, v.speed * 0.82), 2.2, frac);
+      v.speed = clamp(spd, 1.9, 6.0);
       v.lotS = Math.min(lut.length, v.lotS + v.speed * dt);
       const p = sampleLUT(lut, v.lotS);
       v.x = p.x;
@@ -1820,8 +1825,9 @@ export class TrafficSimulation {
           v.dead = true;
           this._releaseLotSlot(v);
         } else {
-          // Commercial / Industrial: stay visibly parked inside lot
+          // Commercial / Industrial: park STRICTLY perpendicular to the road!
           v.lotState = 'dwelling';
+          if (v.lotParkAngle !== undefined) v.angle = v.lotParkAngle;
           v.speed = 0;
           v.braking = false;
           v.signal = 'none';
@@ -1850,7 +1856,7 @@ export class TrafficSimulation {
         return;
       }
 
-      const mergeS = Math.min(lane.lut.length - 2.5, Math.max(2, v.lotExitS + 9.5));
+      const mergeS = Math.min(lane.lut.length - 2.5, Math.max(2, v.lotExitS + 11.5));
       if (!this._isLaneSafeForMerge(lane, mergeS, v.spec.length + 7.5, laneMap)) {
         // Wait smoothly for a safe gap on the main road
         v.lotDwellTimer = 0.35;
@@ -1858,15 +1864,19 @@ export class TrafficSimulation {
       }
 
       const endPose = sampleLUT(lane.lut, mergeS);
-      const outAng = Math.atan2(access.exitPt.y - v.y, access.exitPt.x - v.x);
+      // Exit straight perpendicular out from the parking bay toward the road, then merge tangentially!
+      const outAng = access.parkAngleOut;
+      const outDx = Math.cos(outAng);
+      const outDy = Math.sin(outAng);
       const chord = dist(v.x, v.y, endPose.x, endPose.y);
-      const h = Math.max(2.5, Math.min(8.0, chord * 0.44));
+      const hStart = Math.max(2.6, Math.min(7.2, chord * 0.48));
+      const hEnd = Math.max(2.8, Math.min(8.2, chord * 0.48));
       const lut = this._buildBezierLUT(
         { x: v.x, y: v.y },
-        { x: v.x + Math.cos(outAng) * h, y: v.y + Math.sin(outAng) * h },
-        { x: endPose.x - Math.cos(endPose.angle) * h, y: endPose.y - Math.sin(endPose.angle) * h },
+        { x: v.x + outDx * hStart, y: v.y + outDy * hStart },
+        { x: endPose.x - Math.cos(endPose.angle) * hEnd, y: endPose.y - Math.sin(endPose.angle) * hEnd },
         { x: endPose.x, y: endPose.y },
-        16
+        18
       );
       this._releaseLotSlot(v);
       v.lane = lane;
