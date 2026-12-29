@@ -2697,8 +2697,10 @@ function computeSmartSnap(wx, wy, elev, shiftKey = false) {
     return baseSnap;
   }
 
+  const isFreehandPed = uiState.buildConfig && uiState.buildConfig.type === 'pedestrian' && !shiftKey;
+
   // Priority 3: Magnetic straight/45° angle snap from active buildStart (or Shift forced snap)
-  if ((uiState.showGrid || shiftKey) && uiState.buildStart && (uiState.tool === 'straight' || uiState.tool === 'curve')) {
+  if (!isFreehandPed && (uiState.showGrid || shiftKey) && uiState.buildStart && (uiState.tool === 'straight' || uiState.tool === 'curve')) {
     const dx = wx - uiState.buildStart.x;
     const dy = wy - uiState.buildStart.y;
     const len = Math.hypot(dx, dy);
@@ -2723,7 +2725,7 @@ function computeSmartSnap(wx, wy, elev, shiftKey = false) {
   }
 
   // Priority 4: Gentle 25m world alignment grid snap when grid helper is enabled
-  if (uiState.showGrid && (uiState.tool === 'straight' || uiState.tool === 'curve')) {
+  if (!isFreehandPed && uiState.showGrid && (uiState.tool === 'straight' || uiState.tool === 'curve')) {
     const grid = camera.zoom > 0.85 ? 25 : 50;
     const gx = Math.round(wx / grid) * grid;
     const gy = Math.round(wy / grid) * grid;

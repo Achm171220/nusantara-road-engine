@@ -689,6 +689,8 @@ export class GameRenderer {
       this._drawHillEmbankments(ctx);
       this._drawBridgeShadows(ctx);
       this._drawRoadsideBuildings(ctx, camera);
+      // 8a-0. Draw narrow pedestrian footpaths BENEATH parks, mosques, schools & buildings so paths never cover them
+      this._drawRoadLayer(ctx, roadGraph, 0, uiState, 'only');
       if (zoneManager) {
         this._drawZones(ctx, zoneManager, camera, sim ? sim.time : 0, uiState);
         this._drawFreeNatureProps(ctx, zoneManager, camera, sim ? sim.time : 0);
@@ -702,8 +704,8 @@ export class GameRenderer {
       this._drawOpenUnderpassRamps(ctx, roadGraph, uiState);
     }
 
-    // 8b. Ground Road Layer (0)
-    this._drawRoadLayer(ctx, roadGraph, 0, uiState);
+    // 8b. Ground Road Layer (0, excluding pedestrian walkways already rendered beneath zones)
+    this._drawRoadLayer(ctx, roadGraph, 0, uiState, 'skip');
 
     // 8c. Flush Asphalt Markings: Bus Stop, Ojol/GTO & Railway Crossing Planks + X KA + Garis Henti (BELOW ground vehicles!)
     if (zoneManager) {
@@ -6252,19 +6254,20 @@ export class GameRenderer {
     return this._roadGeomCache;
   }
 
-  _drawRoadLayer(ctx, roadGraph, elevation, uiState) {
+  _drawRoadLayer(ctx, roadGraph, elevation, uiState, pedFilter = 'all') {
     const segs = [];
     const slipSegs = [];
     for (const seg of roadGraph.segments.values()) {
       const el = roadGraph.getSegmentElevations(seg);
-      if (el.renderLayer === elevation) {
-        if (seg.isSlipRoad) slipSegs.push(seg);
-        else segs.push(seg);
-      }
+      if (el.renderLayer !== elevation) continue;
+      if (pedFilter === 'only' && seg.type !== 'pedestrian') continue;
+      if (pedFilter === 'skip' && seg.type === 'pedestrian') continue;
+      if (seg.isSlipRoad) slipSegs.push(seg);
+      else segs.push(seg);
     }
     const geom = this._getRoadLayerGeom(roadGraph);
-    const junctions = geom.junctionsByLayer.get(elevation) || [];
-    const bendInfos = geom.bendsByLayer.get(elevation) || [];
+    const junctions = pedFilter === 'only' ? [] : (geom.junctionsByLayer.get(elevation) || []);
+    const bendInfos = pedFilter === 'only' ? [] : (geom.bendsByLayer.get(elevation) || []);
     const { trimDistByEnd, rbOuterTrimByEnd, bendTrimByEnd } = geom;
 
     if (segs.length === 0 && slipSegs.length === 0 && junctions.length === 0 && bendInfos.length === 0) return;
@@ -6273,7 +6276,7 @@ export class GameRenderer {
       const btS = bendTrimByEnd.get(`${seg.id}_s`) || 0;
       const btE = bendTrimByEnd.get(`${seg.id}_e`) || 0;
       const hasConn = roadGraph.getNodeDegree(n0.id) >= 2 || roadGraph.getNodeDegree(n1.id) >= 2;
-      ctx.lineCap = btS > 0 || btE > 0 || hasConn ? 'butt' : 'round';
+      ctx.lineCap = seg.type === 'pedestrian' ? 'round' : (btS > 0 || btE > 0 || hasConn ? 'butt' : 'round');
       this._traceSubQuad(ctx, n0, seg.ctrl, n1, btS, 1 - btE);
     };
 
@@ -8578,7 +8581,7 @@ export class GameRenderer {
       }
 
       // Live Sudirman / TransJabodetabek Roadside Bus Stop Preview
-      if (uiState.zoneBrush === 'busstop' && zoneManager) {
+      if (tool === 'zone' && uiState.zoneBrush === 'busstop' && zoneManager) {
         const snap = zoneManager.computeBusStopPlacement(pointerWorld.x, pointerWorld.y, roadGraph, terrain);
         if (snap.ok) {
           ctx.save();
@@ -8642,6 +8645,7 @@ export class GameRenderer {
 
       // Live Preview for Indonesian Street Facilities: Pangkalan Ojol, Pak Ogah, Gerbang Tol GTO, Pos Polantas
       if (
+        tool === 'zone' &&
         (uiState.zoneBrush === 'ojol' ||
           uiState.zoneBrush === 'pakogah' ||
           uiState.zoneBrush === 'tollgate' ||

@@ -49,16 +49,17 @@ export function defaultLaneDirs(lanes, direction) {
 }
 
 export function computeRoadGeometrySpec(seg) {
-  const lanes = Math.max(1, Math.min(12, seg.lanes || 2));
-  const lw = clamp(Number(seg.laneWidth) || LANE_WIDTH, 2.8, 4.8);
+  const isPed = seg.type === 'pedestrian';
+  const lanes = isPed ? 1 : Math.max(1, Math.min(12, seg.lanes || 2));
+  const lw = isPed ? 1.6 : clamp(Number(seg.laneWidth) || LANE_WIDTH, 2.8, 4.8);
   const laneDirs = Array.isArray(seg.laneDirs) && seg.laneDirs.length === lanes
     ? seg.laneDirs
     : defaultLaneDirs(lanes, seg.direction || 'both');
 
-  const hasMedian = Boolean(seg.median && lanes >= 2 && laneDirs.includes(1) && laneDirs.includes(-1));
+  const hasMedian = !isPed && Boolean(seg.median && lanes >= 2 && laneDirs.includes(1) && laneDirs.includes(-1));
   const medianW = hasMedian ? MEDIAN_WIDTH : 0;
-  const shoulderW = seg.shoulder ? SHOULDER_WIDTH : 0;
-  const sidewalkW = seg.sidewalk ? SIDEWALK_WIDTH : 0;
+  const shoulderW = !isPed && seg.shoulder ? SHOULDER_WIDTH : 0;
+  const sidewalkW = isPed ? 0.35 : (seg.sidewalk ? SIDEWALK_WIDTH : 0);
 
   const carriagewayW = lanes * lw + medianW;
   const pavedW = carriagewayW + shoulderW * 2;
