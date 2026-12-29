@@ -892,28 +892,44 @@ function generateRegionGatewayRoads(graph, terrain, region) {
       maxT = Math.min(tx, ty);
     }
 
-    const outerR = Math.max(180, maxT - 32);
-    const stubLen = Math.min(gw.len || 160, Math.max(95, outerR * 0.22));
+    const borderX = dx * maxT;
+    const borderY = dy * maxT;
+    const insideLen = Math.min(gw.len || 165, Math.max(110, maxT * 0.24));
+    const maxOutsideR = halfSize * 0.985;
+    const desiredOuterR = maxT + 135;
+    const outerR = Math.max(maxT + 55, Math.min(desiredOuterR, maxOutsideR / Math.max(0.25, Math.max(Math.abs(dx), Math.abs(dy)))));
+    let innerR = Math.max(140, maxT - insideLen);
+
     let ox = dx * outerR;
     let oy = dy * outerR;
-    let ix = dx * (outerR - stubLen);
-    let iy = dy * (outerR - stubLen);
+    let ix = dx * innerR;
+    let iy = dy * innerR;
 
-    // Ensure points stay inside boundary & clear of deep water if possible
-    if (isPointInWater && isPointInWater(ox, oy, terrain)) {
+    // Keep the playable inner end clear of deep water and inside the region boundary
+    if (isPointInWater && isPointInWater(ix, iy, terrain)) {
       for (let shift = 28; shift <= 140; shift += 28) {
-        const cx = dx * (outerR - shift);
-        const cy = dy * (outerR - shift);
+        const cx = dx * Math.max(120, innerR - shift);
+        const cy = dy * Math.max(120, innerR - shift);
         if (!isPointInWater(cx, cy, terrain) && isPointInBoundary(cx, cy, terrain)) {
-          ox = cx;
-          oy = cy;
-          ix = dx * Math.max(120, outerR - shift - stubLen);
-          iy = dy * Math.max(120, outerR - shift - stubLen);
+          ix = cx;
+          iy = cy;
+          innerR = Math.max(120, innerR - shift);
           break;
         }
       }
     }
-    if (!isPointInBoundary(ox, oy, terrain) || !isPointInBoundary(ix, iy, terrain)) {
+    if (!isPointInBoundary(ix, iy, terrain)) {
+      for (let shift = 24; shift <= 180; shift += 24) {
+        const cx = dx * Math.max(100, innerR - shift);
+        const cy = dy * Math.max(100, innerR - shift);
+        if (isPointInBoundary(cx, cy, terrain)) {
+          ix = cx;
+          iy = cy;
+          break;
+        }
+      }
+    }
+    if (!isPointInBoundary(ix, iy, terrain)) {
       continue;
     }
 
@@ -931,14 +947,24 @@ function generateRegionGatewayRoads(graph, terrain, region) {
       elevation: 0,
       busway: false,
     };
+    const spec = computeRoadGeometrySpec(cfg);
 
     const nOut = graph.addNode(ox, oy, 0);
     const nIn = graph.addNode(ix, iy, 0);
     graph.insertSegmentWithIntersections(nOut.id, nIn.id, cfg);
 
+    // Place badge just beyond the region border so name & direction are clearly readable
+    const labelR = Math.min(outerR - 18, maxT + 68);
     gatewayLabels.push({
-      x: ox,
-      y: oy - 22,
+      x: dx * labelR,
+      y: dy * labelR - 18,
+      cutX: ox,
+      cutY: oy,
+      borderX,
+      borderY,
+      dx,
+      dy,
+      width: (spec && spec.totalW) || 14,
       name: gw.name,
       arrow: gw.arrow || '↗',
       roadType: gw.type,
@@ -1171,6 +1197,21 @@ function initGameUI() {
       setTrafficLevel(lvl);
       showToast(`Level kepadatan kendaraan: ${lvl}%`, 1600);
     });
+  }
+  const compactForwarders = [
+    ['btn-grid-mobile', 'btn-grid'],
+    ['btn-heatmap-mobile', 'btn-heatmap'],
+    ['btn-time-mobile', 'btn-time-of-day'],
+  ];
+  for (const [mobileId, targetId] of compactForwarders) {
+    const mBtn = document.getElementById(mobileId);
+    const tBtn = document.getElementById(targetId);
+    if (mBtn && tBtn) {
+      mBtn.addEventListener('click', () => {
+        el.moreMenuPop.classList.add('hidden');
+        tBtn.click();
+      });
+    }
   }
   el.btnLoad.addEventListener('click', () => {
     el.moreMenuPop.classList.add('hidden');

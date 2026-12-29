@@ -1869,15 +1869,77 @@ select:focus {
   white-space: nowrap;
 }
 
-/* ==================== Responsive: Tablet (<= 960px) ==================== */
+/* ==================== Responsive: Compact Desktop / Tablet (<= 1239px) ==================== */
+
+.compact-only {
+  display: none !important;
+}
+
+@media (max-width: 1239px) {
+  .desktop-only {
+    display: none !important;
+  }
+
+  .compact-only {
+    display: flex !important;
+  }
+
+  .top-hud {
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 6px;
+    column-gap: 6px;
+  }
+
+  .hud-brand-group {
+    order: 1;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .hud-actions-group {
+    order: 2;
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+
+  /* Move stats capsule cleanly to a slim second row so nothing ever overflows */
+  .hud-stats-group {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: 100%;
+    width: fit-content;
+    margin: 0 auto;
+    justify-content: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 3px 6px;
+    border-radius: 999px;
+  }
+
+  .hud-stats-group::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Hide secondary icon buttons on compact bar (still 1-tap inside Overflow Menu ⋮) */
+  #btn-grid,
+  #btn-heatmap,
+  #btn-time-of-day,
+  #btn-contours,
+  #btn-reset-vehicles-hud,
+  #btn-redo {
+    display: none !important;
+  }
+
+  .more-menu-pop {
+    top: calc(max(10px, env(safe-area-inset-top)) + 44px);
+  }
+}
 
 @media (max-width: 960px) {
   .region-body {
     grid-template-columns: 1fr;
-  }
-
-  .desktop-only {
-    display: none !important;
   }
 }
 
@@ -1893,28 +1955,83 @@ select:focus {
   }
 
   .top-hud {
-    gap: 4px;
-    flex-wrap: nowrap;
+    gap: 5px;
+    row-gap: 5px;
+    flex-wrap: wrap;
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
   }
 
   .hud-group {
-    padding: 3px 4px;
+    padding: 3px 5px;
     gap: 3px;
-  }
-
-  .chip-btn {
-    max-width: 112px;
-    padding: 5px 8px;
-    font-size: 11.5px;
+    border-radius: 999px;
   }
 
   .hud-stats-group {
-    display: none;
+    display: flex !important;
+    width: 100%;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 3px 6px;
+  }
+
+  .stat-pill {
+    flex-shrink: 0;
+    padding: 2.5px 6px;
+    gap: 3.5px;
+    border-radius: 999px;
+  }
+
+  .stat-value {
+    font-size: 11px;
+  }
+
+  .budget-pill {
+    gap: 4px;
+    padding: 2.5px 7px;
+  }
+
+  .stat-income-badge {
+    font-size: 9.5px;
+    padding: 1px 4px;
+  }
+
+  .chip-btn {
+    max-width: 118px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
+
+  .region-name-txt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .traffic-level-group .seg-btn {
+    min-width: 24px;
+    height: 24px;
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+
+  .sim-speed-group .seg-btn {
+    height: 26px;
+    padding: 0 6px;
+    font-size: 11px;
   }
 
   .icon-btn {
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+  }
+
+  .more-menu-pop {
+    top: calc(max(8px, env(safe-area-inset-top)) + 40px);
+    right: max(8px, env(safe-area-inset-right));
   }
 
   .tool-dock {
