@@ -1958,7 +1958,8 @@ function setTool(tool) {
   if (tool === 'road') {
     tool = uiState.roadSubTool || 'straight';
   }
-  const isRoadMode = tool === 'straight' || tool === 'curve' || tool === 'slip';
+  const isRoadMode = tool === 'straight' || tool === 'curve' || tool === 'slip' || tool === 'roundabout';
+  const isDrawRoad = tool === 'straight' || tool === 'curve';
   if (isRoadMode) {
     uiState.roadSubTool = tool;
   }
@@ -1996,14 +1997,21 @@ function setTool(tool) {
   if (dockSubBar) {
     dockSubBar.classList.toggle('hidden', !isRoadMode);
   }
+  const elevPill = document.getElementById('elev-quick-pill');
+  if (elevPill) elevPill.classList.toggle('hidden', !isDrawRoad);
+  if (el.btnParallel) el.btnParallel.classList.toggle('hidden', !isDrawRoad);
   if (el.zoneBrushStrip && el.roadTypeStrip) {
     const isZone = tool === 'zone';
     const isService = tool === 'service';
     const isSlip = tool === 'slip';
+    const showRoadStrip = isDrawRoad || tool === 'upgrade';
+    const hasSubStrip = isZone || isService || isSlip || showRoadStrip;
     el.zoneBrushStrip.classList.toggle('hidden', !isZone);
     if (el.serviceBrushStrip) el.serviceBrushStrip.classList.toggle('hidden', !isService);
     if (el.slipOptionsStrip) el.slipOptionsStrip.classList.toggle('hidden', !isSlip);
-    el.roadTypeStrip.classList.toggle('hidden', isZone || isService || isSlip);
+    el.roadTypeStrip.classList.toggle('hidden', !showRoadStrip);
+    const divider = document.getElementById('dock-divider');
+    if (divider) divider.classList.toggle('hidden', !hasSubStrip);
   }
   canvas.style.cursor = tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : 'crosshair';
   syncPropsPanel();
