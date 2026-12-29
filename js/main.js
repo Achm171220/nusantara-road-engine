@@ -896,8 +896,8 @@ function generateRegionGatewayRoads(graph, terrain, region) {
     const borderY = dy * maxT;
     const insideLen = Math.min(gw.len || 165, Math.max(110, maxT * 0.24));
     const maxOutsideR = halfSize * 0.985;
-    const desiredOuterR = maxT + 135;
-    const outerR = Math.max(maxT + 55, Math.min(desiredOuterR, maxOutsideR / Math.max(0.25, Math.max(Math.abs(dx), Math.abs(dy)))));
+    const desiredOuterR = maxT + 56;
+    const outerR = Math.max(maxT + 28, Math.min(desiredOuterR, maxOutsideR / Math.max(0.25, Math.max(Math.abs(dx), Math.abs(dy)))));
     let innerR = Math.max(140, maxT - insideLen);
 
     let ox = dx * outerR;
@@ -953,11 +953,11 @@ function generateRegionGatewayRoads(graph, terrain, region) {
     const nIn = graph.addNode(ix, iy, 0);
     graph.insertSegmentWithIntersections(nOut.id, nIn.id, cfg);
 
-    // Place badge just beyond the region border so name & direction are clearly readable
-    const labelR = Math.min(outerR - 18, maxT + 68);
+    // Place badge just outside the solid soft-red region border
+    const labelR = maxT + 38;
     gatewayLabels.push({
       x: dx * labelR,
-      y: dy * labelR - 18,
+      y: dy * labelR,
       cutX: ox,
       cutY: oy,
       borderX,

@@ -641,42 +641,7 @@ export class GameRenderer {
     const bounds = camera.getVisibleBounds();
     ctx.save();
 
-    // 1. Clean fade-out & severed edge cap where each gateway stub enters the neighboring city
-    for (const gw of terrain.gatewayLabels) {
-      if (typeof gw.cutX !== 'number' || typeof gw.cutY !== 'number') continue;
-      if (gw.cutX < bounds.minX - 240 || gw.cutX > bounds.maxX + 240 || gw.cutY < bounds.minY - 240 || gw.cutY > bounds.maxY + 240) {
-        continue;
-      }
-      const ang = Math.atan2(gw.dy || 0, gw.dx || 1);
-      const halfW = (gw.width || 16) * 0.68 + 8;
-      const fadeLen = 64;
-
-      ctx.save();
-      ctx.translate(gw.cutX, gw.cutY);
-      ctx.rotate(ang);
-
-      // Soft gradient fade into the muted neighboring territory backdrop
-      const grad = ctx.createLinearGradient(-fadeLen, 0, 8, 0);
-      grad.addColorStop(0, 'rgba(156, 165, 154, 0)');
-      grad.addColorStop(0.55, 'rgba(156, 165, 154, 0.72)');
-      grad.addColorStop(0.9, 'rgba(156, 165, 154, 0.96)');
-      grad.addColorStop(1, TERRAIN_COLORS.outsideBg);
-      ctx.fillStyle = grad;
-      ctx.fillRect(-fadeLen, -halfW, fadeLen + 14, halfW * 2);
-
-      // Subtle dashed severed-road cut indicator right near the outer edge
-      ctx.strokeStyle = 'rgba(28, 42, 34, 0.34)';
-      ctx.lineWidth = Math.max(1.2, 2 / Math.max(0.4, camera.zoom));
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(-4, -halfW * 0.85);
-      ctx.lineTo(-4, halfW * 0.85);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
-    }
-
-    // 2. Crisp directional neighbor-city badge preserving name & direction
+    // Crisp directional neighbor-city badge preserving name & direction
     const invZ = Math.max(0.55, Math.min(2.6, 1 / Math.max(0.32, camera.zoom)));
     const fontSize = Math.round(11.5 * invZ);
     ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
@@ -695,8 +660,8 @@ export class GameRenderer {
       const bx = gw.x - boxW * 0.5;
       const by = gw.y - boxH * 0.5;
 
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.50)';
       ctx.lineWidth = Math.max(1, 1.2 * invZ);
       ctx.beginPath();
       const r = boxH * 0.5;
@@ -769,7 +734,16 @@ export class GameRenderer {
       if (uiState.showGrid && isRoadBuildTool && camera.zoom >= 0.25) {
         this._drawAlignmentGrid(ctx, terrain, camera, true);
       }
-      this._drawRegionBorder(ctx, terrain, camera);
+    }
+
+    // Clip all playable roads, markings, vehicles, bridges & buildings strictly to the exact jagged region boundary!
+    const hasRegionClip = Boolean(
+      terrain && Array.isArray(terrain.boundaryPolygons) && terrain.boundaryPolygons.length > 0
+    );
+    if (hasRegionClip) {
+      ctx.save();
+      this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
+      ctx.clip();
     }
 
     // LAYER 8: Player Roads, Road Bridges, Buildings & Vehicles
@@ -852,6 +826,13 @@ export class GameRenderer {
     this._drawRoadLayer(ctx, roadGraph, 2, uiState);
     this._drawVehicles(ctx, sim.vehicles, 2, sim.time);
     this._drawTrafficLights(ctx, roadGraph, 2);
+
+    if (hasRegionClip) {
+      ctx.restore();
+    }
+    if (terrain) {
+      this._drawRegionBorder(ctx, terrain, camera);
+    }
 
     // 7b. Traffic Density Heatmap & Phase 4 Live Bottleneck Alerts!
     if (uiState.showHeatmap) {
@@ -7239,19 +7220,18 @@ export class GameRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // 2. Crisp thin minimalist dashed boundary outline
+    // 2. Crisp solid continuous soft-red boundary outline (no dashes)
     ctx.save();
     this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.strokeStyle = TERRAIN_COLORS.boundaryHalo;
-    ctx.lineWidth = 2.6 * invZ;
+    ctx.lineWidth = Math.max(2.6, 3.6 * invZ);
     ctx.stroke();
     ctx.strokeStyle = TERRAIN_COLORS.boundaryStroke;
-    ctx.lineWidth = 1.35 * invZ;
-    ctx.setLineDash([7 * invZ, 5 * invZ]);
-    ctx.stroke();
+    ctx.lineWidth = Math.max(1.6, 2.0 * invZ);
     ctx.setLineDash([]);
+    ctx.stroke();
     ctx.restore();
   }
 
