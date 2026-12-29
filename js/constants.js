@@ -258,7 +258,7 @@ export const ROAD_TYPES = {
   },
 };
 
-export const STARTING_BUDGET = 1500000000; // Rp 1,5 M modal awal
+export const STARTING_BUDGET = 50000000000; // Rp 50 Miliar modal awal
 export const TRAFFIC_LEVELS = [25, 50, 75, 100];
 
 export function formatRupiah(amount) {

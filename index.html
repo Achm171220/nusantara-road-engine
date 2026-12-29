@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261229f" />
+  <link rel="stylesheet" href="css/styles.css?v=20261229g" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -398,17 +398,17 @@
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><circle cx="6" cy="6.8" r="0.7" fill="currentColor"/><circle cx="10" cy="6.8" r="0.7" fill="currentColor"/><path d="M5.6 9.8c.7 1 1.5 1.4 2.4 1.4s1.7-.4 2.4-1.4" stroke-linecap="round"/></svg>
         <span id="stat-happiness" class="stat-value">100%</span>
       </div>
-      <div class="stat-pill budget-pill" title="Anggaran Kota & Pendapatan bersih per siklus (Modal awal Rp 1,50 M · Biaya perawatan jalan otomatis)">
-        <span id="stat-budget" class="stat-value">Rp 1,50 M</span>
+      <div class="stat-pill budget-pill" title="Anggaran Kota & Pendapatan bersih per siklus (Modal awal Rp 50 Miliar · Hanya berkurang saat mulai membangun jalan)">
+        <span id="stat-budget" class="stat-value">Rp 50,00 M</span>
         <span id="stat-income" class="stat-income-badge">+Rp 0</span>
       </div>
-      <div class="stat-pill rci-pill" title="Permintaan Zona (Penduduk / Komersil / Industri)">
+      <button id="btn-rci-stats" type="button" class="stat-pill rci-pill rci-clickable" title="Klik untuk melihat statistik Penduduk (Hijau), Komersil (Biru), & Industri (Kuning)">
         <div class="rci-mini-bars" aria-label="Permintaan RCI">
           <span class="rci-track"><i id="rci-bar-r" class="rci-fill rci-r" style="height:70%"></i></span>
           <span class="rci-track"><i id="rci-bar-c" class="rci-fill rci-c" style="height:50%"></i></span>
           <span class="rci-track"><i id="rci-bar-i" class="rci-fill rci-i" style="height:55%"></i></span>
         </div>
-      </div>
+      </button>
       <div class="stat-pill tablet-up" title="Panjang jaringan jalan">
         <span id="stat-road-len" class="stat-value">0.0 km</span>
       </div>
@@ -919,12 +919,60 @@
     </button>
   </div>
 
+  <!-- RCI & City Statistics Modal -->
+  <div id="rci-stats-modal" class="rci-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="rci-modal-title">
+    <div class="rci-modal-card">
+      <div class="rci-modal-head">
+        <div>
+          <h3 id="rci-modal-title">Statistik Zona & Ekonomi Kota</h3>
+          <p class="rci-modal-sub">Rincian Penduduk, Komersil, Industri & Anggaran</p>
+        </div>
+        <button id="btn-close-rci-modal" type="button" class="icon-btn xs" aria-label="Tutup">✕</button>
+      </div>
+      <div class="rci-modal-grid">
+        <div class="rci-stat-card rci-card-r">
+          <div class="rci-card-top">
+            <span class="rci-dot rci-dot-r"></span>
+            <span class="rci-card-label">Penduduk</span>
+            <span id="rci-modal-dem-r" class="rci-dem-pill">70%</span>
+          </div>
+          <div id="rci-modal-pop" class="rci-card-big">0 jiwa</div>
+          <div id="rci-modal-r-meta" class="rci-card-meta">0 bangunan (Lv1: 0 · Lv2: 0 · Lv3: 0)</div>
+        </div>
+        <div class="rci-stat-card rci-card-c">
+          <div class="rci-card-top">
+            <span class="rci-dot rci-dot-c"></span>
+            <span class="rci-card-label">Komersil</span>
+            <span id="rci-modal-dem-c" class="rci-dem-pill">50%</span>
+          </div>
+          <div id="rci-modal-c-count" class="rci-card-big">0 unit</div>
+          <div id="rci-modal-c-meta" class="rci-card-meta">Lv1: 0 · Lv2: 0 · Lv3: 0</div>
+        </div>
+        <div class="rci-stat-card rci-card-i">
+          <div class="rci-card-top">
+            <span class="rci-dot rci-dot-i"></span>
+            <span class="rci-card-label">Industri</span>
+            <span id="rci-modal-dem-i" class="rci-dem-pill">55%</span>
+          </div>
+          <div id="rci-modal-i-count" class="rci-card-big">0 unit</div>
+          <div id="rci-modal-i-meta" class="rci-card-meta">Lv1: 0 · Lv2: 0 · Lv3: 0</div>
+        </div>
+      </div>
+      <div class="rci-econ-summary">
+        <div class="rci-econ-row"><span>Anggaran Saat Ini</span><strong id="rci-modal-budget">Rp 50,00 M</strong></div>
+        <div class="rci-econ-row"><span>Pendapatan Pajak / Siklus</span><strong id="rci-modal-tax" class="pos">+Rp 0</strong></div>
+        <div class="rci-econ-row"><span>Perawatan Jalan & Layanan</span><strong id="rci-modal-maint" class="neg">-Rp 0</strong></div>
+        <div class="rci-econ-row total"><span>Arus Kas Bersih</span><strong id="rci-modal-net">+Rp 0</strong></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast / Hint Message -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261229f"></script>
+  <script type="module" src="js/main.js?v=20261229g"></script>
 </body>
 </html>

@@ -95,6 +95,7 @@ const uiState = {
   maintenanceService: 0,
   trafficLevelPct: 100,
   econTimer: 0,
+  hasStartedBuilding: false,
 };
 
 // Active touch points for simultaneous 2-finger pinch-to-zoom & pan
@@ -708,19 +709,23 @@ function computeCityEconomy() {
   const taxIncome = Math.round((pop * 28000 + commCount * 950000 + indCount * 1250000) * moodFactor);
 
   let roadMaint = 0;
-  for (const seg of roadGraph.segments.values()) {
-    const n0 = roadGraph.nodes.get(seg.n0);
-    const n1 = roadGraph.nodes.get(seg.n1);
-    if (!n0 || !n1) continue;
-    const len = seg.ctrl ? quadLength(n0, seg.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
-    const rt = ROAD_TYPES[seg.type];
-    const rate = rt && typeof rt.maintenance === 'number' ? rt.maintenance : 30000;
-    roadMaint += len * rate;
+  if (uiState.hasStartedBuilding) {
+    for (const seg of roadGraph.segments.values()) {
+      if (seg.isGateway) continue;
+      const n0 = roadGraph.nodes.get(seg.n0);
+      const n1 = roadGraph.nodes.get(seg.n1);
+      if (!n0 || !n1) continue;
+      const len = seg.ctrl ? quadLength(n0, seg.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
+      const rt = ROAD_TYPES[seg.type];
+      const rate = rt && typeof rt.maintenance === 'number' ? rt.maintenance : 30000;
+      roadMaint += len * rate;
+    }
+    roadMaint = Math.round(roadMaint);
   }
-  roadMaint = Math.round(roadMaint);
 
-  const serviceMaint = srvCount * 1200000;
-  const netIncome = taxIncome - roadMaint - serviceMaint;
+  const serviceMaint = uiState.hasStartedBuilding ? srvCount * 1200000 : 0;
+  const rawNet = taxIncome - roadMaint - serviceMaint;
+  const netIncome = uiState.hasStartedBuilding ? rawNet : Math.max(0, rawNet);
 
   uiState.incomeTax = taxIncome;
   uiState.maintenanceRoad = roadMaint;
@@ -741,6 +746,56 @@ function updateEconomyHUD() {
   }
 }
 
+function updateRciStatsModal() {
+  const modal = document.getElementById('rci-stats-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+
+  const counts = {
+    residential: [0, 0, 0],
+    commercial: [0, 0, 0],
+    industrial: [0, 0, 0],
+  };
+  if (zoneManager.zones) {
+    for (const z of zoneManager.zones.values()) {
+      const arr = counts[z.type];
+      if (!arr) continue;
+      const lvlIdx = Math.max(0, Math.min(2, (z.level || 1) - 1));
+      arr[lvlIdx]++;
+    }
+  }
+  const rTotal = counts.residential[0] + counts.residential[1] + counts.residential[2];
+  const cTotal = counts.commercial[0] + counts.commercial[1] + counts.commercial[2];
+  const iTotal = counts.industrial[0] + counts.industrial[1] + counts.industrial[2];
+
+  const d = zoneManager.stats.demand || { R: 0.4, C: 0, I: 0.1 };
+  const pct = (v) => `${Math.round(Math.max(0, Math.min(100, (v + 1) * 50)))}%`;
+
+  const setTxt = (id, val) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = val;
+  };
+  setTxt('rci-modal-dem-r', pct(d.R));
+  setTxt('rci-modal-dem-c', pct(d.C));
+  setTxt('rci-modal-dem-i', pct(d.I));
+  setTxt('rci-modal-pop', `${(zoneManager.stats.population || 0).toLocaleString('id-ID')} jiwa`);
+  setTxt('rci-modal-r-meta', `${rTotal} bangunan (Lv1: ${counts.residential[0]} · Lv2: ${counts.residential[1]} · Lv3: ${counts.residential[2]})`);
+  setTxt('rci-modal-c-count', `${cTotal} unit`);
+  setTxt('rci-modal-c-meta', `Lv1: ${counts.commercial[0]} · Lv2: ${counts.commercial[1]} · Lv3: ${counts.commercial[2]}`);
+  setTxt('rci-modal-i-count', `${iTotal} unit`);
+  setTxt('rci-modal-i-meta', `Lv1: ${counts.industrial[0]} · Lv2: ${counts.industrial[1]} · Lv3: ${counts.industrial[2]}`);
+
+  const totalMaint = (uiState.maintenanceRoad || 0) + (uiState.maintenanceService || 0);
+  setTxt('rci-modal-budget', formatRupiah(uiState.budget));
+  setTxt('rci-modal-tax', `+${formatRupiah(uiState.incomeTax || 0)}`);
+  setTxt('rci-modal-maint', `-${formatRupiah(totalMaint)}`);
+  const netEl = document.getElementById('rci-modal-net');
+  if (netEl) {
+    const net = uiState.netIncome || 0;
+    netEl.textContent = `${net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(net))}`;
+    netEl.className = net >= 0 ? 'pos' : 'neg';
+  }
+}
+
 function trySpendRoadBuild(lengthMeters, roadTypeId) {
   const rt = ROAD_TYPES[roadTypeId] || ROAD_TYPES.local;
   const cost = Math.round(Math.max(8, lengthMeters) * (rt.buildCost || 400000));
@@ -748,6 +803,7 @@ function trySpendRoadBuild(lengthMeters, roadTypeId) {
     showToast(`⚠ Anggaran tidak cukup! Butuh ${formatRupiah(cost)} (Sisa: ${formatRupiah(uiState.budget)})`, 2600);
     return false;
   }
+  uiState.hasStartedBuilding = true;
   uiState.budget -= cost;
   computeCityEconomy();
   updateEconomyHUD();
@@ -951,7 +1007,10 @@ function generateRegionGatewayRoads(graph, terrain, region) {
 
     const nOut = graph.addNode(ox, oy, 0);
     const nIn = graph.addNode(ix, iy, 0);
-    graph.insertSegmentWithIntersections(nOut.id, nIn.id, cfg);
+    const gwSegs = graph.insertSegmentWithIntersections(nOut.id, nIn.id, cfg);
+    for (const s of gwSegs || []) {
+      s.isGateway = true;
+    }
 
     // Place badge just outside the solid soft-red region border
     const labelR = maxT + 38;
@@ -1009,11 +1068,13 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
   if (existingGraph) {
     roadGraph.fromJSON(existingGraph);
     uiState.budget = savedMeta && typeof savedMeta.budget === 'number' ? savedMeta.budget : STARTING_BUDGET;
+    uiState.hasStartedBuilding = true;
     setTrafficLevel(savedMeta && savedMeta.trafficLevelPct ? savedMeta.trafficLevelPct : 100);
   } else {
     roadGraph.clear(false);
     sim.reset();
     uiState.budget = STARTING_BUDGET;
+    uiState.hasStartedBuilding = false;
     setTrafficLevel(100);
     const gateways = generateRegionGatewayRoads(roadGraph, terrain, region);
     if (gateways.length > 0) {
@@ -1212,6 +1273,22 @@ function initGameUI() {
         tBtn.click();
       });
     }
+  }
+  const btnRciStats = document.getElementById('btn-rci-stats');
+  const rciModal = document.getElementById('rci-stats-modal');
+  const btnCloseRci = document.getElementById('btn-close-rci-modal');
+  if (btnRciStats && rciModal) {
+    btnRciStats.addEventListener('click', () => {
+      computeCityEconomy();
+      rciModal.classList.remove('hidden');
+      updateRciStatsModal();
+    });
+    if (btnCloseRci) {
+      btnCloseRci.addEventListener('click', () => rciModal.classList.add('hidden'));
+    }
+    rciModal.addEventListener('click', (e) => {
+      if (e.target === rciModal) rciModal.classList.add('hidden');
+    });
   }
   el.btnLoad.addEventListener('click', () => {
     el.moreMenuPop.classList.add('hidden');
@@ -3683,6 +3760,7 @@ function loop(now) {
       }
       computeCityEconomy();
       updateEconomyHUD();
+      updateRciStatsModal();
       const d = zoneManager.stats.demand;
       if (el.rciBarR) el.rciBarR.style.height = `${Math.round(Math.max(12, Math.min(100, (d.R + 1) * 50)))}%`;
       if (el.rciBarC) el.rciBarC.style.height = `${Math.round(Math.max(12, Math.min(100, (d.C + 1) * 50)))}%`;
