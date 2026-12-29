@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229i" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20261229i" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229j" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20261229j" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261229i" />
+  <link rel="stylesheet" href="css/styles.css?v=20261229j" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -588,11 +588,13 @@
         <button type="button" class="road-chip zone-shape-chip hidden" data-zshape="polygon" title="Klik titik bebas membentuk taman poligon">Poligon</button>
       </div>
       <div class="road-type-strip service-brush-strip hidden" id="service-brush-strip" aria-label="Pilih layanan kota">
-        <button type="button" class="road-chip service-chip active" data-service="hospital" title="Rumah Sakit (RSUD) · Jangkauan 210m (Wajib untuk Penduduk)"><i class="zdot zdot-rs"></i>Rumah Sakit</button>
-        <button type="button" class="road-chip service-chip" data-service="police" title="Kantor Polisi (Polsek) · Jangkauan 195m (Wajib untuk Penduduk)"><i class="zdot zdot-pol-srv"></i>Kantor Polisi</button>
-        <button type="button" class="road-chip service-chip" data-service="fire" title="Kantor Damkar · Jangkauan 200m (Wajib untuk Penduduk)"><i class="zdot zdot-dmk"></i>Damkar</button>
-        <button type="button" class="road-chip service-chip" data-service="school" title="Sekolah Nusantara · Jangkauan 185m (Wajib untuk Penduduk)"><i class="zdot zdot-skl"></i>Sekolah</button>
-        <button type="button" class="road-chip service-chip" data-service="worship" title="Masjid Nusantara · Jangkauan 170m (+Bonus Kenyamanan Warga)"><i class="zdot zdot-msj"></i>Masjid</button>
+        <button type="button" class="road-chip service-chip active" data-service="hospital" title="Rumah Sakit (RSUD) · Jangkauan 420m (Wajib untuk Penduduk)"><i class="zdot zdot-rs"></i>Rumah Sakit</button>
+        <button type="button" class="road-chip service-chip" data-service="police" title="Kantor Polisi (Polsek) · Jangkauan 390m (Wajib untuk Penduduk)"><i class="zdot zdot-pol-srv"></i>Kantor Polisi</button>
+        <button type="button" class="road-chip service-chip" data-service="fire" title="Kantor Damkar · Jangkauan 400m (Wajib untuk Penduduk)"><i class="zdot zdot-dmk"></i>Damkar</button>
+        <button type="button" class="road-chip service-chip" data-service="school" title="Sekolah Nusantara · Jangkauan 370m (Wajib untuk Penduduk)"><i class="zdot zdot-skl"></i>Sekolah</button>
+        <button type="button" class="road-chip service-chip" data-service="worship" title="Masjid Nusantara · Jangkauan 340m (+Bonus Kenyamanan Warga)"><i class="zdot zdot-msj"></i>Masjid</button>
+        <button type="button" class="road-chip service-chip" data-service="sports_small" title="Lapangan Olahraga Kecil (Futsal/Basket) · Jangkauan 340m (+14% Kebahagiaan Warga)"><i class="zdot zdot-sprt-s"></i>Lap. Kecil</button>
+        <button type="button" class="road-chip service-chip" data-service="sports_large" title="Lapangan Olahraga Besar (Stadion Mini) · Jangkauan 560m (+24% Kebahagiaan Warga)"><i class="zdot zdot-sprt-l"></i>Lap. Besar</button>
         <button type="button" class="road-chip service-chip" data-service="pln" title="Gardu Induk PLN (Listrik) · Jangkauan Seluruh Peta (Wajib untuk Penduduk)"><i class="zdot zdot-pln"></i>PLN Listrik</button>
         <button type="button" class="road-chip service-chip" data-service="pdam" title="Instalasi PDAM (Pengairan) · Jangkauan Seluruh Peta (Wajib untuk Penduduk)"><i class="zdot zdot-pdam"></i>PDAM Air</button>
         <button type="button" class="road-chip service-chip" data-service="erase" title="Hapus bangunan layanan"><i class="zdot zdot-x"></i>Hapus</button>
@@ -980,6 +982,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261229i"></script>
+  <script type="module" src="js/main.js?v=20261229j"></script>
 </body>
 </html>

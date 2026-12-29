@@ -131,6 +131,28 @@ export const ZONE_TYPES = {
     popByLevel: [0, 0, 0, 0],
     jobsByLevel: [0, 14, 14, 14],
   },
+  sports_small: {
+    id: 'sports_small',
+    code: 'OLK',
+    name: 'Lapangan Olahraga Kecil',
+    fill: 'rgba(16, 185, 129, 0.18)',
+    stroke: '#10b981',
+    ground: '#d8eadc',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 4, 4, 4],
+  },
+  sports_large: {
+    id: 'sports_large',
+    code: 'OLB',
+    name: 'Lapangan Olahraga Besar',
+    fill: 'rgba(22, 163, 74, 0.20)',
+    stroke: '#15803d',
+    ground: '#d4e8d4',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 12, 12, 12],
+  },
 };
 
 export const SERVICE_TYPES = {
@@ -138,56 +160,78 @@ export const SERVICE_TYPES = {
     id: 'hospital',
     name: 'Rumah Sakit (RSUD)',
     shortName: 'RS',
-    radius: 210,
+    radius: 420,
     required: true,
     color: '#ef4444',
-    auraFill: 'rgba(239, 68, 68, 0.16)',
-    auraEdge: 'rgba(239, 68, 68, 0.56)',
+    auraFill: 'rgba(239, 68, 68, 0.14)',
+    auraEdge: 'rgba(239, 68, 68, 0.52)',
     badgeIcon: '+',
   },
   police: {
     id: 'police',
     name: 'Kantor Polisi (Polsek)',
     shortName: 'Polisi',
-    radius: 195,
+    radius: 390,
     required: true,
     color: '#2563eb',
-    auraFill: 'rgba(37, 99, 235, 0.16)',
-    auraEdge: 'rgba(37, 99, 235, 0.56)',
+    auraFill: 'rgba(37, 99, 235, 0.14)',
+    auraEdge: 'rgba(37, 99, 235, 0.52)',
     badgeIcon: '★',
   },
   fire: {
     id: 'fire',
     name: 'Kantor Damkar',
     shortName: 'Damkar',
-    radius: 200,
+    radius: 400,
     required: true,
     color: '#ea580c',
-    auraFill: 'rgba(234, 88, 12, 0.16)',
-    auraEdge: 'rgba(234, 88, 12, 0.56)',
+    auraFill: 'rgba(234, 88, 12, 0.14)',
+    auraEdge: 'rgba(234, 88, 12, 0.52)',
     badgeIcon: '▲',
   },
   school: {
     id: 'school',
     name: 'Sekolah Nusantara',
     shortName: 'Sekolah',
-    radius: 185,
+    radius: 370,
     required: true,
     color: '#d97706',
-    auraFill: 'rgba(234, 179, 8, 0.16)',
-    auraEdge: 'rgba(217, 119, 6, 0.56)',
+    auraFill: 'rgba(234, 179, 8, 0.14)',
+    auraEdge: 'rgba(217, 119, 6, 0.52)',
     badgeIcon: 'S',
   },
   worship: {
     id: 'worship',
     name: 'Masjid Nusantara',
     shortName: 'Masjid',
-    radius: 170,
+    radius: 340,
     required: false,
     color: '#059669',
-    auraFill: 'rgba(5, 150, 105, 0.16)',
-    auraEdge: 'rgba(5, 150, 105, 0.54)',
+    auraFill: 'rgba(5, 150, 105, 0.14)',
+    auraEdge: 'rgba(5, 150, 105, 0.50)',
     badgeIcon: '☪',
+  },
+  sports_small: {
+    id: 'sports_small',
+    name: 'Lapangan Olahraga Kecil',
+    shortName: 'Lap. Kecil',
+    radius: 340,
+    required: false,
+    color: '#10b981',
+    auraFill: 'rgba(16, 185, 129, 0.14)',
+    auraEdge: 'rgba(16, 185, 129, 0.52)',
+    badgeIcon: '⚽',
+  },
+  sports_large: {
+    id: 'sports_large',
+    name: 'Lapangan Olahraga Besar',
+    shortName: 'Stadion Mini',
+    radius: 560,
+    required: false,
+    color: '#15803d',
+    auraFill: 'rgba(22, 163, 74, 0.14)',
+    auraEdge: 'rgba(21, 128, 61, 0.54)',
+    badgeIcon: '🏟',
   },
   pln: {
     id: 'pln',
@@ -311,6 +355,18 @@ export const BUILDING_SPECS = {
     medium: {
       level: 2, levelKey: 'medium', sizeLabel: 'Utilitas', name: 'Instalasi PDAM (Pengairan)',
       width: 30, depth: 24, drivewayW: 5.8, pop: 0, jobs: 14, trafficWeight: 2, serviceRadius: 0, mapWide: true,
+    },
+  },
+  sports_small: {
+    medium: {
+      level: 1, levelKey: 'medium', sizeLabel: 'Kecil', name: 'Lapangan Olahraga Kecil',
+      width: 24, depth: 18, drivewayW: 4.5, pop: 0, jobs: 4, trafficWeight: 2, serviceRadius: 340,
+    },
+  },
+  sports_large: {
+    medium: {
+      level: 3, levelKey: 'medium', sizeLabel: 'Besar', name: 'Lapangan Olahraga Besar',
+      width: 46, depth: 32, drivewayW: 6.0, pop: 0, jobs: 12, trafficWeight: 4, serviceRadius: 560,
     },
   },
   park: {
@@ -2529,7 +2585,7 @@ export class ZoneManager {
         issues.push('Putus dari Jalan');
       } else if (z.type === 'residential') {
         // TheoTown City Service Coverage Check (RS, Polisi, Damkar, Sekolah, PLN, PDAM = wajib; Masjid = bonus!)
-        const cov = { hospital: false, police: false, fire: false, school: false, worship: false, pln: false, pdam: false };
+        const cov = { hospital: false, police: false, fire: false, school: false, worship: false, sports_small: false, sports_large: false, pln: false, pdam: false };
         for (let si = 0; si < services.length; si++) {
           const s = services[si];
           if (!s.active) continue;
@@ -2554,6 +2610,14 @@ export class ZoneManager {
         if (cov.worship) {
           happy += 8;
           issues.push('Masjid ✓');
+        }
+        if (cov.sports_small) {
+          happy += 14;
+          issues.push('Lap. Olahraga ✓');
+        }
+        if (cov.sports_large) {
+          happy += 24;
+          issues.push('Stadion Mini ✓');
         }
 
         // Residential HATES Industrial pollution & heavy traffic noise, LOVES Parks & nearby Commercial!

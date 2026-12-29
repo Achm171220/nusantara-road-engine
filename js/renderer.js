@@ -638,7 +638,7 @@ export class GameRenderer {
     // LAYER 2-4: Cached Terrain Base (grass) -> Heightfield Hills & Hillshade -> Rivers & Riverbanks
     if (terrain) {
       this._ensureTerrainCache(terrain);
-      this._syncRoadTerrainInteractions(terrain, roadGraph);
+      this._syncRoadTerrainInteractions(terrain, roadGraph, zoneManager);
       if (this.terrainCache) {
         ctx.drawImage(
           this.terrainCache,
@@ -905,9 +905,23 @@ export class GameRenderer {
           }
         }
       }
+      if (!blocked && bBoxes.length > 0) {
+        for (let b = 0; b < bBoxes.length; b++) {
+          const bb = bBoxes[b];
+          const dx = tr.x - bb.cx;
+          const dy = tr.y - bb.cy;
+          if (dx * dx + dy * dy > bb.rad * bb.rad) continue;
+          const lx = dx * bb.cos - dy * bb.sin;
+          const ly = dx * bb.sin + dy * bb.cos;
+          if (Math.abs(lx) <= bb.hw && Math.abs(ly) <= bb.hd) {
+            blocked = true;
+            break;
+          }
+        }
+      }
       if (blocked) {
         nextCleared.add(i);
-        // Spawn tactile "poof" effect if this tree was visible before the latest road edit!
+        // Spawn tactile "poof" effect if this tree was visible before the latest road/building edit!
         if (isSameTerrain && !prevCleared.has(i) && this.poofEffects.length < 90) {
           this._spawnTreePoof(tr.x, tr.y, tr.radius, tr.kind);
         }
@@ -2099,6 +2113,89 @@ export class GameRenderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('💧', -hw + 2.4 + w * 0.20, 0.8);
+      } else if (zone.type === 'sports_small') {
+        // LAPANGAN OLAHRAGA KECIL: Lapangan futsal/basket biru-hijau dengan garis putih, lingkaran tengah & gawang
+        ctx.fillStyle = '#dbe5dc';
+        ctx.fillRect(-hw + 0.8, -hd + 0.8, w - 1.6, d - 1.6);
+        const cw = w - 4.4;
+        const ch = d - 4.2;
+        ctx.fillStyle = '#15803d';
+        this._roundRect(ctx, -cw * 0.5, -ch * 0.5, cw, ch, 1.0);
+        ctx.fill();
+        // Alternating mowed turf stripes
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        for (let sx = -cw * 0.5; sx < cw * 0.5; sx += 3.2) {
+          ctx.fillRect(sx, -ch * 0.5, 1.6, ch);
+        }
+        // Crisp white court lines
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 0.55;
+        ctx.strokeRect(-cw * 0.5 + 0.9, -ch * 0.5 + 0.9, cw - 1.8, ch - 1.8);
+        ctx.beginPath();
+        ctx.moveTo(0, -ch * 0.5 + 0.9);
+        ctx.lineTo(0, ch * 0.5 - 0.9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.min(cw, ch) * 0.19, 0, Math.PI * 2);
+        ctx.stroke();
+        // Penalty boxes & small goals
+        const pbW = cw * 0.16;
+        const pbH = ch * 0.48;
+        ctx.strokeRect(-cw * 0.5 + 0.9, -pbH * 0.5, pbW, pbH);
+        ctx.strokeRect(cw * 0.5 - 0.9 - pbW, -pbH * 0.5, pbW, pbH);
+        // Side spectator benches
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fillRect(-cw * 0.25, -hd + 1.0, cw * 0.5, 1.0);
+      } else if (zone.type === 'sports_large') {
+        // LAPANGAN OLAHRAGA BESAR: Stadion Mini dengan lintasan lari terakota, lapangan sepak bola bergaris & tribun!
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-hw + 0.8, -hd + 0.8, w - 1.6, d - 1.6);
+        // Terracotta oval running track
+        const trW = w - 4.4;
+        const trH = d - 4.4;
+        ctx.fillStyle = '#c2593f';
+        this._roundRect(ctx, -trW * 0.5, -trH * 0.5, trW, trH, trH * 0.44);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = 0.4;
+        this._roundRect(ctx, -trW * 0.5 + 1.1, -trH * 0.5 + 1.1, trW - 2.2, trH - 2.2, (trH - 2.2) * 0.42);
+        ctx.stroke();
+        // Inner soccer pitch
+        const pw = trW * 0.68;
+        const ph = trH * 0.64;
+        ctx.fillStyle = '#16a34a';
+        ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+        for (let sx = -pw * 0.5; sx < pw * 0.5; sx += 3.6) {
+          ctx.fillRect(sx, -ph * 0.5, 1.8, ph);
+        }
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+        ctx.lineWidth = 0.55;
+        ctx.strokeRect(-pw * 0.5 + 0.7, -ph * 0.5 + 0.7, pw - 1.4, ph - 1.4);
+        ctx.beginPath();
+        ctx.moveTo(0, -ph * 0.5 + 0.7);
+        ctx.lineTo(0, ph * 0.5 - 0.7);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.min(pw, ph) * 0.2, 0, Math.PI * 2);
+        ctx.stroke();
+        const pbW = pw * 0.16;
+        const pbH = ph * 0.52;
+        ctx.strokeRect(-pw * 0.5 + 0.7, -pbH * 0.5, pbW, pbH);
+        ctx.strokeRect(pw * 0.5 - 0.7 - pbW, -pbH * 0.5, pbW, pbH);
+        // Covered grandstands (tribun penonton) top & bottom
+        ctx.fillStyle = '#334155';
+        this._roundRect(ctx, -pw * 0.44, -hd + 1.0, pw * 0.88, 2.3, 0.6);
+        ctx.fill();
+        this._roundRect(ctx, -pw * 0.44, hd - 3.3, pw * 0.88, 2.3, 0.6);
+        ctx.fill();
+        // 4 corner floodlight towers
+        ctx.fillStyle = '#f8fafc';
+        for (const [fx, fy] of [[-hw + 2.2, -hd + 2.2], [hw - 2.2, -hd + 2.2], [-hw + 2.2, hd - 2.2], [hw - 2.2, hd - 2.2]]) {
+          ctx.beginPath();
+          ctx.arc(fx, fy, 1.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       if (isLit) {
         ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 240, 180, 0.52)' : 'rgba(255, 240, 180, 0.25)';
@@ -9370,6 +9467,16 @@ export class GameRenderer {
         if (maxC >= 0.55) {
           ctx.beginPath();
           ctx.arc(node.x, node.y, 13, 0, Math.PI * 2);
+          ctx.strokeStyle = maxC >= 0.75 ? 'rgba(239, 68, 68, 0.85)' : 'rgba(245, 158, 11, 0.82)';
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
+}
+ode.y, 13, 0, Math.PI * 2);
           ctx.strokeStyle = maxC >= 0.75 ? 'rgba(239, 68, 68, 0.85)' : 'rgba(245, 158, 11, 0.82)';
           ctx.lineWidth = 2.6;
           ctx.stroke();
