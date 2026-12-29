@@ -2470,6 +2470,809 @@ select:focus {
   }
 }
 
+/* ==========================================================================
+   UI/UX REDESIGN — 4-LAYER MINIMALIST CITY-BUILDER DESIGN SYSTEM
+   (Soft neutral translucent surfaces · Forest Emerald identity · Zero capsules)
+   ========================================================================== */
+
+:root {
+  --ui-surface: rgba(248, 250, 249, 0.94);
+  --ui-surface-strong: rgba(255, 255, 255, 0.98);
+  --ui-surface-subtle: rgba(241, 245, 243, 0.88);
+  --ui-border: rgba(15, 23, 42, 0.10);
+  --ui-border-strong: rgba(15, 23, 42, 0.16);
+  --ui-emerald: #0f766e;
+  --ui-emerald-soft: rgba(15, 118, 110, 0.10);
+  --ui-emerald-ring: rgba(15, 118, 110, 0.36);
+  --ui-ink: #0f172a;
+  --ui-ink-muted: #526071;
+  --ui-shadow-soft: 0 4px 18px rgba(15, 23, 42, 0.09);
+  --ui-ease: 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* -------------------- LAYER A: UNIFIED TOP STATUS BAR -------------------- */
+.top-status-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 35;
+  height: calc(44px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(10px);
+  color: var(--ui-ink);
+  user-select: none;
+}
+
+.tsb-left,
+.tsb-right,
+.tsb-metrics {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tsb-metrics {
+  flex: 1 1 auto;
+  justify-content: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  gap: 6px;
+}
+.tsb-metrics::-webkit-scrollbar {
+  display: none;
+}
+
+.tsb-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--ui-border-strong);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.tsb-region-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 175px;
+  transition: background var(--ui-ease);
+}
+.tsb-region-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+.tsb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  flex-shrink: 0;
+}
+.tsb-region-btn .region-name-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tsb-speed-group {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.05);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 1px;
+}
+.tsb-speed-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  height: 26px;
+  min-width: 28px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--ui-ease), color var(--ui-ease);
+}
+.tsb-speed-btn:hover {
+  color: var(--ui-ink);
+}
+.tsb-speed-btn.active {
+  background: var(--ui-emerald);
+  color: #ffffff;
+}
+
+.tsb-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.tsb-metric-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: background var(--ui-ease);
+}
+.tsb-metric-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+.tsb-val {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ui-ink);
+  font-variant-numeric: tabular-nums;
+}
+.tsb-budget-val {
+  color: var(--ui-emerald);
+}
+.tsb-income-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #059669;
+  font-variant-numeric: tabular-nums;
+}
+.tsb-income-val.neg {
+  color: #dc2626;
+}
+.tsb-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tsb-dot-cong {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.tsb-icon-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--ui-ease), color var(--ui-ease);
+}
+.tsb-icon-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--ui-ink);
+}
+.tsb-icon-btn.active {
+  background: var(--ui-emerald-soft);
+  color: var(--ui-emerald);
+}
+.tsb-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.top-status-bar .more-menu-pop {
+  top: calc(48px + env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  border-radius: 10px;
+  box-shadow: var(--ui-shadow-soft);
+}
+.menu-sep {
+  height: 1px;
+  background: var(--ui-border);
+  margin: 4px 6px;
+}
+
+/* -------------------- LAYER B: SINGLE VERTICAL MAP CONTROL RAIL -------------------- */
+.map-control-rail {
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 10px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow-soft);
+  backdrop-filter: blur(10px);
+}
+.mcr-sub-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+.mcr-divider {
+  width: 24px;
+  height: 1px;
+  background: var(--ui-border-strong);
+  margin: 3px 0;
+}
+.mcr-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--ui-ease), color var(--ui-ease);
+}
+.mcr-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--ui-ink);
+}
+.mcr-btn.active {
+  background: var(--ui-emerald);
+  color: #ffffff;
+}
+.mcr-btn.mcr-danger.active {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+/* -------------------- LAYER C & D: CONTEXTUAL TOOL PANEL + BOTTOM NAV -------------------- */
+.bottom-shell {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  z-index: 32;
+  width: min(760px, 100vw);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.finish-chain-btn {
+  pointer-events: auto;
+  align-self: center;
+  margin-bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background: var(--ui-emerald);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: var(--ui-shadow-soft);
+  cursor: pointer;
+  transition: transform var(--ui-ease), background var(--ui-ease);
+}
+.finish-chain-btn:hover {
+  background: #0d5e58;
+}
+
+.contextual-panel {
+  pointer-events: auto;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-bottom: none;
+  border-radius: 12px 12px 0 0;
+  box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.07);
+  backdrop-filter: blur(12px);
+  overflow: hidden;
+  transition: all var(--ui-ease);
+}
+
+/* Expandable Road Settings Bar (Progressive Disclosure) */
+.road-settings-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--ui-surface-subtle);
+  border-bottom: 1px solid var(--ui-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.road-settings-bar::-webkit-scrollbar {
+  display: none;
+}
+.rsb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: rgba(15, 23, 42, 0.05);
+  border-radius: 7px;
+  padding: 2px;
+  flex-shrink: 0;
+}
+.road-settings-bar .road-mode-btn {
+  border-radius: 5px;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+.road-settings-bar .road-mode-btn.active {
+  background: var(--ui-emerald);
+  color: #ffffff;
+  box-shadow: none;
+}
+.rsb-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--ui-border-strong);
+  flex-shrink: 0;
+}
+.rsb-elev {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--ui-surface-strong);
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  padding: 1px;
+  flex-shrink: 0;
+}
+.rsb-step-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink);
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rsb-step-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+}
+.rsb-elev-val {
+  min-width: 30px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ui-ink);
+}
+.rsb-toggle-btn {
+  appearance: none;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-strong);
+  color: var(--ui-ink-muted);
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all var(--ui-ease);
+}
+.rsb-toggle-btn:hover {
+  color: var(--ui-ink);
+  border-color: var(--ui-border-strong);
+}
+.rsb-toggle-btn.active,
+.rsb-toggle-btn.open {
+  background: var(--ui-emerald-soft);
+  border-color: var(--ui-emerald-ring);
+  color: var(--ui-emerald);
+}
+
+/* Road Category Tabs + Settings Trigger Header */
+.ctx-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 4px;
+  border-bottom: 1px solid var(--ui-border);
+}
+.cat-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cat-tabs::-webkit-scrollbar {
+  display: none;
+}
+.cat-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--ui-ease), color var(--ui-ease);
+}
+.cat-tab:hover {
+  color: var(--ui-ink);
+  background: rgba(15, 23, 42, 0.04);
+}
+.cat-tab.active {
+  background: var(--ui-emerald-soft);
+  color: var(--ui-emerald);
+}
+
+.ctx-settings-btn {
+  appearance: none;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-strong);
+  color: var(--ui-ink);
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all var(--ui-ease);
+}
+.ctx-settings-btn:hover {
+  border-color: var(--ui-border-strong);
+}
+.ctx-settings-btn.active {
+  background: var(--ui-emerald);
+  border-color: var(--ui-emerald);
+  color: #ffffff;
+}
+
+/* Horizontal Scrollable Tool Trays */
+.tool-tray {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.tool-tray::-webkit-scrollbar {
+  display: none;
+}
+.tray-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--ui-border-strong);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+/* Miniature Road Preview Cards */
+.road-card {
+  appearance: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 74px;
+  padding: 6px 7px 5px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface-strong);
+  color: var(--ui-ink);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color var(--ui-ease), background var(--ui-ease), transform var(--ui-ease);
+}
+.road-card:hover {
+  border-color: var(--ui-border-strong);
+  background: #ffffff;
+}
+.road-card.active {
+  border-color: var(--ui-emerald);
+  background: var(--ui-emerald-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-emerald);
+}
+.road-mini-svg {
+  display: block;
+  width: 48px;
+  height: 24px;
+  border-radius: 3px;
+}
+.road-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+}
+.road-card-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ui-ink);
+  white-space: nowrap;
+}
+.road-card-lanes {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ui-ink-muted);
+}
+.road-card.active .road-card-name,
+.road-card.active .road-card-lanes {
+  color: var(--ui-emerald);
+}
+
+/* Clean Flat Tray Chips (Buildings, Services, Edit, Slip, Economy) */
+.tray-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface-strong);
+  color: var(--ui-ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all var(--ui-ease);
+}
+.tray-chip:hover {
+  border-color: var(--ui-border-strong);
+  background: #ffffff;
+}
+.tray-chip.active {
+  background: var(--ui-emerald-soft);
+  border-color: var(--ui-emerald);
+  color: var(--ui-emerald);
+}
+.tray-chip.primary-chip {
+  background: var(--ui-emerald);
+  border-color: var(--ui-emerald);
+  color: #ffffff;
+}
+.tray-chip.danger-chip.active {
+  background: rgba(220, 38, 38, 0.12);
+  border-color: #dc2626;
+  color: #dc2626;
+}
+
+.econ-inline-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.econ-inline-lbl {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+}
+.segmented-flat {
+  display: inline-flex;
+  background: rgba(15, 23, 42, 0.05);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+.seg-flat-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--ui-ease);
+}
+.seg-flat-btn.active {
+  background: var(--ui-emerald);
+  color: #ffffff;
+}
+
+/* -------------------- LAYER D: MODERN BOTTOM NAVIGATION BAR -------------------- */
+.bottom-nav {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  background: var(--ui-surface-strong);
+  border: 1px solid var(--ui-border);
+  border-bottom: none;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.bnav-btn {
+  appearance: none;
+  border: none;
+  border-top: 2px solid transparent;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  height: 52px;
+  min-height: 48px;
+  padding: 4px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: color var(--ui-ease), background var(--ui-ease), border-color var(--ui-ease);
+}
+.bnav-btn:hover {
+  color: var(--ui-ink);
+  background: rgba(15, 23, 42, 0.03);
+}
+.bnav-btn.active {
+  color: var(--ui-emerald);
+  border-top-color: var(--ui-emerald);
+  background: rgba(15, 118, 110, 0.05);
+}
+.bnav-ico {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.bnav-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+/* Reposition subtle build hint & toast cleanly clear of top/bottom bars */
+.build-hint {
+  top: calc(52px + env(safe-area-inset-top));
+  bottom: auto !important;
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  backdrop-filter: blur(6px);
+  box-shadow: none;
+}
+.toast {
+  top: calc(56px + env(safe-area-inset-top));
+  border-radius: 8px;
+}
+
+/* -------------------- RESPONSIVE BREAKPOINTS (MOBILE-FIRST) -------------------- */
+.tsb-desktop-only {
+  display: inline-flex;
+}
+.tsb-tablet-up {
+  display: inline-flex;
+}
+
+@media (max-width: 1024px) {
+  .tsb-desktop-only {
+    display: none !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .tsb-tablet-up {
+    display: none !important;
+  }
+  .bottom-shell {
+    width: 100vw;
+    left: 0;
+    transform: none;
+  }
+  .contextual-panel {
+    border-left: none;
+    border-right: none;
+    border-radius: 12px 12px 0 0;
+  }
+  .bottom-nav {
+    border-left: none;
+    border-right: none;
+  }
+  .mcr-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+  }
+  .tsb-region-btn {
+    max-width: 112px;
+    font-size: 12px;
+    padding: 0 4px;
+  }
+  .tsb-speed-btn {
+    min-width: 24px;
+    padding: 0 4px;
+    font-size: 10.5px;
+  }
+  .tray-chip {
+    height: 40px;
+    padding: 0 11px;
+  }
+  .bnav-btn {
+    height: 54px;
+  }
+}
+
+
 
 
 

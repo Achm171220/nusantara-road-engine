@@ -295,6 +295,7 @@ function syncDockElevation() {
   el.dockElevBadge.textContent = v === 0 ? '0m' : `${v > 0 ? '+' : ''}${Number.isInteger(meters) ? meters : meters.toFixed(1)}m`;
   el.dockElevBadge.classList.toggle('elev-up', v > 0);
   el.dockElevBadge.classList.toggle('elev-down', v < 0);
+  if (typeof updateRoadSettingsLabel === 'function') updateRoadSettingsLabel();
 }
 
 function updateHistoryButtons() {
@@ -1150,17 +1151,103 @@ async function restoreSavedGame() {
 }
 
 // ==================== Toolbar & Properties Panel ====================
+const ROAD_CATEGORY_MAP = {
+  dirt: 'local',
+  paving: 'local',
+  plain_asphalt: 'local',
+  local: 'local',
+  collector: 'collector',
+  oneway: 'collector',
+  arterial: 'arterial',
+  avenue: 'arterial',
+  toll: 'toll',
+  ramp: 'toll',
+  pedestrian: 'special',
+  busway: 'special',
+  flyover: 'special',
+  underpass: 'special',
+};
+
+function buildRoadMiniPreviewSVG(id, rt) {
+  const bg = rt.asphalt || '#3a4149';
+  const edge = rt.edgeColor || '#cbd5e1';
+  const lanes = rt.defaultLanes || 2;
+  let inner = '';
+  if (id === 'pedestrian') {
+    inner = `
+      <rect x="2" y="2" width="44" height="20" rx="3" fill="#ebe3d5"/>
+      <rect x="2" y="5" width="44" height="14" fill="${bg}"/>
+      <path d="M10 5v14M18 5v14M26 5v14M34 5v14M42 5v14" stroke="rgba(255,255,255,0.28)" stroke-width="0.9"/>`;
+  } else if (id === 'dirt') {
+    inner = `
+      <rect x="2" y="3" width="44" height="18" rx="4" fill="rgba(154,124,83,0.42)"/>
+      <rect x="2" y="6" width="44" height="12" rx="2" fill="${bg}"/>`;
+  } else if (id === 'paving') {
+    inner = `
+      <rect x="2" y="3" width="44" height="18" rx="3" fill="#d6dcd8"/>
+      <rect x="2" y="5.5" width="44" height="13" fill="${bg}"/>
+      <path d="M8 5.5v13M16 5.5v13M24 5.5v13M32 5.5v13M40 5.5v13" stroke="rgba(255,255,255,0.18)" stroke-width="0.8"/>`;
+  } else if (id === 'plain_asphalt') {
+    inner = `
+      <rect x="2" y="3" width="44" height="18" rx="3" fill="#c7ccc7"/>
+      <rect x="2" y="5" width="44" height="14" fill="${bg}"/>`;
+  } else if (id === 'busway') {
+    inner = `
+      <rect x="2" y="2" width="44" height="20" rx="3" fill="#cbd5e1"/>
+      <rect x="2" y="4" width="44" height="16" fill="${bg}"/>
+      <rect x="2" y="9" width="44" height="6" fill="#0d9488"/>
+      <line x1="4" y1="12" x2="44" y2="12" stroke="#ffffff" stroke-width="0.9" stroke-dasharray="4 3"/>`;
+  } else if (id === 'underpass') {
+    inner = `
+      <rect x="2" y="2" width="44" height="20" rx="3" fill="#334155"/>
+      <rect x="2" y="5" width="44" height="14" fill="${bg}"/>
+      <line x1="4" y1="12" x2="44" y2="12" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4 3"/>
+      <rect x="14" y="2" width="20" height="20" fill="rgba(15,23,42,0.45)"/>`;
+  } else {
+    const centerStroke = rt.median
+      ? `<rect x="2" y="10.6" width="44" height="2.8" fill="${id === 'toll' ? '#94a3b8' : '#16a34a'}"/>`
+      : id === 'oneway' || id === 'ramp'
+        ? `<path d="M12 12h18m0 0l-4-3m4 3l-4 3" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
+        : `<line x1="4" y1="12" x2="44" y2="12" stroke="${id === 'collector' || id === 'arterial' ? '#fbbf24' : '#ffffff'}" stroke-width="1.2" stroke-dasharray="${lanes >= 4 ? 'none' : '4 3'}"/>`;
+    const extraLanes = lanes >= 4
+      ? `<line x1="4" y1="7.5" x2="44" y2="7.5" stroke="rgba(255,255,255,0.55)" stroke-width="0.7" stroke-dasharray="3 3"/>
+         <line x1="4" y1="16.5" x2="44" y2="16.5" stroke="rgba(255,255,255,0.55)" stroke-width="0.7" stroke-dasharray="3 3"/>`
+      : '';
+    inner = `
+      <rect x="2" y="2" width="44" height="20" rx="3" fill="${edge}"/>
+      <rect x="2" y="4" width="44" height="16" fill="${bg}"/>
+      ${extraLanes}
+      ${centerStroke}`;
+  }
+  return `<svg class="road-mini-svg" viewBox="0 0 48 24" width="48" height="24" aria-hidden="true">${inner}</svg>`;
+}
+
+function updateRoadSettingsLabel() {
+  const lbl = document.getElementById('road-settings-label');
+  if (!lbl) return;
+  const modeNames = { straight: 'Lurus', curve: 'Lengkung', slip: 'Slip', roundabout: 'Bundaran' };
+  const m = modeNames[uiState.roadSubTool] || 'Lurus';
+  const e = uiState.buildConfig.elevation || 0;
+  const eTxt = e === 0 ? '0m' : `${e > 0 ? '+' : ''}${e}m`;
+  const pTxt = uiState.parallelMode && (uiState.roadSubTool === 'straight' || uiState.roadSubTool === 'curve') ? ' · ×2' : '';
+  lbl.textContent = uiState.roadSubTool === 'slip' || uiState.roadSubTool === 'roundabout' ? m : `${m} · ${eTxt}${pTxt}`;
+}
+
 function initGameUI() {
-  // Road type chips & dropdown
+  // Road type miniature preview cards & dropdown
   el.roadTypeStrip.innerHTML = '';
   el.propRoadType.innerHTML = '';
   for (const id of ROAD_TYPE_ORDER) {
     const rt = ROAD_TYPES[id];
+    const cat = ROAD_CATEGORY_MAP[id] || 'local';
+    const laneTag = rt.pedestrianOnly ? 'Pejalan' : `${rt.defaultLanes}L`;
     const chip = document.createElement('button');
     chip.type = 'button';
-    chip.className = 'road-chip' + (id === uiState.buildConfig.type ? ' active' : '');
+    chip.className = 'road-card road-chip' + (id === uiState.buildConfig.type ? ' active' : '');
     chip.dataset.type = id;
-    chip.innerHTML = `<span class="road-swatch" style="background:${rt.asphalt}"></span>${rt.name}`;
+    chip.dataset.rcat = cat;
+    chip.title = `${rt.fullName} · ${formatRupiah(rt.buildCost)}/m`;
+    chip.innerHTML = `${buildRoadMiniPreviewSVG(id, rt)}<span class="road-card-meta"><span class="road-card-name">${rt.name}</span><span class="road-card-lanes">${laneTag}</span></span>`;
     chip.addEventListener('click', () => applyRoadTypePreset(id));
     el.roadTypeStrip.appendChild(chip);
 
@@ -1170,17 +1257,80 @@ function initGameUI() {
     el.propRoadType.appendChild(opt);
   }
 
-  // Tool mode buttons (footer dock + floating side-tool-capsule)
+  // Road category tab filtering (Semua / Lokal / Kolektor / Arteri / Tol / Khusus)
+  const roadCatTabs = document.getElementById('road-cat-tabs');
+  if (roadCatTabs) {
+    roadCatTabs.addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-rcat]');
+      if (!tab) return;
+      const cat = tab.dataset.rcat || 'all';
+      roadCatTabs.querySelectorAll('.cat-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      el.roadTypeStrip.querySelectorAll('.road-card').forEach((card) => {
+        card.classList.toggle('hidden', cat !== 'all' && card.dataset.rcat !== cat);
+      });
+    });
+  }
+
+  // Progressive disclosure toggle for Road Settings bar (Lurus/Lengkung/Slip/Bundaran, Elevasi, Paralel, Lajur)
+  const btnRoadSettingsToggle = document.getElementById('btn-road-settings-toggle');
+  if (btnRoadSettingsToggle) {
+    btnRoadSettingsToggle.addEventListener('click', () => {
+      const bar = document.getElementById('dock-sub-bar');
+      if (!bar) return;
+      const isOpen = !bar.classList.toggle('hidden');
+      btnRoadSettingsToggle.classList.toggle('active', isOpen);
+      btnRoadSettingsToggle.setAttribute('aria-expanded', String(isOpen));
+    });
+  }
+
+  // Edit tray quick manipulation buttons
+  document.querySelectorAll('.edit-action-btn[data-edittool]').forEach((btn) => {
+    btn.addEventListener('click', () => setTool(btn.dataset.edittool));
+  });
+
+  // Economy tray quick action buttons
+  const btnOpenRciFromEcon = document.getElementById('btn-open-rci-from-econ');
+  if (btnOpenRciFromEcon) {
+    btnOpenRciFromEcon.addEventListener('click', () => {
+      const trig = document.getElementById('btn-rci-stats');
+      if (trig) trig.click();
+    });
+  }
+  const btnEconHeatmap = document.getElementById('btn-econ-heatmap');
+  if (btnEconHeatmap && el.btnHeatmap) {
+    btnEconHeatmap.addEventListener('click', () => {
+      el.btnHeatmap.click();
+      btnEconHeatmap.classList.toggle('active', el.btnHeatmap.classList.contains('active'));
+    });
+  }
+  const btnEconTime = document.getElementById('btn-econ-time');
+  if (btnEconTime && el.btnTimeOfDay) {
+    btnEconTime.addEventListener('click', () => el.btnTimeOfDay.click());
+  }
+
+  // Fullscreen toggle in Map Control vertical toolbar
+  const btnFullscreen = document.getElementById('btn-fullscreen');
+  if (btnFullscreen) {
+    btnFullscreen.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+  }
+
+  // Tool mode buttons (bottom nav + map control rail)
   document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
   });
 
-  // Quick Finish Road pill (ends current road chain cleanly without switching tools!)
+  // Quick Finish Road button (ends current road chain cleanly without switching tools!)
   if (el.btnFinishRoad) {
     el.btnFinishRoad.addEventListener('click', () => finishRoadChain());
   }
 
-  // Properties drawer toggle button in bottom dock
+  // Properties drawer toggle button in contextual road settings
   if (el.btnToggleProps) {
     el.btnToggleProps.addEventListener('click', () => setPropsOpen(!uiState.propsOpen));
   }
@@ -1198,7 +1348,7 @@ function initGameUI() {
     { id: 'btn-sim-pause', speed: 0 },
     { id: 'btn-sim-1x', speed: 1 },
     { id: 'btn-sim-2x', speed: 2 },
-    { id: 'btn-sim-4x', speed: 4 },
+    { id: 'btn-sim-4x', speed: 3 },
   ];
   for (const b of simSpeedBtns) {
     document.getElementById(b.id).addEventListener('click', () => {
@@ -1960,6 +2110,8 @@ function setTool(tool) {
   }
   const isRoadMode = tool === 'straight' || tool === 'curve' || tool === 'slip' || tool === 'roundabout';
   const isDrawRoad = tool === 'straight' || tool === 'curve';
+  const isEditGroup = tool === 'select' || tool === 'upgrade' || tool === 'pan' || tool === 'delete';
+  const isEconomy = tool === 'economy';
   if (isRoadMode) {
     uiState.roadSubTool = tool;
   }
@@ -1986,34 +2138,65 @@ function setTool(tool) {
   lastPinchDist = null;
   lastPinchCenter = null;
   if (tool !== 'select') clearSelection();
+
+  // Bottom navigation + map control rail active states
   document.querySelectorAll('.tool-btn[data-tool]').forEach((b) => {
     const t = b.dataset.tool;
-    b.classList.toggle('active', t === 'road' ? isRoadMode : t === tool);
+    if (b.classList.contains('bnav-btn')) {
+      const active =
+        (t === 'road' && isRoadMode) ||
+        (t === 'select' && isEditGroup) ||
+        (t === tool);
+      b.classList.toggle('active', active);
+    } else {
+      b.classList.toggle('active', t === tool);
+    }
   });
   document.querySelectorAll('.road-mode-btn[data-roadmode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.roadmode === tool);
   });
+  document.querySelectorAll('.edit-action-btn[data-edittool]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.edittool === tool);
+  });
+
+  // Progressive disclosure: hide road settings popover when leaving Roads mode
   const dockSubBar = document.getElementById('dock-sub-bar');
-  if (dockSubBar) {
-    dockSubBar.classList.toggle('hidden', !isRoadMode);
+  const btnRoadSettings = document.getElementById('btn-road-settings-toggle');
+  if (dockSubBar && !isRoadMode) {
+    dockSubBar.classList.add('hidden');
+    if (btnRoadSettings) {
+      btnRoadSettings.classList.remove('active');
+      btnRoadSettings.setAttribute('aria-expanded', 'false');
+    }
   }
   const elevPill = document.getElementById('elev-quick-pill');
   if (elevPill) elevPill.classList.toggle('hidden', !isDrawRoad);
   if (el.btnParallel) el.btnParallel.classList.toggle('hidden', !isDrawRoad);
-  if (el.zoneBrushStrip && el.roadTypeStrip) {
-    const isZone = tool === 'zone';
-    const isService = tool === 'service';
-    const isSlip = tool === 'slip';
-    const showRoadStrip = isDrawRoad || tool === 'upgrade';
-    const hasSubStrip = isZone || isService || isSlip || showRoadStrip;
-    el.zoneBrushStrip.classList.toggle('hidden', !isZone);
-    if (el.serviceBrushStrip) el.serviceBrushStrip.classList.toggle('hidden', !isService);
-    if (el.slipOptionsStrip) el.slipOptionsStrip.classList.toggle('hidden', !isSlip);
-    el.roadTypeStrip.classList.toggle('hidden', !showRoadStrip);
-    const divider = document.getElementById('dock-divider');
-    if (divider) divider.classList.toggle('hidden', !hasSubStrip);
+
+  // Contextual Tool Panel visibility (only active category is visible)
+  const roadCatBar = document.getElementById('road-cat-bar');
+  const editStrip = document.getElementById('edit-actions-strip');
+  const econStrip = document.getElementById('economy-panel-strip');
+  const isZone = tool === 'zone';
+  const isService = tool === 'service';
+  const isSlip = tool === 'slip';
+  const showRoadStrip = isDrawRoad || tool === 'upgrade';
+
+  if (roadCatBar) {
+    roadCatBar.classList.toggle('hidden', !(isRoadMode || tool === 'upgrade'));
   }
-  canvas.style.cursor = tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : 'crosshair';
+  if (btnRoadSettings) {
+    btnRoadSettings.classList.toggle('hidden', !isRoadMode);
+  }
+  if (el.roadTypeStrip) el.roadTypeStrip.classList.toggle('hidden', !showRoadStrip);
+  if (el.slipOptionsStrip) el.slipOptionsStrip.classList.toggle('hidden', !isSlip);
+  if (el.zoneBrushStrip) el.zoneBrushStrip.classList.toggle('hidden', !isZone);
+  if (el.serviceBrushStrip) el.serviceBrushStrip.classList.toggle('hidden', !isService);
+  if (editStrip) editStrip.classList.toggle('hidden', !isEditGroup);
+  if (econStrip) econStrip.classList.toggle('hidden', !isEconomy);
+
+  canvas.style.cursor = tool === 'pan' ? 'grab' : tool === 'select' || isEconomy ? 'default' : 'crosshair';
+  updateRoadSettingsLabel();
   syncPropsPanel();
   updateBuildHint();
 }

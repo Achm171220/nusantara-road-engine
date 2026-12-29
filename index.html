@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229o" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20261229o" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261229p" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20261229p" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261229o" />
+  <link rel="stylesheet" href="css/styles.css?v=20261229p" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -368,98 +368,90 @@
     </div>
   </section>
 
-  <!-- Compact Iconic Top HUD (Maximizes Map Area) -->
-  <header id="top-hud" class="hud-bar top-hud hidden">
-    <div class="hud-group hud-brand-group">
-      <button id="btn-open-region" class="chip-btn region-switch-btn" title="Ganti wilayah">
-        <span class="dot-live" aria-hidden="true"></span>
-        <span id="hud-region-name" class="region-name-txt">Ubud, Bali</span>
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
+  <!-- Layer A: Minimalist Unified Top Status Bar (Zero Nested Capsules) -->
+  <header id="top-hud" class="top-status-bar hidden" role="banner">
+    <div class="tsb-left">
+      <button id="btn-open-region" class="tsb-region-btn" type="button" title="Ganti wilayah peta">
+        <span class="tsb-dot" aria-hidden="true"></span>
+        <span id="hud-region-name" class="region-name-txt">Jakarta Selatan</span>
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>
       </button>
+
+      <span class="tsb-sep" aria-hidden="true"></span>
+
+      <div class="tsb-speed-group" role="group" aria-label="Kecepatan simulasi">
+        <button id="btn-sim-pause" class="tsb-speed-btn" type="button" title="Jeda / Lanjut (Spasi)" aria-label="Jeda">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3.5" y="3" width="2.8" height="10" rx="0.7"/><rect x="9.7" y="3" width="2.8" height="10" rx="0.7"/></svg>
+        </button>
+        <button id="btn-sim-1x" class="tsb-speed-btn active" type="button" title="Kecepatan 1x">1×</button>
+        <button id="btn-sim-2x" class="tsb-speed-btn" type="button" title="Kecepatan 2x">2×</button>
+        <button id="btn-sim-4x" class="tsb-speed-btn" type="button" title="Kecepatan 3x">3×</button>
+      </div>
     </div>
 
-    <div class="hud-group hud-stats-group" aria-label="Statistik lalu lintas">
-      <div class="stat-pill" title="Kendaraan aktif">
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="5" width="11" height="6" rx="1.8"/><circle cx="5" cy="11.5" r="1.1"/><circle cx="11" cy="11.5" r="1.1"/></svg>
-        <span id="stat-vehicles" class="stat-value">0</span>
+    <div class="tsb-metrics" aria-label="Status kota dan lalu lintas">
+      <button id="btn-rci-stats" type="button" class="tsb-metric tsb-metric-btn" title="Anggaran & Pendapatan Kota — Klik untuk rincian statistik">
+        <span id="stat-budget" class="tsb-val tsb-budget-val">Rp 150,00 M</span>
+        <span id="stat-income" class="tsb-income-val">+Rp 0</span>
+      </button>
+
+      <span class="tsb-sep" aria-hidden="true"></span>
+
+      <div class="tsb-metric" title="Populasi & Kebahagiaan Warga">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="5.2" r="2.3"/><path d="M3.6 13c.6-2.4 2.3-3.5 4.4-3.5s3.8 1.1 4.4 3.5"/></svg>
+        <span id="stat-population" class="tsb-val">0</span>
+        <span id="stat-happiness" class="tsb-sub">100%</span>
       </div>
-      <div id="traffic-level-group" class="segmented traffic-level-group" role="group" aria-label="Level kepadatan kendaraan" title="Level Kepadatan Kendaraan (25% / 50% / 75% / 100%)">
-        <button class="seg-btn" data-tlevel="25" title="Level Kendaraan 25% (Sepi)">25</button>
-        <button class="seg-btn" data-tlevel="50" title="Level Kendaraan 50% (Sedang)">50</button>
-        <button class="seg-btn" data-tlevel="75" title="Level Kendaraan 75% (Ramai)">75</button>
-        <button class="seg-btn active" data-tlevel="100" title="Level Kendaraan 100% (Padat)">100</button>
+
+      <span class="tsb-sep" aria-hidden="true"></span>
+
+      <div class="tsb-metric" title="Lalu Lintas: Kendaraan Aktif, Kecepatan & Kepadatan">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="11" height="5.8" rx="1.6"/><circle cx="5" cy="11.4" r="1.1"/><circle cx="11" cy="11.4" r="1.1"/></svg>
+        <span id="stat-vehicles" class="tsb-val">0</span>
+        <span class="tsb-dot-cong" aria-hidden="true"></span>
+        <span id="stat-congestion" class="tsb-sub">0%</span>
+        <span id="stat-speed" class="tsb-sub tsb-desktop-only">0 km/j</span>
       </div>
-      <div class="stat-pill" title="Kecepatan rata-rata">
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 11a5.5 5.5 0 0111 0"/><path d="M8 11l2.8-3.4"/></svg>
-        <span id="stat-speed" class="stat-value">0</span>
-      </div>
-      <div class="stat-pill" title="Tingkat kepadatan">
-        <span class="stat-dot-cong" aria-hidden="true"></span>
-        <span id="stat-congestion" class="stat-value">0%</span>
-      </div>
-      <div class="stat-pill" title="Populasi Kota (Penduduk)">
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="5.2" r="2.4"/><path d="M3.5 13c.6-2.5 2.4-3.6 4.5-3.6s3.9 1.1 4.5 3.6" stroke-linecap="round"/></svg>
-        <span id="stat-population" class="stat-value">0</span>
-      </div>
-      <div class="stat-pill" title="Kenyamanan & Kebersihan Lingkungan Kota (jauhkan Industri dari Penduduk, bangun Taman)">
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><circle cx="6" cy="6.8" r="0.7" fill="currentColor"/><circle cx="10" cy="6.8" r="0.7" fill="currentColor"/><path d="M5.6 9.8c.7 1 1.5 1.4 2.4 1.4s1.7-.4 2.4-1.4" stroke-linecap="round"/></svg>
-        <span id="stat-happiness" class="stat-value">100%</span>
-      </div>
-      <div class="stat-pill budget-pill" title="Anggaran Kota & Pendapatan bersih per siklus (Modal awal Rp 150 Miliar · Hanya berkurang saat mulai membangun jalan)">
-        <span id="stat-budget" class="stat-value">Rp 150,00 M</span>
-        <span id="stat-income" class="stat-income-badge">+Rp 0</span>
-      </div>
-      <button id="btn-rci-stats" type="button" class="stat-pill rci-pill rci-clickable" title="Klik untuk melihat statistik Penduduk (Hijau), Komersil (Biru), & Industri (Kuning)">
+
+      <span class="tsb-sep tsb-tablet-up" aria-hidden="true"></span>
+
+      <div class="tsb-metric tsb-tablet-up" title="Permintaan Zona (Penduduk / Komersil / Industri)">
         <div class="rci-mini-bars" aria-label="Permintaan RCI">
           <span class="rci-track"><i id="rci-bar-r" class="rci-fill rci-r" style="height:70%"></i></span>
           <span class="rci-track"><i id="rci-bar-c" class="rci-fill rci-c" style="height:50%"></i></span>
           <span class="rci-track"><i id="rci-bar-i" class="rci-fill rci-i" style="height:55%"></i></span>
         </div>
-      </button>
-      <div class="stat-pill tablet-up" title="Panjang jaringan jalan">
-        <span id="stat-road-len" class="stat-value">0.0 km</span>
-      </div>
-      <div class="stat-pill desktop-only" title="Frame per detik">
-        <span id="stat-fps" class="stat-value">60 fps</span>
+        <span id="stat-road-len" class="tsb-sub tsb-desktop-only">0.0 km</span>
+        <span id="stat-fps" class="tsb-sub tsb-desktop-only">60 fps</span>
       </div>
     </div>
 
-    <div class="hud-group hud-actions-group">
-      <div class="segmented sim-speed-group" role="group" aria-label="Kecepatan simulasi">
-        <button id="btn-sim-pause" class="seg-btn" title="Jeda (Spasi)" aria-label="Jeda">
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3.5" y="3" width="3" height="10" rx="0.8"/><rect x="9.5" y="3" width="3" height="10" rx="0.8"/></svg>
-        </button>
-        <button id="btn-sim-1x" class="seg-btn active" title="1x">1×</button>
-        <button id="btn-sim-2x" class="seg-btn" title="2x">2×</button>
-        <button id="btn-sim-4x" class="seg-btn tablet-up" title="4x">4×</button>
-      </div>
-      <button id="btn-reset-vehicles-hud" class="icon-btn tablet-up" title="Reset Semua Kendaraan" aria-label="Reset Semua Kendaraan">
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a5.5 5.5 0 019.6-3.7L16 8"/><path d="M16 4.5V8h-3.5"/><path d="M15.5 10a5.5 5.5 0 01-9.6 3.7L4 12"/><path d="M4 15.5V12h3.5"/></svg>
+    <div class="tsb-right">
+      <button id="btn-undo" class="tsb-icon-btn" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8H3V5"/><path d="M3.5 8a6.5 6.5 0 111.7 6.8"/></svg>
       </button>
-      <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8H3V5"/><path d="M3.5 8a6.5 6.5 0 111.7 6.8"/></svg>
+      <button id="btn-redo" class="tsb-icon-btn tsb-tablet-up" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8h3V5"/><path d="M16.5 8a6.5 6.5 0 10-1.7 6.8"/></svg>
       </button>
-      <button id="btn-redo" class="icon-btn tablet-up" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8h3V5"/><path d="M16.5 8a6.5 6.5 0 10-1.7 6.8"/></svg>
+      <button id="btn-grid" class="tsb-icon-btn active tsb-desktop-only" type="button" title="Bantuan Grid Lurus (G)" aria-label="Grid">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M10 3v14M3 10h14"/></svg>
       </button>
-      <button id="btn-grid" class="icon-btn active" title="Bantuan Grid Lurus (G)" aria-label="Grid">
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M10 3v14M3 10h14"/></svg>
+      <button id="btn-heatmap" class="tsb-icon-btn tsb-desktop-only" type="button" title="Peta Panas Lalu Lintas (M)" aria-label="Heatmap">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 14c3-5 5-8 7-8s4 3 7 8"/><circle cx="10" cy="11" r="2.1" fill="currentColor"/></svg>
       </button>
-      <button id="btn-heatmap" class="icon-btn" title="Peta Panas Kepadatan Lalu Lintas (M)" aria-label="Heatmap Lalu Lintas">
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 14c3-5 5-8 7-8s4 3 7 8"/><circle cx="10" cy="11" r="2.2" fill="currentColor"/></svg>
+      <button id="btn-time-of-day" class="tsb-icon-btn tsb-desktop-only" type="button" title="Waktu: Siang / Sore / Malam (T)" aria-label="Waktu">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
       </button>
-      <button id="btn-time-of-day" class="icon-btn" title="Waktu: Siang / Sore / Malam (T)" aria-label="Ganti Waktu Siang Sore Malam">
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="3.8"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
+      <button id="btn-contours" class="tsb-icon-btn active tsb-desktop-only" type="button" title="Kontur Elevasi" aria-label="Kontur">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 15.5l5-8 4 5.5 2.5-3.5 3.5 6z"/></svg>
       </button>
-      <button id="btn-contours" class="icon-btn active tablet-up" title="Garis Kontur Elevasi" aria-label="Kontur">
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 15.5l5-8 4 5.5 2.5-3.5 3.5 6z"/></svg>
-      </button>
-      <button id="btn-more-menu" class="icon-btn" title="Menu Simpan, Muat & Bersihkan" aria-label="Menu lainnya">
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="currentColor"><circle cx="10" cy="4.5" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="10" cy="15.5" r="1.5"/></svg>
+      <button id="btn-reset-vehicles-hud" class="tsb-icon-btn hidden" type="button" title="Reset Kendaraan" aria-label="Reset Kendaraan"></button>
+      <button id="btn-more-menu" class="tsb-icon-btn" type="button" title="Menu Simpan, Muat & Pengaturan Peta" aria-label="Menu lainnya">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><circle cx="10" cy="4.5" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="10" cy="15.5" r="1.4"/></svg>
       </button>
     </div>
 
-    <!-- Compact Overflow Popover (Save / Load / Contours / Reset Vehicles / Clear) -->
+    <!-- Clean Overflow Menu Popover -->
     <div id="more-menu-pop" class="more-menu-pop hidden" role="menu">
       <button id="btn-save" class="menu-row-btn" type="button">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 3h10l3 3v11H4V3z"/><path d="M7 3v5h6V3M7 17v-5h6v5"/></svg>
@@ -478,22 +470,24 @@
         Impor Kota (.json)
       </button>
       <input id="import-json-input" type="file" accept=".json,application/json" class="hidden" />
-      <button id="btn-grid-mobile" class="menu-row-btn compact-only" type="button">
+      <div class="menu-sep"></div>
+      <button id="btn-grid-mobile" class="menu-row-btn" type="button">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M10 3v14M3 10h14"/></svg>
         Bantuan Grid Lurus
       </button>
-      <button id="btn-heatmap-mobile" class="menu-row-btn compact-only" type="button">
+      <button id="btn-heatmap-mobile" class="menu-row-btn" type="button">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 14c3-5 5-8 7-8s4 3 7 8"/><circle cx="10" cy="11" r="2.2" fill="currentColor"/></svg>
         Peta Panas Kepadatan
       </button>
-      <button id="btn-time-mobile" class="menu-row-btn compact-only" type="button">
+      <button id="btn-time-mobile" class="menu-row-btn" type="button">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="3.8"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2"/></svg>
         Waktu: Siang / Sore / Malam
       </button>
-      <button id="btn-contours-mobile" class="menu-row-btn compact-only" type="button">
+      <button id="btn-contours-mobile" class="menu-row-btn" type="button">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 15.5l5-8 4 5.5 2.5-3.5 3.5 6z"/></svg>
         Toggle Kontur Bukit
       </button>
+      <div class="menu-sep"></div>
       <button id="btn-reset-vehicles" class="menu-row-btn" type="button">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a5.5 5.5 0 019.6-3.7L16 8"/><path d="M16 4.5V8h-3.5"/><path d="M15.5 10a5.5 5.5 0 01-9.6 3.7L4 12"/><path d="M4 15.5V12h3.5"/></svg>
         Reset Semua Kendaraan
@@ -505,131 +499,186 @@
     </div>
   </header>
 
-  <!-- Clean, Fresh & Responsive Floating Bottom Construction Dock -->
-  <nav id="tool-dock" class="tool-dock hidden" aria-label="Peralatan pembangunan jalan">
-    <!-- Contextual Road Controls Bar (ONLY shown inside Jalan: Lurus/Lengkung/Slip/Bundaran + Elevasi + Paralel + Lajur) -->
-    <div id="dock-sub-bar" class="dock-sub-bar" aria-label="Pengaturan cepat jalan">
-      <button id="btn-finish-road" class="sub-pill-btn finish-road-btn hidden" type="button" title="Selesai / Putus Sambungan Jalan (Klik Kanan / Esc)">
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg>
-        <span>Selesai</span>
-      </button>
-      <div class="road-mode-pill" role="group" aria-label="Bentuk jalan">
-        <button type="button" class="road-mode-btn active" data-roadmode="straight" title="Jalan Lurus (1)">
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 13L13 3"/></svg>
-          <span>Lurus</span>
+  <!-- Layer C & D: Structured Contextual Tool Panel + Modern Bottom Navigation Bar -->
+  <nav id="tool-dock" class="bottom-shell hidden" aria-label="Peralatan pembangunan kota">
+    <!-- Quick Finish Action (floating subtly only while actively chaining a road or slip road) -->
+    <button id="btn-finish-road" class="finish-chain-btn hidden" type="button" title="Selesai / Putus Sambungan Jalan (Klik Kanan / Esc)">
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg>
+      <span>Selesai</span>
+    </button>
+
+    <!-- Layer C: Contextual Tool Panel (shows ONLY controls relevant to active mode) -->
+    <div id="contextual-panel" class="contextual-panel">
+      <!-- Progressive Disclosure: Expandable Road Settings Popover (Lurus/Lengkung/Slip/Bundaran, Elevasi, Paralel, Lajur) -->
+      <div id="dock-sub-bar" class="road-settings-bar hidden" aria-label="Pengaturan lanjutan jalan">
+        <div class="rsb-group" role="group" aria-label="Bentuk jalan">
+          <button type="button" class="road-mode-btn active" data-roadmode="straight" title="Jalan Lurus (1)">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 13L13 3"/></svg>
+            <span>Lurus</span>
+          </button>
+          <button type="button" class="road-mode-btn" data-roadmode="curve" title="Jalan Lengkung (2)">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 13Q3.5 3.5 13 3.5"/></svg>
+            <span>Lengkung</span>
+          </button>
+          <button type="button" class="road-mode-btn" data-roadmode="slip" title="Slip Road / Bypass (4)">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 13Q4.5 8 12.5 8"/><path d="M10.5 6l2.5 2-2.5 2"/></svg>
+            <span>Slip</span>
+          </button>
+          <button type="button" class="road-mode-btn" data-roadmode="roundabout" title="Bundaran (3)">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="4.2"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>
+            <span>Bundaran</span>
+          </button>
+        </div>
+
+        <span class="rsb-sep" aria-hidden="true"></span>
+
+        <div id="elev-quick-pill" class="rsb-elev" title="Elevasi Jalan: PgUp / PgDn (-2 s/d +2)">
+          <button id="btn-elev-down" class="rsb-step-btn" type="button" aria-label="Turunkan elevasi">−</button>
+          <span id="dock-elev-badge" class="rsb-elev-val">0m</span>
+          <button id="btn-elev-up" class="rsb-step-btn" type="button" aria-label="Naikkan elevasi">+</button>
+        </div>
+
+        <button id="btn-parallel" class="rsb-toggle-btn" type="button" title="Mode Jalan Kembar / Paralel (K)">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M7 4v12M13 4v12"/><path d="M5 7l2-3 2 3M11 13l2 3 2-3"/></svg>
+          <span>Paralel</span>
         </button>
-        <button type="button" class="road-mode-btn" data-roadmode="curve" title="Jalan Lengkung (2)">
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 13Q3.5 3.5 13 3.5"/></svg>
-          <span>Lengkung</span>
-        </button>
-        <button type="button" class="road-mode-btn" data-roadmode="slip" title="Slip Road / Bypass (4)">
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 13Q4.5 8 12.5 8"/><path d="M10.5 6l2.5 2-2.5 2"/></svg>
-          <span>Slip</span>
-        </button>
-        <button type="button" class="road-mode-btn" data-roadmode="roundabout" title="Bundaran (3)">
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="4.2"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>
-          <span>Bundaran</span>
+
+        <button id="btn-toggle-props" class="rsb-toggle-btn" type="button" title="Pengaturan Lajur, Arah & Properti Lanjutan (P)">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.7" fill="currentColor"/><circle cx="13" cy="10" r="1.7" fill="currentColor"/><circle cx="8" cy="14" r="1.7" fill="currentColor"/></svg>
+          <span>Lajur</span>
         </button>
       </div>
-      <div id="elev-quick-pill" class="elev-quick-pill" title="Elevasi Jalan: PgUp / PgDn atau [ / ] (-2 s/d +2)">
-        <button id="btn-elev-down" class="elev-step-btn" type="button" aria-label="Turunkan elevasi">−</button>
-        <span id="dock-elev-badge" class="elev-val">0m</span>
-        <button id="btn-elev-up" class="elev-step-btn" type="button" aria-label="Naikkan elevasi">+</button>
+
+      <!-- Road Category Tabs + Settings Toggle (visible in Roads mode) -->
+      <div id="road-cat-bar" class="ctx-header-bar">
+        <div id="road-cat-tabs" class="cat-tabs" role="tablist" aria-label="Kategori jalan">
+          <button type="button" class="cat-tab active" data-rcat="all">Semua</button>
+          <button type="button" class="cat-tab" data-rcat="local">Lokal</button>
+          <button type="button" class="cat-tab" data-rcat="collector">Kolektor</button>
+          <button type="button" class="cat-tab" data-rcat="arterial">Arteri</button>
+          <button type="button" class="cat-tab" data-rcat="toll">Tol</button>
+          <button type="button" class="cat-tab" data-rcat="special">Khusus</button>
+        </div>
+        <button id="btn-road-settings-toggle" class="ctx-settings-btn" type="button" aria-expanded="false" title="Buka / Tutup Pengaturan Bentuk, Elevasi, Paralel & Lajur">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h12M4 10h12M4 14h12"/><circle cx="8" cy="6" r="1.6" fill="currentColor"/><circle cx="13" cy="10" r="1.6" fill="currentColor"/><circle cx="7" cy="14" r="1.6" fill="currentColor"/></svg>
+          <span id="road-settings-label">Lurus · 0m</span>
+        </button>
       </div>
-      <button id="btn-parallel" class="sub-pill-btn" type="button" title="Mode Jalan Kembar / Paralel (K)">
-        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v12M13 4v12"/><path d="M5 7l2-3 2 3M11 13l2 3 2-3"/></svg>
-        <span>Paralel</span>
-      </button>
-      <button id="btn-toggle-props" class="sub-pill-btn props-trigger-btn" type="button" title="Atur Lajur, Arah & Properti Jalan / Bundaran (P)">
-        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.8" fill="currentColor"/><circle cx="13" cy="10" r="1.8" fill="currentColor"/><circle cx="8" cy="14" r="1.8" fill="currentColor"/></svg>
-        <span>Lajur</span>
-      </button>
+
+      <!-- Roads Horizontal Scrollable Tool Tray (Miniature 2D Previews) -->
+      <div class="tool-tray road-tray" id="road-type-strip" aria-label="Pilih tipe jalan"></div>
+
+      <!-- Slip Road Options Tray (shown only in Slip mode) -->
+      <div class="tool-tray slip-tray hidden" id="slip-options-strip" aria-label="Pengaturan Slip Road & Interchange">
+        <button type="button" class="tray-chip slip-lanes-chip active" data-sliplanes="1">1 Lajur</button>
+        <button type="button" class="tray-chip slip-lanes-chip" data-sliplanes="2">2 Lajur</button>
+        <span class="tray-sep" aria-hidden="true"></span>
+        <button type="button" class="tray-chip slip-style-chip active" data-slipstyle="direct">Direct</button>
+        <button type="button" class="tray-chip slip-style-chip" data-slipstyle="loop">Loop 270°</button>
+        <span class="tray-sep" aria-hidden="true"></span>
+        <button type="button" class="tray-chip slip-preset-chip active" data-slippreset="free">Bebas</button>
+        <button type="button" class="tray-chip slip-preset-chip" data-slippreset="cloverleaf">Semanggi</button>
+        <button type="button" class="tray-chip slip-preset-chip" data-slippreset="parclo">Parclo</button>
+        <button type="button" class="tray-chip slip-preset-chip" data-slippreset="trumpet">Trumpet</button>
+        <button type="button" class="tray-chip slip-preset-chip" data-slippreset="stack">Stack 3L</button>
+        <button type="button" class="tray-chip hidden" id="btn-rotate-interchange" title="Putar Interchange 45° (Tombol R)">↻ Putar</button>
+      </div>
+
+      <!-- Buildings, Parks & RTH Tray (shown in Buildings mode) -->
+      <div class="tool-tray zone-brush-strip hidden" id="zone-brush-strip" aria-label="Pilih bangunan, taman & RTH">
+        <button type="button" class="tray-chip zone-chip active" data-zone="residential"><i class="zdot zdot-r"></i>Penduduk</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="commercial"><i class="zdot zdot-c"></i>Komersil</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="industrial"><i class="zdot zdot-i"></i>Industri</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="park"><i class="zdot zdot-p"></i>Taman</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="nature" title="Ruang Terbuka Hijau: Tanam Pohon, Bunga, Semak, Batu, Bangku & Lampu"><i class="zdot zdot-rth"></i>RTH</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="busstop"><i class="zdot zdot-b"></i>Halte</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="ojol"><i class="zdot zdot-o"></i>Ojol</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="pakogah"><i class="zdot zdot-po"></i>Pak Ogah</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="tollgate"><i class="zdot zdot-gto"></i>GTO</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="polantas"><i class="zdot zdot-pol"></i>Polantas</button>
+        <button type="button" class="tray-chip zone-chip" data-zone="erase"><i class="zdot zdot-x"></i>Hapus</button>
+        <span class="tray-sep" id="zone-sep-level" aria-hidden="true"></span>
+        <button type="button" class="tray-chip zone-density-chip active" data-zdensity="low">Kecil</button>
+        <button type="button" class="tray-chip zone-density-chip" data-zdensity="medium">Sedang</button>
+        <button type="button" class="tray-chip zone-density-chip" data-zdensity="high">Besar</button>
+        <span class="tray-sep hidden" id="zone-sep-nature" aria-hidden="true"></span>
+        <button type="button" class="tray-chip nature-kind-chip active hidden" data-nature="tree_shade">🌳 Pohon</button>
+        <button type="button" class="tray-chip nature-kind-chip hidden" data-nature="tree_pine">🌲 Cemara</button>
+        <button type="button" class="tray-chip nature-kind-chip hidden" data-nature="tree_palm">🌴 Palem</button>
+        <button type="button" class="tray-chip nature-kind-chip hidden" data-nature="flower">🌸 Bunga</button>
+        <button type="button" class="tray-chip nature-kind-chip hidden" data-nature="bush">🌿 Semak</button>
+        <button type="button" class="tray-chip nature-kind-chip hidden" data-nature="rock">🪨 Batu</button>
+        <button type="button" class="tray-chip nature-kind-chip hidden" data-nature="bench">🪑 Bangku</button>
+        <button type="button" class="tray-chip nature-kind-chip hidden" data-nature="lamp">💡 Lampu</button>
+        <span class="tray-sep hidden" id="zone-sep-shape" aria-hidden="true"></span>
+        <button type="button" class="tray-chip zone-shape-chip active hidden" data-zshape="rect">Kotak</button>
+        <button type="button" class="tray-chip zone-shape-chip hidden" data-zshape="polygon">Poligon</button>
+      </div>
+
+      <!-- Services Tray (shown in Services mode) -->
+      <div class="tool-tray service-brush-strip hidden" id="service-brush-strip" aria-label="Pilih layanan kota">
+        <button type="button" class="tray-chip service-chip active" data-service="hospital" title="Rumah Sakit (RSUD) · Jangkauan 420m"><i class="zdot zdot-rs"></i>Rumah Sakit</button>
+        <button type="button" class="tray-chip service-chip" data-service="police" title="Kantor Polisi (Polsek) · Jangkauan 390m"><i class="zdot zdot-pol-srv"></i>Polisi</button>
+        <button type="button" class="tray-chip service-chip" data-service="fire" title="Kantor Damkar · Jangkauan 400m"><i class="zdot zdot-dmk"></i>Damkar</button>
+        <button type="button" class="tray-chip service-chip" data-service="school" title="Sekolah · Jangkauan 370m"><i class="zdot zdot-skl"></i>Sekolah</button>
+        <button type="button" class="tray-chip service-chip" data-service="worship" title="Masjid · Jangkauan 340m"><i class="zdot zdot-msj"></i>Masjid</button>
+        <button type="button" class="tray-chip service-chip" data-service="sports_small" title="Lapangan Olahraga Kecil · Jangkauan 340m"><i class="zdot zdot-sprt-s"></i>Lap. Kecil</button>
+        <button type="button" class="tray-chip service-chip" data-service="sports_large" title="Lapangan Olahraga Besar · Jangkauan 560m"><i class="zdot zdot-sprt-l"></i>Lap. Besar</button>
+        <button type="button" class="tray-chip service-chip" data-service="pln" title="Gardu Induk PLN · Seluruh Peta"><i class="zdot zdot-pln"></i>PLN</button>
+        <button type="button" class="tray-chip service-chip" data-service="pdam" title="Instalasi PDAM · Seluruh Peta"><i class="zdot zdot-pdam"></i>PDAM</button>
+        <button type="button" class="tray-chip service-chip" data-service="erase" title="Hapus bangunan layanan"><i class="zdot zdot-x"></i>Hapus</button>
+      </div>
+
+      <!-- Edit / Manipulation Contextual Tray (shown in Edit/Upgrade/Pan/Delete mode) -->
+      <div class="tool-tray edit-tray hidden" id="edit-actions-strip" aria-label="Alat manipulasi objek">
+        <button type="button" class="tray-chip edit-action-btn active" data-edittool="select">Pilih &amp; Edit</button>
+        <button type="button" class="tray-chip edit-action-btn" data-edittool="upgrade">Upgrade Jalan</button>
+        <button type="button" class="tray-chip edit-action-btn" data-edittool="pan">Geser Peta</button>
+        <button type="button" class="tray-chip edit-action-btn danger-chip" data-edittool="delete">Hapus Objek</button>
+      </div>
+
+      <!-- Economy & Traffic Management Panel (shown in Economy mode) -->
+      <div class="tool-tray economy-tray hidden" id="economy-panel-strip" aria-label="Manajemen ekonomi dan lalu lintas">
+        <div class="econ-inline-group">
+          <span class="econ-inline-lbl">Kepadatan Kendaraan</span>
+          <div id="traffic-level-group" class="segmented-flat" role="group" aria-label="Level kepadatan kendaraan">
+            <button type="button" class="seg-flat-btn" data-tlevel="25">25%</button>
+            <button type="button" class="seg-flat-btn" data-tlevel="50">50%</button>
+            <button type="button" class="seg-flat-btn" data-tlevel="75">75%</button>
+            <button type="button" class="seg-flat-btn active" data-tlevel="100">100%</button>
+          </div>
+        </div>
+        <span class="tray-sep" aria-hidden="true"></span>
+        <button id="btn-open-rci-from-econ" type="button" class="tray-chip primary-chip">Laporan RCI &amp; Anggaran</button>
+        <button id="btn-econ-heatmap" type="button" class="tray-chip">Peta Panas</button>
+        <button id="btn-econ-time" type="button" class="tray-chip">Siang / Malam</button>
+      </div>
     </div>
 
-    <!-- Main Fresh Glassmorphic Tool Card (5 Synchronized Iconic Categories) -->
-    <div class="dock-main-card">
-      <div class="tool-row" id="mode-tools">
-        <button class="tool-btn" data-tool="select" title="Pilih & Edit Jalan, Simpang, Bundaran atau Kawasan (V)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3l5.5 13.5 2.2-5 5-2.2L4 3z"/></svg>
-          <span class="tool-txt">Edit</span>
-        </button>
-        <button class="tool-btn active" data-tool="road" title="Jalan: Lurus, Lengkung, Slip, Bundaran, Elevasi, Paralel & Lajur (1/2/3/4)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 17L8.5 3M15 17L11.5 3"/><path d="M10 6v2M10 11v2M10 15.5v1.5" stroke-width="1.6"/></svg>
-          <span class="tool-txt">Jalan</span>
-        </button>
-        <button class="tool-btn" data-tool="zone" title="Bangunan Kota (3 Level), Taman, RTH & Fasilitas Jalan (Z)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 17V8l5-4 5 4v9"/><path d="M13 17v-6h4v6"/><path d="M6.5 17v-3h3v3"/></svg>
-          <span class="tool-txt">Bangunan</span>
-        </button>
-        <button class="tool-btn" data-tool="service" title="Layanan Kota: RS, Polisi, Damkar, Sekolah, Masjid, Olahraga, PLN & PDAM (L)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l6 2.5v4.8c0 3.5-2.6 6.1-6 7.2-3.4-1.1-6-3.7-6-7.2V5.5L10 3z"/><path d="M10 7.2v5.2M7.4 9.8h5.2"/></svg>
-          <span class="tool-txt">Layanan</span>
-        </button>
-        <button class="tool-btn" data-tool="upgrade" title="Upgrade / Ganti Tipe Jalan (U)">
-          <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15V5M6 9l4-4 4 4"/><path d="M4 17h12"/></svg>
-          <span class="tool-txt">Upgrade</span>
-        </button>
-      </div>
-
-      <div id="dock-divider" class="dock-divider" aria-hidden="true"></div>
-
-      <div class="road-type-strip" id="road-type-strip" aria-label="Tipe jalan"></div>
-      <div class="road-type-strip zone-brush-strip hidden" id="zone-brush-strip" aria-label="Pilih bangunan & taman">
-        <button type="button" class="road-chip zone-chip active" data-zone="residential"><i class="zdot zdot-r"></i>Penduduk</button>
-        <button type="button" class="road-chip zone-chip" data-zone="commercial"><i class="zdot zdot-c"></i>Komersil</button>
-        <button type="button" class="road-chip zone-chip" data-zone="industrial"><i class="zdot zdot-i"></i>Industri</button>
-        <button type="button" class="road-chip zone-chip" data-zone="park"><i class="zdot zdot-p"></i>Taman</button>
-        <button type="button" class="road-chip zone-chip" data-zone="nature" title="Ruang Terbuka Hijau (RTH): Tanam Pohon, Cemara, Palem, Bunga, Semak, Batu, Bangku & Lampu secara bebas di mana saja"><i class="zdot zdot-rth"></i>RTH</button>
-        <button type="button" class="road-chip zone-chip" data-zone="busstop" title="Halte Bus Tepi Jalan (Gaya TransJabodetabek Sudirman)"><i class="zdot zdot-b"></i>Halte</button>
-        <button type="button" class="road-chip zone-chip" data-zone="ojol" title="Pangkalan Ojol (Shelter Ojek Online & Zona Drop-Off)"><i class="zdot zdot-o"></i>Ojol</button>
-        <button type="button" class="road-chip zone-chip" data-zone="pakogah" title="Pak Ogah (Pengatur Lalu Lintas di Simpang Tanpa Lampu)"><i class="zdot zdot-po"></i>Pak Ogah</button>
-        <button type="button" class="road-chip zone-chip" data-zone="tollgate" title="Gerbang Tol Otomatis (GTO e-Toll di Jalan Tol)"><i class="zdot zdot-gto"></i>GTO</button>
-        <button type="button" class="road-chip zone-chip" data-zone="polantas" title="Pos Polisi Lalu Lintas (Tertibkan Angkot & Optimalkan Lampu)"><i class="zdot zdot-pol"></i>Polantas</button>
-        <button type="button" class="road-chip zone-chip" data-zone="erase"><i class="zdot zdot-x"></i>Hapus</button>
-        <span class="zone-strip-sep" id="zone-sep-level" aria-hidden="true"></span>
-        <button type="button" class="road-chip zone-density-chip active" data-zdensity="low" title="Level 1 — Bangunan Kecil">Kecil</button>
-        <button type="button" class="road-chip zone-density-chip" data-zdensity="medium" title="Level 2 — Kompleks Sedang">Sedang</button>
-        <button type="button" class="road-chip zone-density-chip" data-zdensity="high" title="Level 3 — Kompleks Besar">Besar</button>
-        <span class="zone-strip-sep hidden" id="zone-sep-nature" aria-hidden="true"></span>
-        <button type="button" class="road-chip nature-kind-chip active hidden" data-nature="tree_shade" title="Pohon Rindang">🌳 Pohon</button>
-        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="tree_pine" title="Pohon Cemara">🌲 Cemara</button>
-        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="tree_palm" title="Pohon Palem Tropis">🌴 Palem</button>
-        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="flower" title="Taman Bunga Warna-warni">🌸 Bunga</button>
-        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="bush" title="Semak Hijau">🌿 Semak</button>
-        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="rock" title="Batu Taman">🪨 Batu</button>
-        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="bench" title="Bangku Taman">🪑 Bangku</button>
-        <button type="button" class="road-chip nature-kind-chip hidden" data-nature="lamp" title="Lampu Taman">💡 Lampu</button>
-        <span class="zone-strip-sep hidden" id="zone-sep-shape" aria-hidden="true"></span>
-        <button type="button" class="road-chip zone-shape-chip active hidden" data-zshape="rect" title="Tarik area taman persegi">Kotak</button>
-        <button type="button" class="road-chip zone-shape-chip hidden" data-zshape="polygon" title="Klik titik bebas membentuk taman poligon">Poligon</button>
-      </div>
-      <div class="road-type-strip service-brush-strip hidden" id="service-brush-strip" aria-label="Pilih layanan kota">
-        <button type="button" class="road-chip service-chip active" data-service="hospital" title="Rumah Sakit (RSUD) · Jangkauan 420m (Wajib untuk Penduduk)"><i class="zdot zdot-rs"></i>Rumah Sakit</button>
-        <button type="button" class="road-chip service-chip" data-service="police" title="Kantor Polisi (Polsek) · Jangkauan 390m (Wajib untuk Penduduk)"><i class="zdot zdot-pol-srv"></i>Kantor Polisi</button>
-        <button type="button" class="road-chip service-chip" data-service="fire" title="Kantor Damkar · Jangkauan 400m (Wajib untuk Penduduk)"><i class="zdot zdot-dmk"></i>Damkar</button>
-        <button type="button" class="road-chip service-chip" data-service="school" title="Sekolah Nusantara · Jangkauan 370m (Wajib untuk Penduduk)"><i class="zdot zdot-skl"></i>Sekolah</button>
-        <button type="button" class="road-chip service-chip" data-service="worship" title="Masjid Nusantara · Jangkauan 340m (+Bonus Kenyamanan Warga)"><i class="zdot zdot-msj"></i>Masjid</button>
-        <button type="button" class="road-chip service-chip" data-service="sports_small" title="Lapangan Olahraga Kecil (Futsal/Basket) · Jangkauan 340m (+14% Kebahagiaan Warga)"><i class="zdot zdot-sprt-s"></i>Lap. Kecil</button>
-        <button type="button" class="road-chip service-chip" data-service="sports_large" title="Lapangan Olahraga Besar (Stadion Mini) · Jangkauan 560m (+24% Kebahagiaan Warga)"><i class="zdot zdot-sprt-l"></i>Lap. Besar</button>
-        <button type="button" class="road-chip service-chip" data-service="pln" title="Gardu Induk PLN (Listrik) · Jangkauan Seluruh Peta (Wajib untuk Penduduk)"><i class="zdot zdot-pln"></i>PLN Listrik</button>
-        <button type="button" class="road-chip service-chip" data-service="pdam" title="Instalasi PDAM (Pengairan) · Jangkauan Seluruh Peta (Wajib untuk Penduduk)"><i class="zdot zdot-pdam"></i>PDAM Air</button>
-        <button type="button" class="road-chip service-chip" data-service="erase" title="Hapus bangunan layanan"><i class="zdot zdot-x"></i>Hapus</button>
-      </div>
-      <div class="road-type-strip slip-options-strip hidden" id="slip-options-strip" aria-label="Pengaturan Slip Road & Interchange">
-        <button type="button" class="road-chip slip-lanes-chip active" data-sliplanes="1" title="Slip Road 1 Lajur">1 Lajur</button>
-        <button type="button" class="road-chip slip-lanes-chip" data-sliplanes="2" title="Slip Road 2 Lajur">2 Lajur</button>
-        <span class="zone-strip-sep" aria-hidden="true"></span>
-        <button type="button" class="road-chip slip-style-chip active" data-slipstyle="direct" title="Direct Connector / On-Ramp / Off-Ramp">Direct</button>
-        <button type="button" class="road-chip slip-style-chip" data-slipstyle="loop" title="Loop Ramp 270° gaya Simpang Susun Semanggi">Loop 270°</button>
-        <span class="zone-strip-sep" aria-hidden="true"></span>
-        <button type="button" class="road-chip slip-preset-chip active" data-slippreset="free" title="Mode bebas Anchor ke Anchor">Bebas</button>
-        <button type="button" class="road-chip slip-preset-chip" data-slippreset="cloverleaf" title="Simpang Susun Semanggi (Cloverleaf 4 Loop + 4 Direct)">Semanggi</button>
-        <button type="button" class="road-chip slip-preset-chip" data-slippreset="parclo" title="Partial Cloverleaf (2 Loop + 2 Direct)">Parclo</button>
-        <button type="button" class="road-chip slip-preset-chip" data-slippreset="trumpet" title="Trumpet Interchange (Simpang T Bertingkat)">Trumpet</button>
-        <button type="button" class="road-chip slip-preset-chip" data-slippreset="stack" title="Directional Stack 3-Level (0 / +1 / +2)">Stack 3L</button>
-        <button type="button" class="road-chip hidden" id="btn-rotate-interchange" title="Putar Interchange 45° (Tombol R)">↻ Putar</button>
-      </div>
+    <!-- Layer D: Modern Minimalist Bottom Navigation Bar (5 Consistent Categories) -->
+    <div class="bottom-nav" id="mode-tools" role="tablist" aria-label="Navigasi utama">
+      <button class="bnav-btn tool-btn" data-tool="select" type="button" title="Pilih, Edit, Upgrade & Hapus (V)">
+        <svg class="bnav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 3.5l5.2 13 2.1-4.8 4.7-2.1-12-6.1z"/></svg>
+        <span class="bnav-lbl">Edit</span>
+      </button>
+      <button class="bnav-btn tool-btn active" data-tool="road" type="button" title="Bangun Jalan, Bundaran & Slip Road (1/2/3/4)">
+        <svg class="bnav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5.5 17L8.5 3M14.5 17L11.5 3"/><path d="M10 6v2M10 10.5v2M10 15v1.5" stroke-width="1.5"/></svg>
+        <span class="bnav-lbl">Jalan</span>
+      </button>
+      <button class="bnav-btn tool-btn" data-tool="zone" type="button" title="Bangunan, Taman & Ruang Terbuka Hijau (Z)">
+        <svg class="bnav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3.5 17V8.2l4.8-3.8 4.8 3.8V17"/><path d="M13.1 17v-5.5h3.6V17"/><path d="M6.8 17v-3h2.8v3"/></svg>
+        <span class="bnav-lbl">Bangunan</span>
+      </button>
+      <button class="bnav-btn tool-btn" data-tool="service" type="button" title="Layanan Kota: RS, Polisi, Damkar, Sekolah, Olahraga, PLN & PDAM (L)">
+        <svg class="bnav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l5.8 2.4v4.7c0 3.4-2.5 5.9-5.8 7-3.3-1.1-5.8-3.6-5.8-7V5.4L10 3z"/><path d="M10 7.2v5M7.5 9.7h5"/></svg>
+        <span class="bnav-lbl">Layanan</span>
+      </button>
+      <button class="bnav-btn tool-btn" data-tool="economy" type="button" title="Ekonomi, Anggaran, RCI & Manajemen Lalu Lintas">
+        <svg class="bnav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 16.5h13"/><path d="M6 13.5V9.5M10 13.5V5.5M14 13.5V7.8"/></svg>
+        <span class="bnav-lbl">Ekonomi</span>
+      </button>
     </div>
+    <div id="dock-divider" class="hidden" aria-hidden="true"></div>
   </nav>
 
   <!-- Contextual Road / Junction Properties Drawer (Starts Closed to Maximize Map!) -->
@@ -924,24 +973,30 @@
     </div>
   </aside>
 
-  <!-- Floating Side Tool Capsule (Geser & Hapus — exact match to Camera Controls capsule) -->
-  <div id="side-tool-capsule" class="side-tool-capsule hidden" aria-label="Alat cepat peta">
-    <button class="tool-btn" data-tool="pan" title="Geser Peta (H)" aria-label="Geser Peta">
-      <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/></svg>
+  <!-- Layer B: Single Consolidated Vertical Map Control Toolbar (Icon-only, zero permanent labels) -->
+  <div id="camera-controls" class="map-control-rail hidden" aria-label="Kontrol peta">
+    <button id="btn-zoom-in" class="mcr-btn" type="button" title="Perbesar (+)" aria-label="Perbesar">
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 4.5v11M4.5 10h11"/></svg>
     </button>
-    <button class="tool-btn" data-tool="delete" title="Hapus Jalan (X)" aria-label="Hapus Jalan">
-      <svg class="tool-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
+    <button id="btn-zoom-out" class="mcr-btn" type="button" title="Perkecil (−)" aria-label="Perkecil">
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 10h11"/></svg>
     </button>
-  </div>
-
-  <!-- Compact Camera Controls -->
-  <div id="camera-controls" class="camera-controls hidden" aria-label="Kontrol kamera">
-    <button id="btn-zoom-in" class="icon-btn sm" title="Perbesar (+)" aria-label="Perbesar">+</button>
-    <div id="zoom-readout" class="zoom-readout">100%</div>
-    <button id="btn-zoom-out" class="icon-btn sm" title="Perkecil (−)" aria-label="Perkecil">−</button>
-    <button id="btn-zoom-fit" class="icon-btn sm" title="Fokus seluruh wilayah (F)" aria-label="Fokus">
-      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 5.5v-3h3M13.5 5.5v-3h-3M2.5 10.5v3h3M13.5 10.5v3h-3"/></svg>
+    <span id="zoom-readout" class="sr-only">100%</span>
+    <button id="btn-zoom-fit" class="mcr-btn" type="button" title="Reset Kamera / Fokus Wilayah (F)" aria-label="Reset Kamera">
+      <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 7V3.5H7M16.5 7V3.5H13M3.5 13v3.5H7M16.5 13v3.5H13"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/></svg>
     </button>
+    <button id="btn-fullscreen" class="mcr-btn" type="button" title="Layar Penuh" aria-label="Layar Penuh">
+      <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8V3.5H8M12 3.5h4.5V8M16.5 12v4.5H12M8 16.5H3.5V12"/></svg>
+    </button>
+    <div id="side-tool-capsule" class="mcr-sub-group">
+      <div class="mcr-divider" aria-hidden="true"></div>
+      <button class="mcr-btn tool-btn" data-tool="pan" type="button" title="Geser Peta (H)" aria-label="Geser Peta">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v13M3.5 10h13M10 3.5l-2 2M10 3.5l2 2M10 16.5l-2-2M10 16.5l2-2M3.5 10l2-2M3.5 10l2 2M16.5 10l-2-2M16.5 10l-2 2"/></svg>
+      </button>
+      <button class="mcr-btn mcr-danger tool-btn" data-tool="delete" type="button" title="Hapus Objek / Jalan (X)" aria-label="Hapus Objek">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.2h4V6M6.5 6l.8 9.8h5.4L13.5 6"/></svg>
+      </button>
+    </div>
   </div>
 
   <!-- RCI & City Statistics Modal -->
@@ -998,6 +1053,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261229o"></script>
+  <script type="module" src="js/main.js?v=20261229p"></script>
 </body>
 </html>
