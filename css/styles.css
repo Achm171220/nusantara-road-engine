@@ -1383,13 +1383,14 @@ select:focus {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 7px 9px;
+  padding: 7px 10px;
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.93);
   border: 1px solid rgba(20, 48, 36, 0.1);
   box-shadow: 0 12px 32px rgba(15, 35, 26, 0.14), 0 2px 6px rgba(15, 35, 26, 0.06);
   backdrop-filter: blur(18px);
-  max-width: 100%;
+  width: fit-content;
+  max-width: min(760px, calc(100vw - 124px));
 }
 
 .tool-row {
@@ -1903,10 +1904,10 @@ select:focus {
     margin-left: auto;
   }
 
-  /* Move stats capsule cleanly to a slim second row so nothing ever overflows */
+  /* Move stats capsule cleanly to a slim centered second row (fit-content, no empty whitespace) */
   .hud-stats-group {
     order: 3;
-    flex: 1 0 100%;
+    flex: 0 1 auto;
     max-width: 100%;
     width: fit-content;
     margin: 0 auto;
@@ -1914,12 +1915,21 @@ select:focus {
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    padding: 3px 6px;
+    padding: 3px 8px;
     border-radius: 999px;
   }
 
   .hud-stats-group::-webkit-scrollbar {
     display: none;
+  }
+
+  /* Keep side tool & zoom capsules clearly above the bottom dock so they never overlap */
+  .camera-controls {
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 124px);
+  }
+
+  .side-tool-capsule {
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 252px);
   }
 
   /* Hide secondary icon buttons on compact bar (still 1-tap inside Overflow Menu ⋮) */

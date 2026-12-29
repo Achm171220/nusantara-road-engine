@@ -1065,11 +1065,44 @@ export function generateIndonesianTerrain(region, projOrSize = 3400, boundaryFro
     }
   }
 
-  // Rice paddies / Farmlands (persawahan)
+  // Rice paddies / Farmlands (persawahan) — neat non-overlapping rectangular blocks
   const farmCount = biome === 'highland_rice' || biome === 'volcanic_plain' ? 14 : 8;
+  const placedFarmRects = [];
+  const farmGap = 36;
   for (let i = 0; i < farmCount; i++) {
-    const p = randomPointInside();
-    terrain.farmlands.push(makeOrganicPoly(p.x, p.y, 95 + rng() * 140, 75 + rng() * 110, 8, 0.18));
+    for (let attempt = 0; attempt < 28; attempt++) {
+      const p = randomPointInside();
+      const fw = 120 + Math.floor(rng() * 5) * 32; // 120..248m
+      const fh = 88 + Math.floor(rng() * 4) * 28;  // 88..172m
+      const minX = p.x - fw * 0.5;
+      const maxX = p.x + fw * 0.5;
+      const minY = p.y - fh * 0.5;
+      const maxY = p.y + fh * 0.5;
+
+      // Reject if overlapping any existing farmland block (with clean gap)
+      let overlaps = false;
+      for (const r of placedFarmRects) {
+        if (
+          minX < r.maxX + farmGap &&
+          maxX > r.minX - farmGap &&
+          minY < r.maxY + farmGap &&
+          maxY > r.minY - farmGap
+        ) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) continue;
+
+      placedFarmRects.push({ minX, maxX, minY, maxY });
+      terrain.farmlands.push([
+        { x: minX, y: minY },
+        { x: maxX, y: minY },
+        { x: maxX, y: maxY },
+        { x: minX, y: maxY },
+      ]);
+      break;
+    }
   }
 
   // Orchards / Kebun Rakyat
