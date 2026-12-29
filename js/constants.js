@@ -26,7 +26,7 @@ export const ROAD_TYPES = {
     noHeavyVehicles: true,
     trafficWeight: 0.25,
     buildCost: 200000,
-    maintenance: 15000,
+    maintenance: 4000,
   },
   paving: {
     id: 'paving',
@@ -48,7 +48,7 @@ export const ROAD_TYPES = {
     noHeavyVehicles: true,
     trafficWeight: 0.3,
     buildCost: 450000,
-    maintenance: 30000,
+    maintenance: 7500,
   },
   plain_asphalt: {
     id: 'plain_asphalt',
@@ -70,7 +70,7 @@ export const ROAD_TYPES = {
     noHeavyVehicles: true,
     trafficWeight: 0.35,
     buildCost: 600000,
-    maintenance: 45000,
+    maintenance: 11000,
   },
   local: {
     id: 'local',
@@ -90,7 +90,7 @@ export const ROAD_TYPES = {
     elevation: 0,
     busway: false,
     buildCost: 800000,
-    maintenance: 60000,
+    maintenance: 15000,
   },
   collector: {
     id: 'collector',
@@ -110,7 +110,7 @@ export const ROAD_TYPES = {
     elevation: 0,
     busway: false,
     buildCost: 1200000,
-    maintenance: 95000,
+    maintenance: 24000,
   },
   arterial: {
     id: 'arterial',
@@ -128,7 +128,7 @@ export const ROAD_TYPES = {
     elevation: 0,
     busway: false,
     buildCost: 2000000,
-    maintenance: 160000,
+    maintenance: 40000,
   },
   avenue: {
     id: 'avenue',
@@ -146,7 +146,7 @@ export const ROAD_TYPES = {
     elevation: 0,
     busway: false,
     buildCost: 3200000,
-    maintenance: 250000,
+    maintenance: 60000,
   },
   oneway: {
     id: 'oneway',
@@ -164,7 +164,7 @@ export const ROAD_TYPES = {
     elevation: 0,
     busway: false,
     buildCost: 1000000,
-    maintenance: 75000,
+    maintenance: 18000,
   },
   toll: {
     id: 'toll',
@@ -182,7 +182,7 @@ export const ROAD_TYPES = {
     elevation: 0,
     busway: false,
     buildCost: 5000000,
-    maintenance: 420000,
+    maintenance: 95000,
   },
   busway: {
     id: 'busway',
@@ -200,7 +200,7 @@ export const ROAD_TYPES = {
     elevation: 0,
     busway: true,
     buildCost: 2400000,
-    maintenance: 190000,
+    maintenance: 45000,
   },
   ramp: {
     id: 'ramp',
@@ -218,7 +218,7 @@ export const ROAD_TYPES = {
     elevation: 0,
     busway: false,
     buildCost: 1500000,
-    maintenance: 110000,
+    maintenance: 28000,
   },
   flyover: {
     id: 'flyover',
@@ -236,7 +236,7 @@ export const ROAD_TYPES = {
     elevation: 1,
     busway: false,
     buildCost: 6500000,
-    maintenance: 520000,
+    maintenance: 120000,
   },
   underpass: {
     id: 'underpass',
@@ -254,11 +254,11 @@ export const ROAD_TYPES = {
     elevation: -1,
     busway: false,
     buildCost: 8000000,
-    maintenance: 650000,
+    maintenance: 150000,
   },
 };
 
-export const STARTING_BUDGET = 50000000000; // Rp 50 Miliar modal awal
+export const STARTING_BUDGET = 150000000000; // Rp 150 Miliar modal awal
 export const TRAFFIC_LEVELS = [25, 50, 75, 100];
 
 export function formatRupiah(amount) {

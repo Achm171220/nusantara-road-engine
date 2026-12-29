@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17694f"/>
+      <stop offset="100%" stop-color="#0b2e23"/>
+    </linearGradient>
+    <linearGradient id="road" x1="16" y1="54" x2="48" y2="10" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" stroke="#34d399" stroke-opacity="0.35" stroke-width="2"/>
+  <!-- Sweeping 2D highway ribbon -->
+  <path d="M14 54 C14 38, 50 32, 50 12" stroke="#e2e8f0" stroke-width="14" stroke-linecap="round"/>
+  <path d="M14 54 C14 38, 50 32, 50 12" stroke="url(#road)" stroke-width="11" stroke-linecap="round"/>
+  <path d="M14 54 C14 38, 50 32, 50 12" stroke="#fbbf24" stroke-width="2.2" stroke-dasharray="5 5" stroke-linecap="round"/>
+  <!-- BaJa badge -->
+  <rect x="8" y="8" width="26" height="15" rx="5" fill="#10b981"/>
+  <text x="21" y="19" text-anchor="middle" font-family="system-ui,-apple-system,sans-serif" font-weight="800" font-size="9.5" fill="#ffffff" letter-spacing="0.2">BaJa</text>
+</svg>

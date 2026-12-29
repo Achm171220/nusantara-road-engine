@@ -181,69 +181,7 @@ export class GameRenderer {
       this._drawDemTerrain(c, terrain);
     }
 
-    // 4. Clean plain green grass canvas (oval land blobs removed for crisp SimCity4/TheoTown look; trees sit naturally on top!)
-    //    Only neat rural terraced rice paddies (persawahan pedesaan) & coastal sand beaches are drawn.
-    for (const poly of terrain.farmlands || []) {
-      c.save();
-      this._traceSmoothPoly(c, poly);
-      c.fillStyle = '#b4c27c';
-      c.fill();
-      c.clip();
-
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const p of poly) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-      }
-
-      // Crisp rectangular rural rice paddy plots (petakan sawah) with subtle ripeness tones
-      const plotW = 28;
-      const plotH = 18;
-      const tones = ['#b9ca7e', '#acc073', '#c2ce82', '#a5b96f', '#b3c478'];
-      let rowIdx = 0;
-      for (let y = minY; y < maxY; y += plotH) {
-        const stagger = (rowIdx % 2) * (plotW * 0.45);
-        let colIdx = 0;
-        for (let x = minX - plotW; x < maxX + plotW; x += plotW) {
-          const px = x + stagger;
-          c.fillStyle = tones[(rowIdx * 5 + colIdx * 3) % tones.length];
-          c.fillRect(px + 0.9, y + 0.9, plotW - 1.8, plotH - 1.8);
-          // Subtle parallel rice-row furrows inside each plot
-          c.strokeStyle = 'rgba(130, 148, 78, 0.22)';
-          c.lineWidth = 0.65;
-          for (let fy = y + 4.5; fy < y + plotH - 2.5; fy += 4.2) {
-            c.beginPath();
-            c.moveTo(px + 2.2, fy);
-            c.lineTo(px + plotW - 2.2, fy);
-            c.stroke();
-          }
-          // Crisp earthen bund (pematang sawah) around each plot
-          c.strokeStyle = 'rgba(122, 118, 74, 0.50)';
-          c.lineWidth = 1.25;
-          c.strokeRect(px, y, plotW, plotH);
-          colIdx++;
-        }
-        // Thin blue-sage irrigation canal (saluran irigasi) every 4 rows
-        if (rowIdx > 0 && rowIdx % 4 === 0) {
-          c.strokeStyle = 'rgba(92, 152, 168, 0.58)';
-          c.lineWidth = 2.0;
-          c.beginPath();
-          c.moveTo(minX - 6, y);
-          c.lineTo(maxX + 6, y);
-          c.stroke();
-        }
-        rowIdx++;
-      }
-      c.restore();
-
-      // Subtle outer bund border so rice field meets plain grass cleanly
-      this._traceSmoothPoly(c, poly);
-      c.strokeStyle = 'rgba(116, 112, 70, 0.45)';
-      c.lineWidth = 1.4;
-      c.stroke();
-    }
+    // 4. Clean plain green grass canvas (all persawahan/oval land blobs removed; pure grassland + hills + rivers + trees)
 
     // Beaches / Coastal sand
     for (const poly of terrain.beaches || []) {
