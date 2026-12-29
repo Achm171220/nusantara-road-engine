@@ -231,44 +231,44 @@ export const DENSITY_LEVELS = {
 export const BUILDING_SPECS = {
   residential: {
     low: {
-      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Rumah Limasan',
-      width: 18, depth: 16, drivewayW: 4.0, pop: 18, jobs: 0, trafficWeight: 2,
+      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Rumah Pedesaan',
+      width: 16, depth: 14, drivewayW: 3.6, pop: 12, jobs: 0, trafficWeight: 1,
     },
     medium: {
-      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Klaster Perumahan',
-      width: 30, depth: 24, drivewayW: 5.4, pop: 56, jobs: 0, trafficWeight: 5,
+      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Rumah Klaster Modern',
+      width: 26, depth: 22, drivewayW: 5.0, pop: 36, jobs: 0, trafficWeight: 3,
     },
     high: {
-      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Apartemen Rusunami',
-      width: 44, depth: 34, drivewayW: 7.2, pop: 145, jobs: 4, trafficWeight: 10,
+      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Rumah Elit & Villa',
+      width: 38, depth: 30, drivewayW: 6.4, pop: 68, jobs: 2, trafficWeight: 5,
     },
   },
   commercial: {
     low: {
-      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Minimarket Nusantara',
+      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Alfamart / Indomaret',
       width: 18, depth: 16, drivewayW: 4.4, pop: 0, jobs: 14, trafficWeight: 3,
     },
     medium: {
-      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Deretan Ruko Modern',
-      width: 32, depth: 24, drivewayW: 6.2, pop: 0, jobs: 48, trafficWeight: 6,
+      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Supermarket & Ruko',
+      width: 30, depth: 24, drivewayW: 6.0, pop: 0, jobs: 44, trafficWeight: 6,
     },
     high: {
-      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Grand Plaza & Menara',
-      width: 48, depth: 36, drivewayW: 8.2, pop: 0, jobs: 130, trafficWeight: 12,
+      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Hypermart & Mall',
+      width: 46, depth: 36, drivewayW: 8.0, pop: 0, jobs: 125, trafficWeight: 12,
     },
   },
   industrial: {
     low: {
-      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Bengkel & Gudang',
-      width: 20, depth: 18, drivewayW: 5.0, pop: 0, jobs: 16, trafficWeight: 3,
+      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Industri Kecil / UMKM',
+      width: 18, depth: 16, drivewayW: 4.6, pop: 0, jobs: 14, trafficWeight: 3,
     },
     medium: {
       level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Pabrik Menengah',
-      width: 34, depth: 26, drivewayW: 6.8, pop: 0, jobs: 54, trafficWeight: 7,
+      width: 32, depth: 26, drivewayW: 6.6, pop: 0, jobs: 52, trafficWeight: 7,
     },
     high: {
-      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Kawasan Industri & Logistik',
-      width: 52, depth: 38, drivewayW: 8.6, pop: 0, jobs: 145, trafficWeight: 14,
+      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Kawasan Industri Besar',
+      width: 50, depth: 38, drivewayW: 8.4, pop: 0, jobs: 148, trafficWeight: 14,
     },
   },
   hospital: {
