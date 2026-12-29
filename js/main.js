@@ -697,48 +697,73 @@ function initRegionUI() {
 }
 
 // ==================== City Economy & Traffic Level ====================
+const SERVICE_MAINT_COST = {
+  worship: 250000,
+  sports_small: 300000,
+  school: 450000,
+  police: 600000,
+  fire: 650000,
+  sports_large: 800000,
+  hospital: 950000,
+  pln: 900000,
+  pdam: 850000,
+};
+
 function computeCityEconomy() {
   const pop = zoneManager.stats.population || 0;
   const happiness = zoneManager.stats.happiness ?? 100;
-  const moodFactor = 0.55 + 0.65 * (happiness / 100);
+  const moodFactor = 0.7 + 0.8 * (happiness / 100);
 
   let commCount = 0;
   let indCount = 0;
-  let srvCount = 0;
+  let tollGateCount = 0;
+  let serviceMaint = 0;
   if (zoneManager.zones) {
     for (const z of zoneManager.zones.values()) {
       if (z.type === 'commercial') commCount += Math.max(1, z.level || 1);
       else if (z.type === 'industrial') indCount += Math.max(1, z.level || 1);
-      else if (isServiceType(z.type)) srvCount += 1;
+      else if (z.type === 'tollgate') tollGateCount += 1;
+      else if (isServiceType(z.type)) {
+        serviceMaint += SERVICE_MAINT_COST[z.type] ?? 500000;
+      }
     }
   }
 
-  const taxIncome = Math.round((pop * 28000 + commCount * 950000 + indCount * 1250000) * moodFactor);
+  const taxIncome = Math.round((pop * 65000 + commCount * 2800000 + indCount * 3500000) * moodFactor);
+  // Dana perimbangan awal ala SimCity 4 / TheoTown agar kota kecil tidak langsung minus
+  const earlyGrant = pop < 500 ? Math.round(3000000 * (1 - pop / 500)) : 0;
 
   let roadMaint = 0;
-  if (uiState.hasStartedBuilding) {
-    for (const seg of roadGraph.segments.values()) {
-      if (seg.isGateway) continue;
-      const n0 = roadGraph.nodes.get(seg.n0);
-      const n1 = roadGraph.nodes.get(seg.n1);
-      if (!n0 || !n1) continue;
-      const len = seg.ctrl ? quadLength(n0, seg.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
+  let tollLen = 0;
+  for (const seg of roadGraph.segments.values()) {
+    if (seg.isGateway) continue;
+    const n0 = roadGraph.nodes.get(seg.n0);
+    const n1 = roadGraph.nodes.get(seg.n1);
+    if (!n0 || !n1) continue;
+    const len = seg.ctrl ? quadLength(n0, seg.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
+    if (seg.type === 'toll') tollLen += len;
+    if (uiState.hasStartedBuilding) {
       const rt = ROAD_TYPES[seg.type];
-      const rate = rt && typeof rt.maintenance === 'number' ? rt.maintenance : 30000;
+      const rate = rt && typeof rt.maintenance === 'number' ? rt.maintenance : 2400;
       roadMaint += len * rate;
     }
-    roadMaint = Math.round(roadMaint);
   }
+  roadMaint = Math.round(roadMaint);
 
-  const serviceMaint = uiState.hasStartedBuilding ? srvCount * 1200000 : 0;
-  const rawNet = taxIncome - roadMaint - serviceMaint;
+  const tollIncome = uiState.hasStartedBuilding
+    ? Math.round(tollGateCount * 1500000 + tollLen * 22000)
+    : 0;
+  const totalServiceMaint = uiState.hasStartedBuilding ? Math.round(serviceMaint) : 0;
+  const totalIncome = taxIncome + earlyGrant + tollIncome;
+  const rawNet = totalIncome - roadMaint - totalServiceMaint;
   const netIncome = uiState.hasStartedBuilding ? rawNet : Math.max(0, rawNet);
 
   uiState.incomeTax = taxIncome;
+  uiState.incomeOther = earlyGrant + tollIncome;
   uiState.maintenanceRoad = roadMaint;
-  uiState.maintenanceService = serviceMaint;
+  uiState.maintenanceService = totalServiceMaint;
   uiState.netIncome = netIncome;
-  return { taxIncome, roadMaint, serviceMaint, netIncome };
+  return { taxIncome, tollIncome, earlyGrant, roadMaint, serviceMaint: totalServiceMaint, netIncome };
 }
 
 function updateEconomyHUD() {
@@ -794,6 +819,7 @@ function updateRciStatsModal() {
   const totalMaint = (uiState.maintenanceRoad || 0) + (uiState.maintenanceService || 0);
   setTxt('rci-modal-budget', formatRupiah(uiState.budget));
   setTxt('rci-modal-tax', `+${formatRupiah(uiState.incomeTax || 0)}`);
+  setTxt('rci-modal-other', `+${formatRupiah(uiState.incomeOther || 0)}`);
   setTxt('rci-modal-maint', `-${formatRupiah(totalMaint)}`);
   const netEl = document.getElementById('rci-modal-net');
   if (netEl) {
