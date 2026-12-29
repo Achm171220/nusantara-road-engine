@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261229c" />
+  <link rel="stylesheet" href="css/styles.css?v=20261229d" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -392,6 +392,10 @@
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><circle cx="6" cy="6.8" r="0.7" fill="currentColor"/><circle cx="10" cy="6.8" r="0.7" fill="currentColor"/><path d="M5.6 9.8c.7 1 1.5 1.4 2.4 1.4s1.7-.4 2.4-1.4" stroke-linecap="round"/></svg>
         <span id="stat-happiness" class="stat-value">100%</span>
       </div>
+      <div class="stat-pill budget-pill" title="Anggaran Kota & Pendapatan bersih per siklus (Modal awal Rp 1,50 M · Biaya perawatan jalan otomatis)">
+        <span id="stat-budget" class="stat-value">Rp 1,50 M</span>
+        <span id="stat-income" class="stat-income-badge">+Rp 0</span>
+      </div>
       <div class="stat-pill rci-pill" title="Permintaan Zona (Penduduk / Komersil / Industri)">
         <div class="rci-mini-bars" aria-label="Permintaan RCI">
           <span class="rci-track"><i id="rci-bar-r" class="rci-fill rci-r" style="height:70%"></i></span>
@@ -408,6 +412,12 @@
     </div>
 
     <div class="hud-group hud-actions-group">
+      <div id="traffic-level-group" class="segmented traffic-level-group" role="group" aria-label="Level kepadatan kendaraan" title="Level Kepadatan Kendaraan (25% / 50% / 75% / 100%)">
+        <button class="seg-btn" data-tlevel="25" title="Level Kendaraan 25% (Sepi)">25</button>
+        <button class="seg-btn" data-tlevel="50" title="Level Kendaraan 50% (Sedang)">50</button>
+        <button class="seg-btn" data-tlevel="75" title="Level Kendaraan 75% (Ramai)">75</button>
+        <button class="seg-btn active" data-tlevel="100" title="Level Kendaraan 100% (Padat)">100</button>
+      </div>
       <div class="segmented sim-speed-group" role="group" aria-label="Kecepatan simulasi">
         <button id="btn-sim-pause" class="seg-btn" title="Jeda (Spasi)" aria-label="Jeda">
           <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3.5" y="3" width="3" height="10" rx="0.8"/><rect x="9.5" y="3" width="3" height="10" rx="0.8"/></svg>
@@ -903,6 +913,6 @@
   <!-- Compact Build Status Hint -->
   <div id="build-hint" class="build-hint hidden"></div>
 
-  <script type="module" src="js/main.js?v=20261229c"></script>
+  <script type="module" src="js/main.js?v=20261229d"></script>
 </body>
 </html>

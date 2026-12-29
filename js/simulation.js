@@ -23,6 +23,7 @@ export class TrafficSimulation {
     this.spawnTimer = 0;
     this.time = 0;
     this.simSpeed = 1; // 0 = paused, 1, 2, 4
+    this.trafficLevelPct = 100; // 25 | 50 | 75 | 100
     this.spatialGrid = new SpatialHashGrid(28);
     // Smooth vehicle entry/parking/exit tracking for residential, commercial & industrial buildings
     this._lotOccupancy = new Map(); // zoneId -> Map(slotIdx -> vehicleId)
@@ -494,8 +495,10 @@ export class TrafficSimulation {
     for (let i = 0; i < spawns.length; i++) {
       effectiveSpawns += spawns[i].trafficWeight ?? 1.0;
     }
+    const levelFactor = clamp((this.trafficLevelPct || 100) / 100, 0.25, 1.0);
     const popBoost = this.zoneManager ? Math.min(48, Math.floor((this.zoneManager.stats.population || 0) * 0.14)) : 0;
-    const targetMax = Math.min(MAX_VEHICLES_CAP, Math.max(6, Math.floor(effectiveSpawns * 10) + popBoost));
+    const baseMax = Math.min(MAX_VEHICLES_CAP, Math.max(8, Math.floor(effectiveSpawns * 10) + popBoost));
+    const targetMax = Math.max(3, Math.round(baseMax * levelFactor));
     if (this.vehicles.length >= targetMax) return false;
 
     // Count currently active emergency vehicles so Ambulance & Damkar appear occasionally (max 3 active)
@@ -596,7 +599,8 @@ export class TrafficSimulation {
     // Periodically spawn motorcycles/ojol/cars smoothly out of residential homes!
     if (this.zoneManager && this.zoneManager.zones && this.zoneManager.zones.size > 0) {
       this._lotSpawnTimer += dt;
-      if (this._lotSpawnTimer >= 3.2) {
+      const homeInterval = 3.2 / clamp((this.trafficLevelPct || 100) / 100, 0.25, 1.0);
+      if (this._lotSpawnTimer >= homeInterval) {
         this._lotSpawnTimer = 0;
         this._trySpawnFromHouse();
       }

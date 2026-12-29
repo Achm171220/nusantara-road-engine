@@ -635,6 +635,44 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  _drawGatewayLabels(ctx, terrain, camera) {
+    if (!terrain || !Array.isArray(terrain.gatewayLabels) || terrain.gatewayLabels.length === 0) return;
+    if (camera.zoom < 0.14) return;
+    const bounds = camera.getVisibleBounds();
+    ctx.save();
+    const invZ = Math.max(0.55, Math.min(2.6, 1 / Math.max(0.32, camera.zoom)));
+    const fontSize = Math.round(11.5 * invZ);
+    ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const gw of terrain.gatewayLabels) {
+      if (gw.x < bounds.minX - 180 || gw.x > bounds.maxX + 180 || gw.y < bounds.minY - 100 || gw.y > bounds.maxY + 100) {
+        continue;
+      }
+      const txt = `${gw.arrow || '↗'} ${gw.name}${gw.roadLabel ? ` · ${gw.roadLabel}` : ''}`;
+      const padX = 8 * invZ;
+      const boxH = 20 * invZ;
+      const tw = ctx.measureText(txt).width;
+      const boxW = tw + padX * 2;
+      const bx = gw.x - boxW * 0.5;
+      const by = gw.y - boxH * 0.5;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = Math.max(1, 1.2 * invZ);
+      ctx.beginPath();
+      const r = boxH * 0.5;
+      ctx.roundRect(bx, by, boxW, boxH, r);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(txt, gw.x, gw.y + 0.5 * invZ);
+    }
+    ctx.restore();
+  }
+
   render(state) {
     const {
       camera,
@@ -791,6 +829,7 @@ export class GameRenderer {
     if (terrain) {
       this._drawLivingSkyAmbiance(ctx, terrain, camera, sim ? sim.time : 0);
       this._drawRegionLabels(ctx, terrain, camera, uiState);
+      this._drawGatewayLabels(ctx, terrain, camera);
     }
 
     // 7d. Pure 2D Time-of-Day atmosphere (Siang / Sore / Malam — 0% parallax, 60 FPS)

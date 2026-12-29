@@ -2113,3 +2113,46 @@ select:focus {
   border-color: #dc2626;
   color: #fff;
 }
+
+/* ==================== Economy & Traffic Level HUD ==================== */
+.budget-pill {
+  gap: 6px;
+  padding: 4px 9px;
+  background: rgba(15, 23, 42, 0.06);
+  border: 1px solid rgba(15, 23, 42, 0.10);
+}
+.budget-pill .stat-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  color: #0f766e;
+}
+.stat-income-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 999px;
+  line-height: 1.3;
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+.stat-income-badge.neg {
+  background: rgba(239, 68, 68, 0.14);
+  color: #b91c1c;
+}
+.traffic-level-group {
+  display: inline-flex;
+  align-items: center;
+}
+.traffic-level-group .seg-btn {
+  padding: 0 6px;
+  min-width: 26px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.traffic-level-group .seg-btn.active {
+  background: #0f766e;
+  color: #fff;
+}
+

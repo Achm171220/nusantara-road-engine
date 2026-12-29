@@ -1,13 +1,13 @@
 // NUSANTARA ROAD ENGINE — Main Application Controller
 
-import { ROAD_TYPES, ROAD_TYPE_ORDER, REGION_PRESETS } from './constants.js';
+import { ROAD_TYPES, ROAD_TYPE_ORDER, REGION_PRESETS, STARTING_BUDGET, TRAFFIC_LEVELS, formatRupiah } from './constants.js';
 import { Camera } from './camera.js';
 import { RoadGraph, computeRoadGeometrySpec, defaultLaneDirs } from './roadGraph.js';
 import { computeRoundaboutSpec } from './roundaboutGeometry.js';
 import { LaneGraph } from './laneGraph.js';
 import { TrafficSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
-import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundary, isCircleInBoundary } from './osm.js';
+import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundary, isCircleInBoundary, isPointInWater } from './osm.js';
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent, splitQuad, quadLength } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad, buildInterchangePreset } from './slipRoads.js';
@@ -88,6 +88,13 @@ const uiState = {
   snappedAngleDeg: null,
   propsOpen: false,
   timeOfDay: 'day', // 'day' | 'dusk' | 'night'
+  budget: STARTING_BUDGET,
+  netIncome: 0,
+  incomeTax: 0,
+  maintenanceRoad: 0,
+  maintenanceService: 0,
+  trafficLevelPct: 100,
+  econTimer: 0,
 };
 
 // Active touch points for simultaneous 2-finger pinch-to-zoom & pan
@@ -153,6 +160,9 @@ const el = {
   statCongestion: document.getElementById('stat-congestion'),
   statPopulation: document.getElementById('stat-population'),
   statHappiness: document.getElementById('stat-happiness'),
+  statBudget: document.getElementById('stat-budget'),
+  statIncome: document.getElementById('stat-income'),
+  trafficLevelGroup: document.getElementById('traffic-level-group'),
   rciBarR: document.getElementById('rci-bar-r'),
   rciBarC: document.getElementById('rci-bar-c'),
   rciBarI: document.getElementById('rci-bar-i'),
@@ -337,15 +347,22 @@ function updateBuildHint() {
     select: uiState.selectedZoneId
       ? 'Edit Kawasan: Tarik sudut untuk ubah ukuran · Tarik badan untuk geser · Gunakan panel kanan'
       : 'Klik jalan, simpul, atau kawasan/taman untuk edit · Tarik untuk geser',
-    straight: uiState.buildStart
-      ? `Klik tujuan jalan${uiState.parallelMode ? ' kembar' : ''} · Klik kanan / "Selesai" untuk jalan baru`
-      : `Klik atau tarik untuk bangun jalan lurus${uiState.parallelMode ? ' (Paralel ×2)' : ''}`,
-    curve:
-      uiState.curveStage === 0
-        ? `Klik titik awal jalan lengkung${uiState.parallelMode ? ' (Paralel ×2)' : ''}`
+    straight: (() => {
+      const rt = ROAD_TYPES[uiState.buildConfig.type];
+      const costTxt = rt ? ` · ${formatRupiah(rt.buildCost)}/m (rawat ${formatRupiah(rt.maintenance)}/m)` : '';
+      return uiState.buildStart
+        ? `Klik tujuan jalan${uiState.parallelMode ? ' kembar' : ''}${costTxt} · Klik kanan / "Selesai"`
+        : `Klik atau tarik untuk bangun jalan lurus${uiState.parallelMode ? ' (Paralel ×2)' : ''}${costTxt}`;
+    })(),
+    curve: (() => {
+      const rt = ROAD_TYPES[uiState.buildConfig.type];
+      const costTxt = rt ? ` · ${formatRupiah(rt.buildCost)}/m` : '';
+      return uiState.curveStage === 0
+        ? `Klik titik awal jalan lengkung${uiState.parallelMode ? ' (Paralel ×2)' : ''}${costTxt}`
         : uiState.curveStage === 1
           ? 'Klik titik lengkungan · Klik kanan / "Selesai" untuk batal'
-          : 'Klik titik akhir jalan lengkung · Klik kanan / "Selesai" untuk batal',
+          : 'Klik titik akhir jalan lengkung · Klik kanan / "Selesai" untuk batal';
+    })(),
     slip: uiState.slipStartAnchor
       ? 'Pilih End Anchor pada lajur tujuan · Klik kanan / "Selesai" batal'
       : 'Slip Anchor: Klik lajur jalan untuk pasang Start Node (mendukung banyak slip road di 1 ruas!)',
@@ -367,7 +384,11 @@ function updateBuildHint() {
       const rangeTxt = srv.mapWide ? 'Seluruh Peta' : `Jangkauan ${srv.radius}m`;
       return `${srv.name} (${rangeTxt}): Klik tepi jalan agar seluruh zona Penduduk tercakup & warga tidak protes!`;
     })(),
-    upgrade: `Klik ruas jalan untuk upgrade ke ${(ROAD_TYPES[uiState.buildConfig.type]?.name || 'Jalan')} (${uiState.buildConfig.lanes} lajur)`,
+    upgrade: (() => {
+      const rt = ROAD_TYPES[uiState.buildConfig.type];
+      const costTxt = rt ? ` · rawat ${formatRupiah(rt.maintenance)}/m` : '';
+      return `Klik ruas jalan untuk upgrade ke ${(rt?.name || 'Jalan')} (${uiState.buildConfig.lanes} lajur${costTxt})`;
+    })(),
     delete: 'Klik ruas jalan, slip road, kawasan, atau simpul untuk menghapus',
     pan: 'Tarik peta untuk menggeser kamera · Scroll untuk zoom',
   };
@@ -667,12 +688,273 @@ function initRegionUI() {
   drawPickerMap();
 }
 
-async function enterGameWithRegion(region, existingGraph = null, savedCamera = null, existingZones = null) {
+// ==================== City Economy & Traffic Level ====================
+function computeCityEconomy() {
+  const pop = zoneManager.stats.population || 0;
+  const happiness = zoneManager.stats.happiness ?? 100;
+  const moodFactor = 0.55 + 0.65 * (happiness / 100);
+
+  let commCount = 0;
+  let indCount = 0;
+  let srvCount = 0;
+  if (zoneManager.zones) {
+    for (const z of zoneManager.zones.values()) {
+      if (z.type === 'commercial') commCount += Math.max(1, z.level || 1);
+      else if (z.type === 'industrial') indCount += Math.max(1, z.level || 1);
+      else if (isServiceType(z.type)) srvCount += 1;
+    }
+  }
+
+  const taxIncome = Math.round((pop * 28000 + commCount * 950000 + indCount * 1250000) * moodFactor);
+
+  let roadMaint = 0;
+  for (const seg of roadGraph.segments.values()) {
+    const n0 = roadGraph.nodes.get(seg.n0);
+    const n1 = roadGraph.nodes.get(seg.n1);
+    if (!n0 || !n1) continue;
+    const len = seg.ctrl ? quadLength(n0, seg.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
+    const rt = ROAD_TYPES[seg.type];
+    const rate = rt && typeof rt.maintenance === 'number' ? rt.maintenance : 30000;
+    roadMaint += len * rate;
+  }
+  roadMaint = Math.round(roadMaint);
+
+  const serviceMaint = srvCount * 1200000;
+  const netIncome = taxIncome - roadMaint - serviceMaint;
+
+  uiState.incomeTax = taxIncome;
+  uiState.maintenanceRoad = roadMaint;
+  uiState.maintenanceService = serviceMaint;
+  uiState.netIncome = netIncome;
+  return { taxIncome, roadMaint, serviceMaint, netIncome };
+}
+
+function updateEconomyHUD() {
+  if (el.statBudget) {
+    el.statBudget.textContent = formatRupiah(uiState.budget);
+    el.statBudget.style.color = uiState.budget < 0 ? '#dc2626' : '#0f766e';
+  }
+  if (el.statIncome) {
+    const net = uiState.netIncome || 0;
+    el.statIncome.textContent = `${net >= 0 ? '+' : '-'}${formatRupiah(Math.abs(net))}`;
+    el.statIncome.classList.toggle('neg', net < 0);
+  }
+}
+
+function trySpendRoadBuild(lengthMeters, roadTypeId) {
+  const rt = ROAD_TYPES[roadTypeId] || ROAD_TYPES.local;
+  const cost = Math.round(Math.max(8, lengthMeters) * (rt.buildCost || 400000));
+  if (uiState.budget < cost) {
+    showToast(`⚠ Anggaran tidak cukup! Butuh ${formatRupiah(cost)} (Sisa: ${formatRupiah(uiState.budget)})`, 2600);
+    return false;
+  }
+  uiState.budget -= cost;
+  computeCityEconomy();
+  updateEconomyHUD();
+  return cost;
+}
+
+function refundRoadSegment(seg) {
+  if (!seg) return 0;
+  const n0 = roadGraph.nodes.get(seg.n0);
+  const n1 = roadGraph.nodes.get(seg.n1);
+  if (!n0 || !n1) return 0;
+  const len = seg.ctrl ? quadLength(n0, seg.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
+  const rt = ROAD_TYPES[seg.type] || ROAD_TYPES.local;
+  const refund = Math.round(len * (rt.buildCost || 400000) * 0.5);
+  uiState.budget += refund;
+  computeCityEconomy();
+  updateEconomyHUD();
+  return refund;
+}
+
+function setTrafficLevel(pct) {
+  const val = TRAFFIC_LEVELS.includes(Number(pct)) ? Number(pct) : 100;
+  uiState.trafficLevelPct = val;
+  sim.trafficLevelPct = val;
+  if (el.trafficLevelGroup) {
+    for (const btn of el.trafficLevelGroup.querySelectorAll('[data-tlevel]')) {
+      btn.classList.toggle('active', Number(btn.dataset.tlevel) === val);
+    }
+  }
+}
+
+// ==================== Default Differentiated Region Gateway Roads ====================
+const REGION_GATEWAYS = {
+  jakarta: [
+    { name: 'Jakpus', angleDeg: -82, arrow: '↑', type: 'arterial', lanes: 4, median: true, len: 185 },
+    { name: 'Jakbar', angleDeg: -168, arrow: '←', type: 'collector', lanes: 2, median: false, len: 155 },
+    { name: 'Jaktim', angleDeg: 14, arrow: '→', type: 'toll', lanes: 4, median: true, len: 205 },
+    { name: 'Depok', angleDeg: 96, arrow: '↓', type: 'avenue', lanes: 6, median: true, len: 175 },
+  ],
+  bandung: [
+    { name: 'Lembang', angleDeg: -95, arrow: '↑', type: 'collector', lanes: 2, median: false, len: 145 },
+    { name: 'Cimahi', angleDeg: 176, arrow: '←', type: 'toll', lanes: 4, median: true, len: 195 },
+    { name: 'Cileunyi', angleDeg: -8, arrow: '→', type: 'arterial', lanes: 4, median: true, len: 180 },
+    { name: 'Soreang', angleDeg: 88, arrow: '↓', type: 'local', lanes: 2, median: false, len: 140 },
+  ],
+  yogyakarta: [
+    { name: 'Sleman', angleDeg: -90, arrow: '↑', type: 'arterial', lanes: 4, median: true, len: 175 },
+    { name: 'Kulonprogo', angleDeg: 172, arrow: '←', type: 'collector', lanes: 2, median: false, len: 150 },
+    { name: 'Klaten', angleDeg: 6, arrow: '→', type: 'avenue', lanes: 4, median: true, len: 180 },
+    { name: 'Bantul', angleDeg: 94, arrow: '↓', type: 'local', lanes: 2, median: false, len: 145 },
+  ],
+  ubud: [
+    { name: 'Kintamani', angleDeg: -88, arrow: '↑', type: 'local', lanes: 2, median: false, len: 135 },
+    { name: 'Mengwi', angleDeg: 165, arrow: '←', type: 'collector', lanes: 2, median: false, len: 150 },
+    { name: 'Gianyar', angleDeg: 10, arrow: '→', type: 'arterial', lanes: 4, median: true, len: 165 },
+    { name: 'Denpasar', angleDeg: 102, arrow: '↓', type: 'avenue', lanes: 4, median: true, len: 170 },
+  ],
+  surabaya: [
+    { name: 'Gresik', angleDeg: -102, arrow: '↑', type: 'toll', lanes: 4, median: true, len: 195 },
+    { name: 'Mojokerto', angleDeg: 174, arrow: '←', type: 'arterial', lanes: 4, median: true, len: 185 },
+    { name: 'Madura', angleDeg: -16, arrow: '→', type: 'avenue', lanes: 4, median: true, len: 160 },
+    { name: 'Sidoarjo', angleDeg: 92, arrow: '↓', type: 'collector', lanes: 2, median: false, len: 165 },
+  ],
+  semarang: [
+    { name: 'Kendal', angleDeg: 175, arrow: '←', type: 'toll', lanes: 4, median: true, len: 190 },
+    { name: 'Demak', angleDeg: 8, arrow: '→', type: 'arterial', lanes: 4, median: true, len: 175 },
+    { name: 'Ungaran', angleDeg: 94, arrow: '↓', type: 'collector', lanes: 2, median: false, len: 155 },
+    { name: 'Pelabuhan', angleDeg: -88, arrow: '↑', type: 'avenue', lanes: 4, median: true, len: 145 },
+  ],
+  makassar: [
+    { name: 'Maros', angleDeg: -84, arrow: '↑', type: 'toll', lanes: 4, median: true, len: 185 },
+    { name: 'Gowa', angleDeg: 100, arrow: '↓', type: 'arterial', lanes: 4, median: true, len: 175 },
+    { name: 'Takalar', angleDeg: 148, arrow: '↙', type: 'collector', lanes: 2, median: false, len: 145 },
+    { name: 'Pangkep', angleDeg: -14, arrow: '→', type: 'local', lanes: 2, median: false, len: 140 },
+  ],
+};
+
+function intersectRayWithPolygon(ox, oy, dx, dy, poly) {
+  let maxT = 0;
+  if (!Array.isArray(poly) || poly.length < 3) return 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const vx = b.x - a.x;
+    const vy = b.y - a.y;
+    const denom = dx * vy - dy * vx;
+    if (Math.abs(denom) < 1e-6) continue;
+    const rx = a.x - ox;
+    const ry = a.y - oy;
+    const t = (rx * vy - ry * vx) / denom;
+    const u = (rx * dy - ry * dx) / denom;
+    if (t > 0 && u >= 0 && u <= 1 && t > maxT) {
+      maxT = t;
+    }
+  }
+  return maxT;
+}
+
+function generateRegionGatewayRoads(graph, terrain, region) {
+  if (!graph || !terrain) return [];
+  const halfSize = (terrain.size || 2400) * 0.5;
+  const rid = (region && region.id) ? String(region.id).toLowerCase() : '';
+  const nameLower = String(terrain.regionName || region?.name || '').toLowerCase();
+  let key = rid;
+  if (!REGION_GATEWAYS[key]) {
+    if (nameLower.includes('jakarta')) key = 'jakarta';
+    else if (nameLower.includes('bandung')) key = 'bandung';
+    else if (nameLower.includes('yogya') || nameLower.includes('jogja')) key = 'yogyakarta';
+    else if (nameLower.includes('ubud') || nameLower.includes('bali')) key = 'ubud';
+    else if (nameLower.includes('surabaya')) key = 'surabaya';
+    else if (nameLower.includes('semarang')) key = 'semarang';
+    else if (nameLower.includes('makassar')) key = 'makassar';
+  }
+  const templates = REGION_GATEWAYS[key] || [
+    { name: 'Utara', angleDeg: -86, arrow: '↑', type: 'arterial', lanes: 4, median: true, len: 165 },
+    { name: 'Barat', angleDeg: 174, arrow: '←', type: 'collector', lanes: 2, median: false, len: 150 },
+    { name: 'Timur', angleDeg: 6, arrow: '→', type: 'toll', lanes: 4, median: true, len: 180 },
+    { name: 'Selatan', angleDeg: 94, arrow: '↓', type: 'avenue', lanes: 4, median: true, len: 160 },
+  ];
+
+  const polys = Array.isArray(terrain.boundaryPolygons) && terrain.boundaryPolygons.length > 0
+    ? terrain.boundaryPolygons
+    : null;
+
+  const gatewayLabels = [];
+  for (const gw of templates) {
+    const rad = (gw.angleDeg * Math.PI) / 180;
+    const dx = Math.cos(rad);
+    const dy = Math.sin(rad);
+
+    let maxT = 0;
+    if (polys) {
+      for (const poly of polys) {
+        const t = intersectRayWithPolygon(0, 0, dx, dy, poly);
+        if (t > maxT) maxT = t;
+      }
+    }
+    if (maxT < 220) {
+      // Fallback rectangular world edge distance
+      const tx = Math.abs(dx) > 1e-4 ? (halfSize * 0.92) / Math.abs(dx) : Infinity;
+      const ty = Math.abs(dy) > 1e-4 ? (halfSize * 0.92) / Math.abs(dy) : Infinity;
+      maxT = Math.min(tx, ty);
+    }
+
+    const outerR = Math.max(180, maxT - 32);
+    const stubLen = Math.min(gw.len || 160, Math.max(95, outerR * 0.22));
+    let ox = dx * outerR;
+    let oy = dy * outerR;
+    let ix = dx * (outerR - stubLen);
+    let iy = dy * (outerR - stubLen);
+
+    // Ensure points stay inside boundary & clear of deep water if possible
+    if (isPointInWater && isPointInWater(ox, oy, terrain)) {
+      for (let shift = 28; shift <= 140; shift += 28) {
+        const cx = dx * (outerR - shift);
+        const cy = dy * (outerR - shift);
+        if (!isPointInWater(cx, cy, terrain) && isPointInBoundary(cx, cy, terrain)) {
+          ox = cx;
+          oy = cy;
+          ix = dx * Math.max(120, outerR - shift - stubLen);
+          iy = dy * Math.max(120, outerR - shift - stubLen);
+          break;
+        }
+      }
+    }
+    if (!isPointInBoundary(ox, oy, terrain) || !isPointInBoundary(ix, iy, terrain)) {
+      continue;
+    }
+
+    const rt = ROAD_TYPES[gw.type] || ROAD_TYPES.arterial;
+    const cfg = {
+      type: gw.type,
+      lanes: gw.lanes || rt.lanes || 2,
+      direction: 'both',
+      laneDirs: defaultLaneDirs(gw.lanes || rt.lanes || 2, 'both'),
+      median: gw.median ?? rt.median ?? false,
+      medianStyle: gw.type === 'toll' ? 'concrete' : 'trees',
+      sidewalk: gw.type !== 'toll',
+      shoulder: gw.type === 'toll',
+      barrier: gw.type === 'toll',
+      elevation: 0,
+      busway: false,
+    };
+
+    const nOut = graph.addNode(ox, oy, 0);
+    const nIn = graph.addNode(ix, iy, 0);
+    graph.insertSegmentWithIntersections(nOut.id, nIn.id, cfg);
+
+    gatewayLabels.push({
+      x: ox,
+      y: oy - 22,
+      name: gw.name,
+      arrow: gw.arrow || '↗',
+      roadType: gw.type,
+      roadLabel: rt.name,
+    });
+  }
+  terrain.gatewayLabels = gatewayLabels;
+  return gatewayLabels;
+}
+
+async function enterGameWithRegion(region, existingGraph = null, savedCamera = null, existingZones = null, savedMeta = null) {
   el.loadingStatus.classList.remove('hidden');
   el.btnLoadRegion.disabled = true;
   showSplash(
     `Memuat ${region.name || 'Wilayah Pilihan'}`,
-    'Mengunduh bentang alam asli OpenStreetMap (0% jalan bawaan)...',
+    'Mengunduh bentang alam asli OpenStreetMap (jalan penghubung sudut siap disambungkan)...',
     18
   );
 
@@ -700,9 +982,17 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
 
   if (existingGraph) {
     roadGraph.fromJSON(existingGraph);
+    uiState.budget = savedMeta && typeof savedMeta.budget === 'number' ? savedMeta.budget : STARTING_BUDGET;
+    setTrafficLevel(savedMeta && savedMeta.trafficLevelPct ? savedMeta.trafficLevelPct : 100);
   } else {
     roadGraph.clear(false);
     sim.reset();
+    uiState.budget = STARTING_BUDGET;
+    setTrafficLevel(100);
+    const gateways = generateRegionGatewayRoads(roadGraph, terrain, region);
+    if (gateways.length > 0) {
+      setTimeout(() => showToast(`🛣 ${gateways.length} jalan utama penghubung (${gateways.map((g) => g.name).join(', ')}) siap disambungkan!`, 4200), 600);
+    }
   }
   if (existingZones) {
     zoneManager.fromJSON(existingZones, roadGraph, terrain);
@@ -710,6 +1000,8 @@ async function enterGameWithRegion(region, existingGraph = null, savedCamera = n
     zoneManager.clear();
   }
   rebuildLaneGraph();
+  computeCityEconomy();
+  updateEconomyHUD();
 
   if (savedCamera) camera.fromJSON(savedCamera);
   else camera.fitWorld(true);
@@ -757,7 +1049,10 @@ async function restoreSavedGame() {
     showToast('Tidak ada simpanan yang valid.');
     return;
   }
-  await enterGameWithRegion(data.region, data.roadGraph, data.camera, data.zones || null);
+  await enterGameWithRegion(data.region, data.roadGraph, data.camera, data.zones || null, {
+    budget: data.budget,
+    trafficLevelPct: data.trafficLevelPct,
+  });
   showToast('Simpanan jaringan jalan & zona berhasil dimuat.');
 }
 
@@ -858,6 +1153,8 @@ function initGameUI() {
       roadGraph: roadGraph.toJSON(),
       zones: zoneManager.toJSON(),
       camera: camera.toJSON(),
+      budget: uiState.budget,
+      trafficLevelPct: uiState.trafficLevelPct,
     });
     if (res.ok) {
       el.btnContinueSaved.classList.remove('hidden');
@@ -866,6 +1163,15 @@ function initGameUI() {
       showToast('Gagal menyimpan');
     }
   });
+  if (el.trafficLevelGroup) {
+    el.trafficLevelGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tlevel]');
+      if (!btn) return;
+      const lvl = Number(btn.dataset.tlevel);
+      setTrafficLevel(lvl);
+      showToast(`Level kepadatan kendaraan: ${lvl}%`, 1600);
+    });
+  }
   el.btnLoad.addEventListener('click', () => {
     el.moreMenuPop.classList.add('hidden');
     restoreSavedGame();
@@ -890,6 +1196,8 @@ function initGameUI() {
         roadGraph: roadGraph.toJSON(),
         zones: zoneManager.toJSON(),
         camera: camera.toJSON(),
+        budget: uiState.budget,
+        trafficLevelPct: uiState.trafficLevelPct,
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -1149,10 +1457,12 @@ function initGameUI() {
   });
   el.btnDeleteSeg.addEventListener('click', () => {
     if (!uiState.selectedSegId) return;
+    const seg = roadGraph.segments.get(uiState.selectedSegId);
+    const refund = refundRoadSegment(seg);
     roadGraph.deleteSegment(uiState.selectedSegId, true);
     clearSelection();
     rebuildLaneGraph();
-    showToast('Ruas jalan dihapus');
+    showToast(refund > 0 ? `Ruas jalan dihapus (+${formatRupiah(refund)})` : 'Ruas jalan dihapus');
   });
 
   // Dynamic Roundabout Editor props (works BOTH before placement AND live on any selected roundabout!)
@@ -2299,8 +2609,10 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(10, 14 / camera.zoom));
     if (segHit) {
+      const refund = refundRoadSegment(segHit.seg);
       roadGraph.deleteSegment(segHit.seg.id, true);
       rebuildLaneGraph();
+      if (refund > 0) showToast(`Ruas jalan dihapus (+${formatRupiah(refund)})`, 1400);
       return;
     }
     const nodeHit = roadGraph.findNearestNode(wx, wy, Math.max(10, 14 / camera.zoom));
@@ -2375,6 +2687,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     const n1 = { x: -t1.y, y: t1.x };
 
     roadGraph.pushHistory();
+    const pairLen = quadLength(p0, ctrlPt, p1) * 2;
+    if (!trySpendRoadBuild(pairLen, baseCfg.type)) return;
     // Indonesia LHT: left side (-1 normal) goes forward, right side (+1 normal) goes reverse
     const leftStart = roadGraph.findSnapPoint(p0.x - n0.x * halfGap, p0.y - n0.y * halfGap, 10, null, startElev);
     const leftEnd = roadGraph.findSnapPoint(p1.x - n1.x * halfGap, p1.y - n1.y * halfGap, 10, null, endElev);
@@ -2631,6 +2945,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     const [qTunnel, qExit] = splitQuad(qRest.p0, qRest.p1, qRest.p2, t2Rel);
 
     roadGraph.pushHistory();
+    if (!trySpendRoadBuild(totalLen, uiState.buildConfig.type)) return false;
     const n0 = resolveSnapNode(startSnapObj, 0);
     const n1 = resolveSnapNode(endSnapObj, 0);
     if (!n0 || !n1 || n0.id === n1.id) return false;
@@ -2699,6 +3014,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         return;
       }
       roadGraph.pushHistory();
+      const straightLen = dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y);
+      if (!trySpendRoadBuild(straightLen, uiState.buildConfig.type)) return;
       const n0 = resolveSnapNode(uiState.buildStart.snap, startElev);
       const n1 = resolveSnapNode(snap, endElev);
       if (n0 && n1 && n0.id !== n1.id) {
@@ -2775,6 +3092,8 @@ function handleWorldClick(wx, wy, shiftKey = false) {
           uiState.buildStart = { x: snap.x, y: snap.y, snap: { type: 'free', x: snap.x, y: snap.y }, elevation: endElev };
         } else {
           roadGraph.pushHistory();
+          const curveLen = quadLength(uiState.buildStart, uiState.curveCtrl, snap);
+          if (!trySpendRoadBuild(curveLen, uiState.buildConfig.type)) return;
           const n0 = resolveSnapNode(uiState.buildStart.snap, startElev);
           const n1 = resolveSnapNode(snap, endElev);
           if (n0 && n1 && n0.id !== n1.id) {
@@ -3289,6 +3608,13 @@ function loop(now) {
       sim.step(FIXED_DT);
       if (sim.simSpeed > 0) {
         zoneManager.update(FIXED_DT * sim.simSpeed, roadGraph, sim);
+        uiState.econTimer += FIXED_DT * sim.simSpeed;
+        if (uiState.econTimer >= 5.0) {
+          uiState.econTimer -= 5.0;
+          computeCityEconomy();
+          uiState.budget += uiState.netIncome;
+          updateEconomyHUD();
+        }
       }
       accumulator -= FIXED_DT;
       steps++;
@@ -3314,6 +3640,8 @@ function loop(now) {
         el.statHappiness.textContent = `${h}%`;
         el.statHappiness.style.color = h >= 75 ? '#34d399' : h >= 52 ? '#fbbf24' : '#f87171';
       }
+      computeCityEconomy();
+      updateEconomyHUD();
       const d = zoneManager.stats.demand;
       if (el.rciBarR) el.rciBarR.style.height = `${Math.round(Math.max(12, Math.min(100, (d.R + 1) * 50)))}%`;
       if (el.rciBarC) el.rciBarC.style.height = `${Math.round(Math.max(12, Math.min(100, (d.C + 1) * 50)))}%`;
