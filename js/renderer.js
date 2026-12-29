@@ -9476,13 +9476,4 @@ export class GameRenderer {
     ctx.restore();
   }
 }
-ode.y, 13, 0, Math.PI * 2);
-          ctx.strokeStyle = maxC >= 0.75 ? 'rgba(239, 68, 68, 0.85)' : 'rgba(245, 158, 11, 0.82)';
-          ctx.lineWidth = 2.6;
-          ctx.stroke();
-        }
-      }
-    }
-    ctx.restore();
-  }
-}
+
