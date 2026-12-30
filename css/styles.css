@@ -2828,15 +2828,16 @@ select:focus {
 .bottom-shell {
   position: fixed;
   left: 50%;
-  bottom: 0;
+  bottom: max(8px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 32;
-  width: min(640px, 100vw);
-  max-width: 100vw;
+  width: min(560px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
   display: flex;
   flex-direction: column;
   align-items: stretch;
   pointer-events: none;
+  box-sizing: border-box;
 }
 
 .finish-chain-btn {
@@ -2845,16 +2846,15 @@ select:focus {
   margin-bottom: 6px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  width: 38px;
   height: 30px;
-  padding: 0 12px;
+  padding: 0;
   border: none;
-  border-radius: 7px;
+  border-radius: 999px;
   background: var(--ui-emerald);
   color: #ffffff;
   font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 700;
   box-shadow: var(--ui-shadow-soft);
   cursor: pointer;
   transition: background var(--ui-ease);
@@ -2868,10 +2868,12 @@ select:focus {
   background: var(--ui-surface);
   border: 1px solid var(--ui-border);
   border-bottom: none;
-  border-radius: 10px 10px 0 0;
-  box-shadow: 0 -3px 16px rgba(15, 23, 42, 0.06);
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.08);
   backdrop-filter: blur(12px);
   overflow: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
   transition: all var(--ui-ease);
 }
 
@@ -3059,39 +3061,44 @@ select:focus {
   color: #ffffff;
 }
 
-/* Horizontal Scrollable Tool Trays */
+/* Horizontal Scrollable Tool Trays — strictly contained inside capsule */
 .tool-tray {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 8px;
+  padding: 7px 10px;
   overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
+  scroll-padding: 10px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 14px), transparent 100%);
 }
 .tool-tray::-webkit-scrollbar {
   display: none;
 }
 .tray-sep {
   width: 1px;
-  height: 18px;
+  height: 20px;
   background: var(--ui-border-strong);
   flex-shrink: 0;
-  margin: 0 2px;
+  margin: 0 3px;
 }
 
-/* Compact Miniature Road Preview Cards */
+/* Iconic Road Preview Cards (SVG only; name, lanes & cost shown in tooltip) */
 .road-card {
   appearance: none;
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-width: 60px;
-  padding: 4px 5px 3px;
+  min-width: 52px;
+  height: 36px;
+  padding: 4px 6px;
   border: 1px solid var(--ui-border);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--ui-surface-strong);
   color: var(--ui-ink);
   cursor: pointer;
@@ -3109,56 +3116,54 @@ select:focus {
 }
 .road-mini-svg {
   display: block;
-  width: 38px;
-  height: 18px;
+  width: 40px;
+  height: 20px;
   border-radius: 3px;
-}
-.road-card-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 3px;
-  width: 100%;
-}
-.road-card-name {
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.15;
-  color: var(--ui-ink);
-  white-space: nowrap;
-}
-.road-card-lanes {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  font-weight: 700;
-  line-height: 1.1;
-  color: var(--ui-ink-muted);
-}
-.road-card.active .road-card-name,
-.road-card.active .road-card-lanes {
-  color: var(--ui-emerald);
+  pointer-events: none;
 }
 
-/* Clean Flat Tray Chips (Buildings, Services, Edit, Slip, Economy) */
+/* Clean Iconic Tray Chips (Buildings, Services, Edit, Slip, Economy) */
 .tray-chip {
   appearance: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 30px;
-  padding: 0 9px;
+  height: 36px;
+  padding: 0 10px;
   border: 1px solid var(--ui-border);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--ui-surface-strong);
   color: var(--ui-ink);
   font-family: var(--font-sans);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: all var(--ui-ease);
+  transition: background var(--ui-ease), border-color var(--ui-ease), color var(--ui-ease);
+}
+.tray-chip.icon-chip {
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
+}
+.tray-chip.size-chip {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.icon-only-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 28px;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .tray-chip:hover {
   border-color: var(--ui-border-strong);
@@ -3174,8 +3179,15 @@ select:focus {
   border-color: var(--ui-emerald);
   color: #ffffff;
 }
+.tray-chip.danger-chip {
+  color: #b91c1c;
+}
+.tray-chip.danger-chip:hover {
+  border-color: rgba(220, 38, 38, 0.45);
+  background: rgba(220, 38, 38, 0.08);
+}
 .tray-chip.danger-chip.active {
-  background: rgba(220, 38, 38, 0.12);
+  background: rgba(220, 38, 38, 0.14);
   border-color: #dc2626;
   color: #dc2626;
 }
@@ -3185,17 +3197,12 @@ select:focus {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-}
-.econ-inline-lbl {
-  font-size: 10.5px;
-  font-weight: 700;
   color: var(--ui-ink-muted);
-  white-space: nowrap;
 }
 .segmented-flat {
   display: inline-flex;
   background: rgba(15, 23, 42, 0.05);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 2px;
   gap: 2px;
 }
@@ -3204,72 +3211,88 @@ select:focus {
   border: none;
   background: transparent;
   color: var(--ui-ink-muted);
-  height: 24px;
+  height: 26px;
   padding: 0 7px;
-  border-radius: 4px;
+  border-radius: 6px;
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
-  transition: all var(--ui-ease);
+  transition: background var(--ui-ease), color var(--ui-ease);
 }
 .seg-flat-btn.active {
   background: var(--ui-emerald);
   color: #ffffff;
 }
 
-/* -------------------- LAYER D: COMPACT BOTTOM NAVIGATION BAR -------------------- */
+/* -------------------- LAYER D: FULLY ICONIC BOTTOM CAPSULE NAV -------------------- */
 .bottom-nav {
   pointer-events: auto;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--ui-surface-strong);
   border: 1px solid var(--ui-border);
-  border-bottom: none;
-  padding-bottom: env(safe-area-inset-bottom);
+  border-radius: 0 0 16px 16px;
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.10);
+  overflow: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .bnav-btn {
   appearance: none;
   border: none;
-  border-top: 2px solid transparent;
+  border-top: 2.5px solid transparent;
   background: transparent;
   color: var(--ui-ink-muted);
   height: 44px;
   min-height: 44px;
   min-width: 0;
-  padding: 3px 2px;
+  padding: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  font-family: var(--font-sans);
   cursor: pointer;
   transition: color var(--ui-ease), background var(--ui-ease), border-color var(--ui-ease);
 }
 .bnav-btn:hover {
   color: var(--ui-ink);
-  background: rgba(15, 23, 42, 0.03);
+  background: rgba(15, 23, 42, 0.04);
 }
 .bnav-btn.active {
   color: var(--ui-emerald);
   border-top-color: var(--ui-emerald);
-  background: rgba(15, 118, 110, 0.05);
+  background: rgba(15, 118, 110, 0.07);
 }
 .bnav-ico {
-  width: 17px;
-  height: 17px;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
+  pointer-events: none;
 }
-.bnav-lbl {
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: 0.01em;
+
+/* Accessible Focus Indicator (antislop R-32) */
+.bottom-shell button:focus-visible,
+.map-control-rail button:focus-visible {
+  outline: 2px solid var(--ui-emerald);
+  outline-offset: -2px;
+}
+
+/* Shared Floating Tooltip (never clipped by capsule scroll overflow) */
+.ui-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.24);
+  transition: opacity 120ms ease;
 }
 
 /* Reposition subtle build hint & toast cleanly clear of top/bottom bars & map rail */
@@ -3340,28 +3363,38 @@ select:focus {
     min-width: 44px;
   }
   .bottom-shell {
-    width: 100vw;
-    left: 0;
+    width: calc(100vw - 12px);
+    max-width: calc(100vw - 12px);
+    left: 6px;
+    bottom: max(6px, env(safe-area-inset-bottom));
     transform: none;
   }
   .contextual-panel {
-    border-left: none;
-    border-right: none;
-    border-radius: 10px 10px 0 0;
+    border-radius: 14px 14px 0 0;
   }
   .bottom-nav {
-    border-left: none;
-    border-right: none;
+    border-radius: 0 0 14px 14px;
   }
   .ctx-settings-btn {
     height: 28px;
   }
   .road-card {
-    min-height: 44px;
+    height: 42px;
+    min-width: 56px;
   }
-  .tray-chip {
-    min-height: 36px;
-    padding: 0 10px;
+  .tray-chip.icon-chip {
+    width: 42px;
+    min-width: 42px;
+    height: 42px;
+  }
+  .tray-chip.size-chip {
+    width: 38px;
+    min-width: 38px;
+    height: 42px;
+  }
+  .bnav-btn {
+    height: 46px;
+    min-height: 46px;
   }
   .build-hint {
     top: calc(50px + env(safe-area-inset-top));

@@ -1267,13 +1267,16 @@ function initGameUI() {
     const rt = ROAD_TYPES[id];
     const cat = ROAD_CATEGORY_MAP[id] || 'local';
     const laneTag = rt.pedestrianOnly ? 'Pejalan' : `${rt.defaultLanes}L`;
+    const tipText = `${rt.fullName} · ${laneTag} · ${formatRupiah(rt.buildCost)}/m`;
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'road-card road-chip' + (id === uiState.buildConfig.type ? ' active' : '');
     chip.dataset.type = id;
     chip.dataset.rcat = cat;
-    chip.title = `${rt.fullName} · ${formatRupiah(rt.buildCost)}/m`;
-    chip.innerHTML = `${buildRoadMiniPreviewSVG(id, rt)}<span class="road-card-meta"><span class="road-card-name">${rt.name}</span><span class="road-card-lanes">${laneTag}</span></span>`;
+    chip.dataset.tip = tipText;
+    chip.title = tipText;
+    chip.setAttribute('aria-label', tipText);
+    chip.innerHTML = buildRoadMiniPreviewSVG(id, rt);
     chip.addEventListener('click', () => applyRoadTypePreset(id));
     el.roadTypeStrip.appendChild(chip);
 
@@ -1281,6 +1284,57 @@ function initGameUI() {
     opt.value = id;
     opt.textContent = rt.fullName;
     el.propRoadType.appendChild(opt);
+  }
+
+  // Shared floating tooltip for iconic capsule buttons (never clipped by scroll containers)
+  const uiTip = document.getElementById('ui-tooltip');
+  if (uiTip && !uiTip.dataset.bound) {
+    uiTip.dataset.bound = '1';
+    let tipTimer = null;
+    const hideTip = () => {
+      if (tipTimer) clearTimeout(tipTimer);
+      uiTip.classList.add('hidden');
+    };
+    const showTipFor = (target) => {
+      const elTip = target && target.closest ? target.closest('[data-tip]') : null;
+      if (!elTip || !elTip.dataset.tip) {
+        hideTip();
+        return;
+      }
+      uiTip.textContent = elTip.dataset.tip;
+      uiTip.classList.remove('hidden');
+      const rect = elTip.getBoundingClientRect();
+      const tipRect = uiTip.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const clampedX = Math.max(8, Math.min(window.innerWidth - tipRect.width - 8, cx - tipRect.width * 0.5));
+      const isRightRail = elTip.closest('.map-control-rail');
+      const dockEl = elTip.closest('#tool-dock');
+      if (isRightRail) {
+        uiTip.style.left = `${Math.max(8, rect.left - tipRect.width - 8)}px`;
+        uiTip.style.top = `${Math.max(8, rect.top + (rect.height - tipRect.height) * 0.5)}px`;
+      } else {
+        const anchorTop = dockEl ? dockEl.getBoundingClientRect().top : rect.top;
+        uiTip.style.left = `${clampedX}px`;
+        uiTip.style.top = `${Math.max(8, anchorTop - tipRect.height - 8)}px`;
+      }
+    };
+    document.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'touch') return;
+      const hit = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (!hit) return;
+      if (tipTimer) clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => showTipFor(hit), 120);
+    }, true);
+    document.addEventListener('pointerleave', (e) => {
+      if (e.target && e.target.closest && e.target.closest('[data-tip]')) hideTip();
+    }, true);
+    document.addEventListener('focusin', (e) => {
+      const hit = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (hit) showTipFor(hit);
+    });
+    document.addEventListener('focusout', hideTip);
+    document.addEventListener('scroll', hideTip, true);
+    document.addEventListener('pointerdown', hideTip, true);
   }
 
   // Road category tab filtering (Semua / Lokal / Kolektor / Arteri / Tol / Khusus)
