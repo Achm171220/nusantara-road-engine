@@ -674,15 +674,24 @@ export class TrafficSimulation {
                 sp.facingAngle = sp.angle || 0;
               }
 
+              // Count total approaching vehicles across all arms of this intersection
+              let totalApproaching = 0;
+              for (const s of nodeSegs) {
+                totalApproaching += qMap ? (qMap.get(s.id) || 0) : 0;
+              }
+              const boxBusy = Boolean(d && d.boxOccupied);
+              const hasTraffic = totalApproaching > 0 || boxBusy;
+              sp.isActive = hasTraffic;
+
               // Track waiting time per queued arm so no road starves
               for (const s of nodeSegs) {
                 const q = qMap ? (qMap.get(s.id) || 0) : 0;
-                if (s.id === sp.activeSegId && sp.allClearTimer <= 0) {
+                if (!hasTraffic || (s.id === sp.activeSegId && sp.allClearTimer <= 0)) {
                   sp.armWait[s.id] = 0;
                 } else if (q > 0) {
                   sp.armWait[s.id] = Math.min(25, (sp.armWait[s.id] || 0) + dt);
                 } else {
-                  sp.armWait[s.id] = Math.max(0, (sp.armWait[s.id] || 0) - dt * 2);
+                  sp.armWait[s.id] = Math.max(0, (sp.armWait[s.id] || 0) - dt * 2.5);
                 }
               }
 
@@ -692,7 +701,7 @@ export class TrafficSimulation {
                 sp.phaseTimer = 0;
               }
 
-              // Pick highest-priority arm based on queue length + wait fairness
+              // Pick highest-priority arm based on queue length + wait fairness (effectively breaks jams)
               const pickBestArm = (excludeId = null) => {
                 let bestSeg = nodeSegs[0];
                 let bestScore = -1;
@@ -700,7 +709,7 @@ export class TrafficSimulation {
                   if (excludeId && s.id === excludeId && nodeSegs.length > 1) continue;
                   const q = qMap ? (qMap.get(s.id) || 0) : 0;
                   const w = sp.armWait[s.id] || 0;
-                  const score = q * 2.6 + w * 0.95 + (q > 0 ? 1.0 : 0);
+                  const score = q * 3.0 + w * 1.05 + (q > 0 ? 1.2 : 0);
                   if (score > bestScore) {
                     bestScore = score;
                     bestSeg = s;
@@ -709,70 +718,91 @@ export class TrafficSimulation {
                 return { seg: bestSeg, score: bestScore };
               };
 
-              if (sp.allClearTimer > 0) {
-                sp.allClearTimer = Math.max(0, sp.allClearTimer - dt);
-                // Hold slightly longer if intersection box is still occupied (max 1.2s extra)
-                if (sp.allClearTimer <= 0 && d && d.boxOccupied && (sp.boxHold || 0) < 1.2) {
-                  sp.boxHold = (sp.boxHold || 0) + dt;
-                  sp.allClearTimer = 0.08;
-                } else if (sp.allClearTimer <= 0) {
-                  sp.boxHold = 0;
-                  if (sp.pendingSegId && nodeSegs.some((s) => s.id === sp.pendingSegId)) {
-                    sp.activeSegId = sp.pendingSegId;
-                  } else {
-                    sp.activeSegId = pickBestArm().seg.id;
-                  }
-                  sp.pendingSegId = null;
-                  sp.phaseTimer = 0;
-                }
-              } else {
-                sp.phaseTimer += dt;
-                const curQ = qMap ? (qMap.get(sp.activeSegId) || 0) : 0;
-                const other = pickBestArm(sp.activeSegId);
-                const otherQ = qMap ? (qMap.get(other.seg.id) || 0) : 0;
-                const shouldSwitch =
-                  (curQ === 0 && otherQ > 0 && sp.phaseTimer >= 1.1) ||
-                  (otherQ > 0 && sp.phaseTimer >= 5.5) ||
-                  (otherQ >= curQ + 3 && sp.phaseTimer >= 2.8) ||
-                  (otherQ === 0 && curQ === 0 && sp.phaseTimer >= 5.0);
-                if (shouldSwitch) {
-                  sp.pendingSegId = otherQ > 0 ? other.seg.id : nodeSegs[(nodeSegs.findIndex((s) => s.id === sp.activeSegId) + 1) % nodeSegs.length].id;
-                  sp.allClearTimer = 0.72;
-                  sp.boxHold = 0;
-                }
-              }
-
-              sp.allClear = sp.allClearTimer > 0;
-
-              // Dynamic human shifting/walking: Pak Ogah walks to the active arm shoulder to wave traffic smoothly!
-              const activeSeg = nodeSegs.find((s) => s.id === sp.activeSegId) || nodeSegs[0];
-              const otherNodeId = activeSeg.n0 === nd.id ? activeSeg.n1 : activeSeg.n0;
-              const otherNd = this.roadGraph.nodes.get(otherNodeId);
-              if (otherNd) {
-                const armAng = Math.atan2(otherNd.y - nd.y, otherNd.x - nd.x);
-                const sideAng = armAng - Math.PI * 0.5;
-                const distFromCenter = sp.allClear ? 5.2 : 7.6;
-                const sideOffset = sp.allClear ? 1.8 : 3.2;
-                const tx = nd.x + Math.cos(armAng) * distFromCenter + Math.cos(sideAng) * sideOffset;
-                const ty = nd.y + Math.sin(armAng) * distFromCenter + Math.sin(sideAng) * sideOffset;
-                const dx = tx - sp.posX;
-                const dy = ty - sp.posY;
+              if (!hasTraffic) {
+                // Calm idle state: stand still at exact intersection center until a vehicle approaches
+                sp.allClearTimer = 0;
+                sp.allClear = false;
+                sp.boxHold = 0;
+                sp.phaseTimer = 0;
+                const dx = nd.x - sp.posX;
+                const dy = nd.y - sp.posY;
                 const dMove = Math.hypot(dx, dy);
-                if (dMove > 0.12) {
-                  const step = Math.min(dMove, 3.6 * dt);
+                if (dMove > 0.08) {
+                  const step = Math.min(dMove, 2.2 * dt);
                   sp.posX += (dx / dMove) * step;
                   sp.posY += (dy / dMove) * step;
-                  sp.walkPhase = (sp.walkPhase || 0) + dt * 11.5;
+                  sp.walkPhase = (sp.walkPhase || 0) + dt * 7.5;
                   sp.isMoving = true;
                 } else {
+                  sp.posX = nd.x;
+                  sp.posY = nd.y;
                   sp.isMoving = false;
                 }
-                // Face toward incoming vehicles on the active arm (or toward center during allClear)
-                const desiredFace = sp.allClear ? armAng + Math.PI : armAng;
-                let diff = desiredFace - (sp.facingAngle || 0);
-                while (diff > Math.PI) diff -= Math.PI * 2;
-                while (diff < -Math.PI) diff += Math.PI * 2;
-                sp.facingAngle = (sp.facingAngle || 0) + diff * Math.min(1, dt * 8);
+              } else {
+                if (sp.allClearTimer > 0) {
+                  sp.allClearTimer = Math.max(0, sp.allClearTimer - dt);
+                  if (sp.allClearTimer <= 0 && boxBusy && (sp.boxHold || 0) < 1.1) {
+                    sp.boxHold = (sp.boxHold || 0) + dt;
+                    sp.allClearTimer = 0.08;
+                  } else if (sp.allClearTimer <= 0) {
+                    sp.boxHold = 0;
+                    if (sp.pendingSegId && nodeSegs.some((s) => s.id === sp.pendingSegId)) {
+                      sp.activeSegId = sp.pendingSegId;
+                    } else {
+                      sp.activeSegId = pickBestArm().seg.id;
+                    }
+                    sp.pendingSegId = null;
+                    sp.phaseTimer = 0;
+                  }
+                } else {
+                  sp.phaseTimer += dt;
+                  const curQ = qMap ? (qMap.get(sp.activeSegId) || 0) : 0;
+                  const other = pickBestArm(sp.activeSegId);
+                  const otherQ = qMap ? (qMap.get(other.seg.id) || 0) : 0;
+                  // Immediately switch to an approaching arm if active arm is empty, or rotate fairly on congestion
+                  const maxPhase = curQ >= 4 ? 6.2 : 4.6;
+                  const shouldSwitch =
+                    (curQ === 0 && otherQ > 0 && sp.phaseTimer >= 0.45) ||
+                    (otherQ > 0 && sp.phaseTimer >= maxPhase) ||
+                    (otherQ >= curQ + 3 && sp.phaseTimer >= 2.2);
+                  if (shouldSwitch) {
+                    sp.pendingSegId = other.seg.id;
+                    sp.allClearTimer = curQ === 0 && !boxBusy ? 0.25 : 0.65;
+                    sp.boxHold = 0;
+                  }
+                }
+
+                sp.allClear = sp.allClearTimer > 0;
+
+                // Subtle, realistic positioning near intersection center (never wanders far across the road)
+                const activeSeg = nodeSegs.find((s) => s.id === sp.activeSegId) || nodeSegs[0];
+                const otherNodeId = activeSeg.n0 === nd.id ? activeSeg.n1 : activeSeg.n0;
+                const otherNd = this.roadGraph.nodes.get(otherNodeId);
+                if (otherNd) {
+                  const armAng = Math.atan2(otherNd.y - nd.y, otherNd.x - nd.x);
+                  const sideAng = armAng - Math.PI * 0.5;
+                  const distFromCenter = sp.allClear ? 0.3 : 1.75;
+                  const sideOffset = sp.allClear ? 0 : 1.1;
+                  const tx = nd.x + Math.cos(armAng) * distFromCenter + Math.cos(sideAng) * sideOffset;
+                  const ty = nd.y + Math.sin(armAng) * distFromCenter + Math.sin(sideAng) * sideOffset;
+                  const dx = tx - sp.posX;
+                  const dy = ty - sp.posY;
+                  const dMove = Math.hypot(dx, dy);
+                  if (dMove > 0.1) {
+                    const step = Math.min(dMove, 2.5 * dt);
+                    sp.posX += (dx / dMove) * step;
+                    sp.posY += (dy / dMove) * step;
+                    sp.walkPhase = (sp.walkPhase || 0) + dt * 8.5;
+                    sp.isMoving = true;
+                  } else {
+                    sp.isMoving = false;
+                  }
+                  const desiredFace = armAng;
+                  let diff = desiredFace - (sp.facingAngle || 0);
+                  while (diff > Math.PI) diff -= Math.PI * 2;
+                  while (diff < -Math.PI) diff += Math.PI * 2;
+                  sp.facingAngle = (sp.facingAngle || 0) + diff * Math.min(1, dt * 6.5);
+                }
               }
             }
           }

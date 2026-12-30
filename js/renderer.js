@@ -846,19 +846,24 @@ export class GameRenderer {
     if (zoneManager && zoneManager.zones && zoneManager.zones.size > 0) {
       let sum = 0;
       for (const z of zoneManager.zones.values()) {
-        sum += (z.cx || 0) * 0.13 + (z.cy || 0) * 0.17 + (z.width || 20) + (z.depth || 20);
-        const hw = (z.width || 22) * 0.5 + 2.6;
-        const hd = (z.depth || 18) * 0.5 + 2.6;
+        const cx = z.center ? z.center.x : (z.bounds ? z.bounds.cx : 0);
+        const cy = z.center ? z.center.y : (z.bounds ? z.bounds.cy : 0);
+        const bw = z.width || (z.bounds ? z.bounds.maxX - z.bounds.minX : 20);
+        const bd = z.depth || (z.bounds ? z.bounds.maxY - z.bounds.minY : 20);
+        sum += cx * 0.13 + cy * 0.17 + bw + bd;
+        const hw = bw * 0.5 + 3.2;
+        const hd = bd * 0.5 + 3.2;
         const rad = Math.hypot(hw, hd);
         const ang = z.angle || 0;
         bBoxes.push({
-          cx: z.cx,
-          cy: z.cy,
+          cx,
+          cy,
           hw,
           hd,
           rad,
           cos: Math.cos(-ang),
           sin: Math.sin(-ang),
+          polygon: Array.isArray(z.polygon) && z.polygon.length >= 3 ? z.polygon : null,
         });
       }
       zSig = `${zoneManager.zones.size}_${Math.round(sum)}`;
@@ -966,14 +971,20 @@ export class GameRenderer {
         }
       }
       if (!blocked && bBoxes.length > 0) {
+        const tPad = (tr.radius || 3.5) * 0.55;
         for (let b = 0; b < bBoxes.length; b++) {
           const bb = bBoxes[b];
           const dx = tr.x - bb.cx;
           const dy = tr.y - bb.cy;
-          if (dx * dx + dy * dy > bb.rad * bb.rad) continue;
+          const maxR = bb.rad + tPad;
+          if (dx * dx + dy * dy > maxR * maxR) continue;
+          if (bb.polygon && pointInPolygon(tr.x, tr.y, bb.polygon)) {
+            blocked = true;
+            break;
+          }
           const lx = dx * bb.cos - dy * bb.sin;
           const ly = dx * bb.sin + dy * bb.cos;
-          if (Math.abs(lx) <= bb.hw && Math.abs(ly) <= bb.hd) {
+          if (Math.abs(lx) <= bb.hw + tPad && Math.abs(ly) <= bb.hd + tPad) {
             blocked = true;
             break;
           }
@@ -3338,88 +3349,101 @@ export class GameRenderer {
         const px = typeof sp.posX === 'number' ? sp.posX : sp.x;
         const py = typeof sp.posY === 'number' ? sp.posY : sp.y;
         const face = typeof sp.facingAngle === 'number' ? sp.facingAngle : (sp.angle || 0);
-        const wave = Math.sin(simTime * 7.2 + (sp.seed || 0) * 6);
-        const stride = sp.isMoving ? Math.sin(sp.walkPhase || 0) * 0.55 : 0;
+        const isActive = Boolean(sp.isActive);
+        const isAllClear = Boolean(sp.allClear);
+        const wave = isActive ? Math.sin(simTime * 5.8 + (sp.seed || 0) * 6) : 0;
+        const stride = sp.isMoving ? Math.sin(sp.walkPhase || 0) * 0.24 : 0;
 
         ctx.save();
         ctx.translate(px, py);
 
-        // Subtle regulating aura ring (amber when waving, crimson when halting all arms)
-        ctx.beginPath();
-        ctx.arc(0, 0, 2.2 + Math.abs(wave) * 0.45, 0, Math.PI * 2);
-        ctx.fillStyle = sp.allClear ? 'rgba(239, 68, 68, 0.22)' : 'rgba(249, 115, 22, 0.18)';
-        ctx.fill();
+        // Subtle, compact ground indicator only when actively directing traffic
+        if (isActive) {
+          ctx.beginPath();
+          ctx.arc(0, 0, 1.05, 0, Math.PI * 2);
+          ctx.fillStyle = isAllClear ? 'rgba(239, 68, 68, 0.16)' : 'rgba(249, 115, 22, 0.14)';
+          ctx.fill();
+        }
 
         ctx.rotate(face);
 
-        // Soft directional ground shadow
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        // Compact soft directional ground shadow (proportionate to human size ~0.75m)
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
         ctx.beginPath();
-        ctx.ellipse(0.32, 0.42, 0.95, 1.25, 0, 0, Math.PI * 2);
+        ctx.ellipse(0.16, 0.2, 0.44, 0.56, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Animated stepping feet/shoes when Pak Ogah shifts position
-        ctx.fillStyle = '#1e293b';
-        ctx.beginPath();
-        ctx.ellipse(stride, -0.45, 0.36, 0.22, 0, 0, Math.PI * 2);
-        ctx.ellipse(-stride, 0.45, 0.36, 0.22, 0, 0, Math.PI * 2);
-        ctx.fill();
+        // Stepping feet only visible while shifting
+        if (sp.isMoving) {
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath();
+          ctx.ellipse(stride, -0.2, 0.18, 0.11, 0, 0, Math.PI * 2);
+          ctx.ellipse(-stride, 0.2, 0.18, 0.11, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
-        // Left arm: raised STOP palm toward cross traffic (extended forward when allClear)
-        ctx.strokeStyle = '#f5cfa0';
-        ctx.lineWidth = 0.42;
+        // Arms: relaxed at sides when idle; raised STOP + waving baton when actively directing traffic
         ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(0.1, -0.75);
-        ctx.lineTo(sp.allClear ? 1.15 : 0.65, sp.allClear ? -1.15 : -1.35);
-        ctx.stroke();
-        // Palm / STOP glove
-        ctx.fillStyle = sp.allClear ? '#ef4444' : '#f5cfa0';
-        ctx.beginPath();
-        ctx.arc(sp.allClear ? 1.22 : 0.72, sp.allClear ? -1.2 : -1.42, 0.26, 0, Math.PI * 2);
-        ctx.fill();
+        if (isActive) {
+          // Left arm: steady STOP palm toward cross traffic
+          ctx.strokeStyle = '#f1c294';
+          ctx.lineWidth = 0.2;
+          ctx.beginPath();
+          ctx.moveTo(0.04, -0.34);
+          ctx.lineTo(isAllClear ? 0.55 : 0.34, isAllClear ? -0.52 : -0.62);
+          ctx.stroke();
+          ctx.fillStyle = isAllClear ? '#ef4444' : '#f1c294';
+          ctx.beginPath();
+          ctx.arc(isAllClear ? 0.58 : 0.37, isAllClear ? -0.54 : -0.65, 0.12, 0, Math.PI * 2);
+          ctx.fill();
 
-        // Right arm: energetically waving yellow/orange baton ("TERUS!")
-        const armSwing = sp.allClear ? 0.15 : wave * 0.75;
-        const handX = 0.55 + Math.cos(armSwing) * 0.95;
-        const handY = 0.75 + Math.sin(armSwing) * 0.85;
-        ctx.strokeStyle = '#f5cfa0';
-        ctx.lineWidth = 0.42;
-        ctx.beginPath();
-        ctx.moveTo(0.1, 0.75);
-        ctx.lineTo(handX, handY);
-        ctx.stroke();
-        // Luminous traffic baton / cardboard paddle in hand
-        ctx.strokeStyle = sp.allClear ? '#ef4444' : '#facc15';
-        ctx.lineWidth = 0.34;
-        ctx.beginPath();
-        ctx.moveTo(handX, handY);
-        ctx.lineTo(handX + Math.cos(armSwing) * 0.85, handY + Math.sin(armSwing) * 0.85);
-        ctx.stroke();
+          // Right arm: smooth, rhythmic baton wave ("TERUS!")
+          const armSwing = isAllClear ? 0.1 : wave * 0.55;
+          const handX = 0.26 + Math.cos(armSwing) * 0.42;
+          const handY = 0.34 + Math.sin(armSwing) * 0.38;
+          ctx.strokeStyle = '#f1c294';
+          ctx.lineWidth = 0.2;
+          ctx.beginPath();
+          ctx.moveTo(0.04, 0.34);
+          ctx.lineTo(handX, handY);
+          ctx.stroke();
+          ctx.strokeStyle = isAllClear ? '#ef4444' : '#facc15';
+          ctx.lineWidth = 0.16;
+          ctx.beginPath();
+          ctx.moveTo(handX, handY);
+          ctx.lineTo(handX + Math.cos(armSwing) * 0.42, handY + Math.sin(armSwing) * 0.42);
+          ctx.stroke();
+        } else {
+          // Calm idle stance: hands resting naturally near hips
+          ctx.fillStyle = '#f1c294';
+          ctx.beginPath();
+          ctx.arc(0.08, -0.44, 0.11, 0, Math.PI * 2);
+          ctx.arc(0.08, 0.44, 0.11, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
-        // Human torso with neon-orange Pak Ogah safety vest + reflective yellow stripes
+        // Human shoulders/torso with high-vis orange Pak Ogah vest (~0.84m shoulder span)
         ctx.fillStyle = '#f97316';
         ctx.beginPath();
-        ctx.ellipse(0, 0, 0.62, 1.02, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, 0.28, 0.44, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 0.22;
+        ctx.lineWidth = 0.11;
         ctx.beginPath();
-        ctx.moveTo(-0.18, -0.78);
-        ctx.lineTo(-0.18, 0.78);
-        ctx.moveTo(0.18, -0.78);
-        ctx.lineTo(0.18, 0.78);
+        ctx.moveTo(-0.08, -0.34);
+        ctx.lineTo(-0.08, 0.34);
+        ctx.moveTo(0.08, -0.34);
+        ctx.lineTo(0.08, 0.34);
         ctx.stroke();
 
-        // Head & cap (topi Pak Ogah)
+        // Head & dark cap
         ctx.fillStyle = '#1e293b';
         ctx.beginPath();
-        ctx.arc(0.08, 0, 0.46, 0, Math.PI * 2);
+        ctx.arc(0.04, 0, 0.22, 0, Math.PI * 2);
         ctx.fill();
-        // Cap visor pointing forward
         ctx.fillStyle = '#334155';
         ctx.beginPath();
-        ctx.ellipse(0.45, 0, 0.25, 0.32, 0, 0, Math.PI * 2);
+        ctx.ellipse(0.22, 0, 0.12, 0.15, 0, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.restore();
@@ -6562,77 +6586,6 @@ export class GameRenderer {
       }
     }
 
-    // PASS 2b: Smooth Real-World Surface Transition Apron where differing road types meet (e.g. Paving <-> Asphalt <-> Dirt)
-    if (elevation >= 0 && pedFilter !== 'only') {
-      const hexToRgb = (hex) => {
-        if (!hex || hex[0] !== '#' || (hex.length !== 7 && hex.length !== 4)) return null;
-        const h = hex.length === 4 ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}` : hex;
-        const v = parseInt(h.slice(1), 16);
-        return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
-      };
-      const visitedNodes = new Set();
-      for (const seg of segs) {
-        const endIds = [seg.n0, seg.n1];
-        for (const nid of endIds) {
-          if (visitedNodes.has(nid)) continue;
-          visitedNodes.add(nid);
-          const node = roadGraph.nodes.get(nid);
-          if (!node) continue;
-          const connected = roadGraph.getNodeSegments(nid).filter(
-            (s) => s.type !== 'pedestrian' && !s.isSlipRoad && roadGraph.getSegmentElevations(s).renderLayer === elevation
-          );
-          if (connected.length < 2) continue;
-          const types = new Set(connected.map((s) => s.type));
-          if (types.size < 2) continue;
-          // Pick dominant surface color (widest / highest-tier road at this node)
-          let domSeg = connected[0];
-          let domW = computeRoadGeometrySpec(domSeg).pavedW;
-          for (let ci = 1; ci < connected.length; ci++) {
-            const w = computeRoadGeometrySpec(connected[ci]).pavedW;
-            if (w > domW) {
-              domW = w;
-              domSeg = connected[ci];
-            }
-          }
-          const domHex = (ROAD_TYPES[domSeg.type] || ROAD_TYPES.local).asphalt;
-          const domRgb = hexToRgb(domHex);
-          if (!domRgb) continue;
-          const [dr, dg, db] = domRgb;
-          for (const arm of connected) {
-            if (arm.type === domSeg.type) continue;
-            const armHex = (ROAD_TYPES[arm.type] || ROAD_TYPES.local).asphalt;
-            if (!armHex || armHex === domHex) continue;
-            const n0 = roadGraph.nodes.get(arm.n0);
-            const n1 = roadGraph.nodes.get(arm.n1);
-            if (!n0 || !n1) continue;
-            const armSpec = computeRoadGeometrySpec(arm);
-            const armLen = arm.ctrl ? quadLength(n0, arm.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
-            if (armLen < 2.5) continue;
-            const isStart = arm.n0 === nid;
-            const blendDist = Math.min(armLen * 0.65, Math.max(8, armSpec.pavedW * 1.45));
-            const tEnd = Math.min(1, blendDist / armLen);
-            const t0 = isStart ? 0 : 1;
-            const t1 = isStart ? tEnd : 1 - tEnd;
-            const p0 = isStart ? n0 : n1;
-            const p1 = arm.ctrl
-              ? quadPoint(n0, arm.ctrl, n1, t1)
-              : { x: n0.x + (n1.x - n0.x) * t1, y: n0.y + (n1.y - n0.y) * t1 };
-            const grad = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y);
-            grad.addColorStop(0, `rgba(${dr}, ${dg}, ${db}, 0.94)`);
-            grad.addColorStop(0.38, `rgba(${dr}, ${dg}, ${db}, 0.48)`);
-            grad.addColorStop(1, `rgba(${dr}, ${dg}, ${db}, 0)`);
-            ctx.save();
-            ctx.lineCap = 'butt';
-            ctx.lineWidth = armSpec.pavedW + 0.15;
-            ctx.strokeStyle = grad;
-            this._traceSubQuad(ctx, n0, arm.ctrl, n1, Math.min(t0, t1), Math.max(t0, t1));
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
-      }
-    }
-
     // PASS 3: Cached surface grain (asphalt / paving conblock / rural dirt) & selection highlight
     for (const seg of segs) {
       const n0 = roadGraph.nodes.get(seg.n0);
@@ -6651,6 +6604,142 @@ export class GameRenderer {
         ctx.lineWidth = spec.pavedW;
         ctx.stroke();
       }
+    }
+
+    // PASS 3b: Refactored Real-World Surface Transition Apron (runs AFTER surface grain so paving/dirt/asphalt textures feather seamlessly!)
+    if (elevation >= 0 && pedFilter !== 'only') {
+      const hexToRgb = (hex) => {
+        if (!hex || hex[0] !== '#' || (hex.length !== 7 && hex.length !== 4)) return null;
+        const h = hex.length === 4 ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}` : hex;
+        const v = parseInt(h.slice(1), 16);
+        return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+      };
+      const surfaceRank = (type) => {
+        if (type === 'dirt') return 1;
+        if (type === 'paving') return 2;
+        if (type === 'plain_asphalt') return 3;
+        if (type === 'local') return 4;
+        if (type === 'collector' || type === 'oneway') return 5;
+        return 6;
+      };
+      const visitedNodes = new Set();
+      for (const seg of segs) {
+        const endIds = [seg.n0, seg.n1];
+        for (const nid of endIds) {
+          if (visitedNodes.has(nid)) continue;
+          visitedNodes.add(nid);
+          const node = roadGraph.nodes.get(nid);
+          if (!node) continue;
+          const connected = roadGraph.getNodeSegments(nid).filter(
+            (s) => s.type !== 'pedestrian' && !s.isSlipRoad && roadGraph.getSegmentElevations(s).renderLayer === elevation
+          );
+          if (connected.length < 2) continue;
+          const types = new Set(connected.map((s) => s.type));
+          if (types.size < 2) continue;
+
+          // Dominant surface at this node: widest road, breaking ties by higher surface tier (asphalt > paving > dirt)
+          let domSeg = connected[0];
+          let domSpec = computeRoadGeometrySpec(domSeg);
+          let domScore = domSpec.pavedW * 10 + surfaceRank(domSeg.type);
+          for (let ci = 1; ci < connected.length; ci++) {
+            const cSpec = computeRoadGeometrySpec(connected[ci]);
+            const cScore = cSpec.pavedW * 10 + surfaceRank(connected[ci].type);
+            if (cScore > domScore) {
+              domScore = cScore;
+              domSeg = connected[ci];
+              domSpec = cSpec;
+            }
+          }
+          const domHex = (ROAD_TYPES[domSeg.type] || ROAD_TYPES.local).asphalt;
+          const domRgb = hexToRgb(domHex);
+          if (!domRgb) continue;
+          const [dr, dg, db] = domRgb;
+          const domPat =
+            domSeg.type === 'paving' ? this.pavingPattern : domSeg.type === 'dirt' ? this.dirtPattern : this.asphaltPattern;
+
+          for (const arm of connected) {
+            if (arm.type === domSeg.type) continue;
+            const armHex = (ROAD_TYPES[arm.type] || ROAD_TYPES.local).asphalt;
+            const armRgb = hexToRgb(armHex);
+            if (!armRgb || armHex === domHex) continue;
+            const n0 = roadGraph.nodes.get(arm.n0);
+            const n1 = roadGraph.nodes.get(arm.n1);
+            if (!n0 || !n1) continue;
+            const armSpec = computeRoadGeometrySpec(arm);
+            const armLen = arm.ctrl ? quadLength(n0, arm.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
+            if (armLen < 2.5) continue;
+
+            const isStart = arm.n0 === nid;
+            const endKey = `${arm.id}_${isStart ? 's' : 'e'}`;
+            const mouthDist = Math.min(armLen * 0.32, trimDistByEnd.get(endKey) || 0);
+            const startDist = Math.max(0, mouthDist - 2.2);
+            const blendSpan = Math.min(armLen - startDist, Math.max(9.5, armSpec.pavedW * 1.65));
+            if (blendSpan < 2.0) continue;
+
+            const tStart = isStart ? startDist / armLen : 1 - startDist / armLen;
+            const tEnd = isStart ? (startDist + blendSpan) / armLen : 1 - (startDist + blendSpan) / armLen;
+            const pStart = arm.ctrl
+              ? quadPoint(n0, arm.ctrl, n1, tStart)
+              : { x: n0.x + (n1.x - n0.x) * tStart, y: n0.y + (n1.y - n0.y) * tStart };
+            const pEnd = arm.ctrl
+              ? quadPoint(n0, arm.ctrl, n1, tEnd)
+              : { x: n0.x + (n1.x - n0.x) * tEnd, y: n0.y + (n1.y - n0.y) * tEnd };
+
+            // 1. Multi-stop cubic-feel feathered apron of dominant surface over the arm (hides sharp pattern & color cut!)
+            const grad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+            grad.addColorStop(0.0, `rgba(${dr}, ${dg}, ${db}, 0.98)`);
+            grad.addColorStop(0.22, `rgba(${dr}, ${dg}, ${db}, 0.80)`);
+            grad.addColorStop(0.50, `rgba(${dr}, ${dg}, ${db}, 0.42)`);
+            grad.addColorStop(0.78, `rgba(${dr}, ${dg}, ${db}, 0.14)`);
+            grad.addColorStop(1.0, `rgba(${dr}, ${dg}, ${db}, 0.0)`);
+
+            ctx.save();
+            ctx.lineCap = 'butt';
+            ctx.lineWidth = armSpec.pavedW + 0.25;
+            ctx.strokeStyle = grad;
+            this._traceSubQuad(ctx, n0, arm.ctrl, n1, Math.min(tStart, tEnd), Math.max(tStart, tEnd));
+            ctx.stroke();
+
+            // 2. Subtle dominant grain overlay near the mouth so asphalt texture carries smoothly into the joint
+            if (domPat) {
+              const tHalf = isStart ? (startDist + blendSpan * 0.45) / armLen : 1 - (startDist + blendSpan * 0.45) / armLen;
+              ctx.globalAlpha = 0.55;
+              ctx.strokeStyle = domPat;
+              ctx.lineWidth = armSpec.pavedW;
+              this._traceSubQuad(ctx, n0, arm.ctrl, n1, Math.min(tStart, tHalf), Math.max(tStart, tHalf));
+              ctx.stroke();
+            }
+
+            // 3. Real-world tire-dust / concrete lip feather for dirt <-> paved joints
+            if (arm.type === 'dirt' && domSeg.type !== 'dirt') {
+              const [ar, ag, ab] = armRgb;
+              const dustGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+              dustGrad.addColorStop(0.0, `rgba(${ar}, ${ag}, ${ab}, 0.26)`);
+              dustGrad.addColorStop(0.45, `rgba(${ar}, ${ag}, ${ab}, 0.10)`);
+              dustGrad.addColorStop(1.0, `rgba(${ar}, ${ag}, ${ab}, 0.0)`);
+              ctx.globalAlpha = 1;
+              ctx.strokeStyle = dustGrad;
+              ctx.lineWidth = armSpec.pavedW * 0.82;
+              this._traceSubQuad(ctx, n0, arm.ctrl, n1, Math.min(tStart, tEnd), Math.max(tStart, tEnd));
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        }
+      }
+    }
+
+    // PASS 3c: Selection / Upgrade / Delete hover highlights
+    for (const seg of segs) {
+      if (
+        uiState.selectedSegId !== seg.id &&
+        !(uiState.hoverSegId === seg.id && (uiState.tool === 'upgrade' || uiState.tool === 'delete'))
+      ) continue;
+      const n0 = roadGraph.nodes.get(seg.n0);
+      const n1 = roadGraph.nodes.get(seg.n1);
+      if (!n0 || !n1) continue;
+      const spec = computeRoadGeometrySpec(seg);
+      traceSegBody(seg, n0, n1);
       if (uiState.selectedSegId === seg.id) {
         ctx.strokeStyle = 'rgba(70, 204, 144, 0.36)';
         ctx.lineWidth = spec.totalW + 4;
