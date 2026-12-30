@@ -102,6 +102,97 @@ const uiState = {
   hasStartedBuilding: false,
 };
 
+// Unified Global Undo/Redo History (covers roads, buildings, services, bus stops, street props, RTH, trees & budget)
+const globalUndoStack = [];
+const globalRedoStack = [];
+const MAX_GLOBAL_HISTORY = 35;
+
+function captureCitySnapshot() {
+  const manualTrees = currentTerrain && currentTerrain._manualClearedTrees
+    ? Array.from(currentTerrain._manualClearedTrees)
+    : [];
+  return {
+    roadGraph: JSON.stringify(roadGraph.toJSON()),
+    zones: JSON.stringify(zoneManager.toJSON()),
+    manualTrees,
+    budget: uiState.budget,
+    hasStartedBuilding: uiState.hasStartedBuilding,
+  };
+}
+
+function pushGlobalUndo() {
+  try {
+    globalUndoStack.push(captureCitySnapshot());
+    if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+    globalRedoStack.length = 0;
+    updateHistoryButtons();
+  } catch (err) {
+    console.warn('Undo snapshot skipped:', err);
+  }
+}
+
+function applyCitySnapshot(snap) {
+  if (!snap) return false;
+  try {
+    roadGraph.fromJSON(JSON.parse(snap.roadGraph));
+    zoneManager.fromJSON(JSON.parse(snap.zones), roadGraph, currentTerrain);
+    if (currentTerrain) {
+      currentTerrain._manualClearedTrees = new Set(Array.isArray(snap.manualTrees) ? snap.manualTrees : []);
+    }
+    if (typeof snap.budget === 'number') uiState.budget = snap.budget;
+    if (typeof snap.hasStartedBuilding === 'boolean') uiState.hasStartedBuilding = snap.hasStartedBuilding;
+    clearSelection();
+    rebuildLaneGraph();
+    computeCityEconomy();
+    updateEconomyHUD();
+    updateHistoryButtons();
+    return true;
+  } catch (err) {
+    console.warn('Restore snapshot failed:', err);
+    return false;
+  }
+}
+
+function performGlobalUndo() {
+  if (globalUndoStack.length > 0) {
+    const cur = captureCitySnapshot();
+    const prev = globalUndoStack.pop();
+    globalRedoStack.push(cur);
+    if (applyCitySnapshot(prev)) {
+      showToast('Undo berhasil');
+      return true;
+    }
+  }
+  if (roadGraph.undo()) {
+    clearSelection();
+    rebuildLaneGraph();
+    updateHistoryButtons();
+    showToast('Undo berhasil');
+    return true;
+  }
+  return false;
+}
+
+function performGlobalRedo() {
+  if (globalRedoStack.length > 0) {
+    const cur = captureCitySnapshot();
+    const next = globalRedoStack.pop();
+    globalUndoStack.push(cur);
+    if (applyCitySnapshot(next)) {
+      showToast('Redo berhasil');
+      return true;
+    }
+  }
+  if (roadGraph.redo()) {
+    clearSelection();
+    rebuildLaneGraph();
+    updateHistoryButtons();
+    showToast('Redo berhasil');
+    return true;
+  }
+  return false;
+}
+
 // Active touch points for simultaneous 2-finger pinch-to-zoom & pan
 const activeTouches = new Map();
 let lastPinchDist = null;
@@ -301,8 +392,8 @@ function syncDockElevation() {
 }
 
 function updateHistoryButtons() {
-  el.btnUndo.disabled = roadGraph.undoStack.length === 0;
-  el.btnRedo.disabled = roadGraph.redoStack.length === 0;
+  if (el.btnUndo) el.btnUndo.disabled = globalUndoStack.length === 0 && roadGraph.undoStack.length === 0;
+  if (el.btnRedo) el.btnRedo.disabled = globalRedoStack.length === 0 && roadGraph.redoStack.length === 0;
 }
 
 function finishRoadChain() {
@@ -1440,18 +1531,10 @@ function initGameUI() {
   }
 
   el.btnUndo.addEventListener('click', () => {
-    if (roadGraph.undo()) {
-      clearSelection();
-      rebuildLaneGraph();
-      showToast('Undo berhasil');
-    }
+    performGlobalUndo();
   });
   el.btnRedo.addEventListener('click', () => {
-    if (roadGraph.redo()) {
-      clearSelection();
-      rebuildLaneGraph();
-      showToast('Redo berhasil');
-    }
+    performGlobalRedo();
   });
 
   // Overflow menu toggle
@@ -2901,6 +2984,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     if (uiState.zoneBrush === 'erase') {
       const hitSp = zoneManager.findStreetPropAt(wx, wy, Math.max(14, 18 / camera.zoom));
       if (hitSp) {
+        pushGlobalUndo();
         const names = { ojol: 'Pangkalan Ojol', pakogah: 'Pak Ogah', tollgate: 'Gerbang Tol GTO', polantas: 'Pos Polantas' };
         zoneManager.deleteStreetProp(hitSp.id);
         showToast(`${names[hitSp.type] || 'Fasilitas'} dihapus`, 1300);
@@ -2908,12 +2992,14 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       }
       const hitBs = zoneManager.findBusStopAt(wx, wy, Math.max(14, 18 / camera.zoom));
       if (hitBs) {
+        pushGlobalUndo();
         zoneManager.deleteBusStop(hitBs.id);
         showToast('Halte Bus dihapus', 1300);
         return;
       }
       const hitZ = zoneManager.findZoneAt(wx, wy);
       if (hitZ) {
+        pushGlobalUndo();
         const lbl = hitZ.type === 'park' ? 'Taman' : hitZ.buildingName || 'Bangunan';
         zoneManager.deleteZone(hitZ.id);
         showToast(`${lbl} dihapus`, 1300);
@@ -2921,6 +3007,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       }
       const hitNat = zoneManager.removeFreePropAt(wx, wy, Math.max(10, 14 / camera.zoom));
       if (hitNat) {
+        pushGlobalUndo();
         const nSpec = FREE_NATURE_TYPES[hitNat.kind];
         showToast(`${nSpec ? nSpec.name : 'Dekorasi RTH'} dihapus`, 1100);
       }
@@ -2928,16 +3015,27 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     }
 
     if (uiState.zoneBrush === 'nature') {
+      const preSnap = captureCitySnapshot();
       const added = zoneManager.addFreeProp(uiState.natureBrush, wx, wy, currentTerrain);
-      if (!added) {
+      if (added) {
+        globalUndoStack.push(preSnap);
+        if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+        globalRedoStack.length = 0;
+        updateHistoryButtons();
+      } else {
         showToast('⚠ Tempatkan di lahan darat dalam wilayah peta (tidak terlalu berdempetan)', 1500);
       }
       return;
     }
 
     if (uiState.zoneBrush === 'busstop') {
+      const preSnap = captureCitySnapshot();
       const res = zoneManager.addBusStop(wx, wy, roadGraph, currentTerrain);
       if (res.ok) {
+        globalUndoStack.push(preSnap);
+        if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+        globalRedoStack.length = 0;
+        updateHistoryButtons();
         showToast('Halte Bus Sudirman (TransJabodetabek) + Marka Merah BUS STOP terpasang!', 2000);
       } else if (res.reason) {
         showToast(`⚠ ${res.reason}`, 1800);
@@ -2951,8 +3049,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       uiState.zoneBrush === 'tollgate' ||
       uiState.zoneBrush === 'polantas'
     ) {
+      const preSnap = captureCitySnapshot();
       const res = zoneManager.addStreetProp(uiState.zoneBrush, wx, wy, roadGraph, currentTerrain);
       if (res.ok) {
+        globalUndoStack.push(preSnap);
+        if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+        globalRedoStack.length = 0;
+        updateHistoryButtons();
         const msgs = {
           ojol: 'Pangkalan Ojol + Zona Drop-Off hijau terpasang!',
           pakogah: 'Pak Ogah bertugas mengatur lalu lintas simpang ini!',
@@ -2973,8 +3076,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       uiState.zoneBrush === 'industrial' ||
       uiState.zoneBrush === 'park'
     ) {
+      const preSnap = captureCitySnapshot();
       const res = zoneManager.addBuilding(wx, wy, uiState.zoneBrush, uiState.zoneDensity, roadGraph, currentTerrain);
       if (res.ok) {
+        globalUndoStack.push(preSnap);
+        if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+        globalRedoStack.length = 0;
+        updateHistoryButtons();
         const bSpec = getBuildingSpec(res.zone.type, res.zone.density);
         if (res.envWarning) {
           showToast(`⚠ ${res.envWarning}`, 2600);
@@ -3003,8 +3111,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       return;
     }
     // Single-tap rect park: create a neat 34x34m custom park centered at tap!
+    const preSnap = captureCitySnapshot();
     const res = zoneManager.addRectZone(wx - 17, wy - 17, wx + 17, wy + 17, 'park', uiState.zoneDensity, roadGraph, currentTerrain);
     if (res.ok) {
+      globalUndoStack.push(preSnap);
+      if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+      globalRedoStack.length = 0;
+      updateHistoryButtons();
       showToast('Taman Kustom dibuat! (Klik dengan Edit untuk desain isi taman)', 1700);
     } else if (res.reason) {
       showToast(`⚠ ${res.reason}`, 1800);
@@ -3016,6 +3129,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     if (uiState.serviceBrush === 'erase') {
       const hitZ = zoneManager.findZoneAt(wx, wy);
       if (hitZ) {
+        pushGlobalUndo();
         const srv = SERVICE_TYPES[hitZ.type];
         const lbl = srv ? srv.name : hitZ.type === 'park' ? 'Taman' : hitZ.buildingName || 'Bangunan';
         zoneManager.deleteZone(hitZ.id);
@@ -3026,8 +3140,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     }
     const srv = SERVICE_TYPES[uiState.serviceBrush];
     if (srv) {
+      const preSnap = captureCitySnapshot();
       const res = zoneManager.addBuilding(wx, wy, uiState.serviceBrush, 'medium', roadGraph, currentTerrain);
       if (res.ok) {
+        globalUndoStack.push(preSnap);
+        if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+        globalRedoStack.length = 0;
+        updateHistoryButtons();
         const served = res.zone.servedCount || 0;
         const rangeTxt = srv.mapWide ? 'Seluruh Peta' : `Jangkauan ${srv.radius}m`;
         showToast(`${srv.name} terbangun (${rangeTxt} · Melayani ${served} Pemukiman)!`, 2000);
@@ -3041,6 +3160,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   if (uiState.tool === 'upgrade') {
     const slipHit = findNearestSlipRoad(roadGraph, wx, wy, Math.max(9, 12 / camera.zoom));
     if (slipHit) {
+      pushGlobalUndo();
       const nextLanes = (slipHit.slip.lanes || 1) === 1 ? 2 : 1;
       roadGraph.updateSlipRoad(slipHit.slip.id, { lanes: nextLanes }, true);
       rebuildLaneGraph();
@@ -3049,6 +3169,7 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(12, 16 / camera.zoom));
     if (segHit && !segHit.seg.isRoundabout) {
+      pushGlobalUndo();
       roadGraph.upgradeSegment(segHit.seg.id, { ...uiState.buildConfig });
       rebuildLaneGraph();
       const tName = ROAD_TYPES[uiState.buildConfig.type]?.name || uiState.buildConfig.type;
@@ -3060,15 +3181,34 @@ function handleWorldClick(wx, wy, shiftKey = false) {
   }
 
   if (uiState.tool === 'delete') {
+    // Universal Bulldozer: deletes slip roads, street props, bus stops, roads, nodes, buildings, services, RTH props & map trees (EXCEPT native railways!)
+    const hitR = Math.max(11, 16 / camera.zoom);
     const slipHit = findNearestSlipRoad(roadGraph, wx, wy, Math.max(9, 12 / camera.zoom));
     if (slipHit) {
+      pushGlobalUndo();
       roadGraph.deleteSlipRoad(slipHit.slip.id, true);
       rebuildLaneGraph();
       showToast('Slip Road dihapus (jalan utama tetap utuh)', 1400);
       return;
     }
+    const hitSp = zoneManager.findStreetPropAt(wx, wy, hitR);
+    if (hitSp) {
+      pushGlobalUndo();
+      const names = { ojol: 'Pangkalan Ojol', pakogah: 'Pak Ogah', tollgate: 'Gerbang Tol GTO', polantas: 'Pos Polantas' };
+      zoneManager.deleteStreetProp(hitSp.id);
+      showToast(`${names[hitSp.type] || 'Fasilitas jalan'} dihapus`, 1300);
+      return;
+    }
+    const hitBs = zoneManager.findBusStopAt(wx, wy, hitR);
+    if (hitBs) {
+      pushGlobalUndo();
+      zoneManager.deleteBusStop(hitBs.id);
+      showToast('Halte Bus dihapus', 1300);
+      return;
+    }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(10, 14 / camera.zoom));
     if (segHit) {
+      pushGlobalUndo();
       const refund = refundRoadSegment(segHit.seg);
       roadGraph.deleteSegment(segHit.seg.id, true);
       rebuildLaneGraph();
@@ -3077,15 +3217,51 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     }
     const nodeHit = roadGraph.findNearestNode(wx, wy, Math.max(10, 14 / camera.zoom));
     if (nodeHit) {
+      pushGlobalUndo();
       roadGraph.deleteNode(nodeHit.id, true);
       rebuildLaneGraph();
       return;
     }
     const zoneHit = zoneManager.findZoneAt(wx, wy);
     if (zoneHit) {
+      pushGlobalUndo();
+      const srv = SERVICE_TYPES[zoneHit.type];
+      const lbl = srv ? srv.name : zoneHit.type === 'park' ? 'Taman' : zoneHit.buildingName || 'Kawasan';
       zoneManager.deleteZone(zoneHit.id);
       if (uiState.selectedZoneId === zoneHit.id) clearSelection();
-      showToast('Kawasan dihapus', 1300);
+      showToast(`${lbl} dihapus`, 1300);
+      return;
+    }
+    const hitNat = zoneManager.removeFreePropAt(wx, wy, Math.max(10, 14 / camera.zoom));
+    if (hitNat) {
+      pushGlobalUndo();
+      const nSpec = FREE_NATURE_TYPES[hitNat.kind];
+      showToast(`${nSpec ? nSpec.name : 'Aset RTH'} dihapus`, 1100);
+      return;
+    }
+    // Delete native map trees (NEVER touches native railways!)
+    if (currentTerrain && currentTerrain.trees && currentTerrain.trees.length > 0) {
+      if (!currentTerrain._manualClearedTrees) currentTerrain._manualClearedTrees = new Set();
+      let bestIdx = -1;
+      let bestD = Math.max(8, 12 / camera.zoom);
+      for (let i = 0; i < currentTerrain.trees.length; i++) {
+        if (currentTerrain._manualClearedTrees.has(i)) continue;
+        const tr = currentTerrain.trees[i];
+        const d = dist(wx, wy, tr.x, tr.y);
+        if (d < bestD + (tr.radius || 3) * 0.65) {
+          bestD = d;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        pushGlobalUndo();
+        const tr = currentTerrain.trees[bestIdx];
+        currentTerrain._manualClearedTrees.add(bestIdx);
+        if (renderer && renderer._spawnPoof) {
+          renderer._spawnPoof(tr.x, tr.y, tr.radius || 4, tr.kind || 'tree');
+        }
+        showToast('Pohon dihapus', 1000);
+      }
     }
     return;
   }
@@ -4020,16 +4196,11 @@ function initInput() {
       document.getElementById('btn-sim-4x').classList.toggle('active', sim.simSpeed === 4);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
-      if (roadGraph.undo()) {
-        clearSelection();
-        rebuildLaneGraph();
-      }
+      if (e.shiftKey) performGlobalRedo();
+      else performGlobalUndo();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
       e.preventDefault();
-      if (roadGraph.redo()) {
-        clearSelection();
-        rebuildLaneGraph();
-      }
+      performGlobalRedo();
     }
   });
 }
@@ -4288,5 +4459,18 @@ resize();
 initRegionUI();
 initGameUI();
 initInput();
+// Ensure every roadGraph mutation (straight/curve/parallel/slip/underpass/roundabout) records a unified full-city Undo snapshot
+const _origRoadPushUndo = roadGraph.pushUndo ? roadGraph.pushUndo.bind(roadGraph) : null;
+if (_origRoadPushUndo) {
+  let _lastRoadSnapTs = 0;
+  roadGraph.pushUndo = function () {
+    const now = Date.now();
+    if (now - _lastRoadSnapTs > 60) {
+      _lastRoadSnapTs = now;
+      pushGlobalUndo();
+    }
+    return _origRoadPushUndo();
+  };
+}
 runBootSplash();
 requestAnimationFrame(loop);

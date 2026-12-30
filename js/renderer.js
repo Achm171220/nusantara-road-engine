@@ -863,7 +863,8 @@ export class GameRenderer {
       }
       zSig = `${zoneManager.zones.size}_${Math.round(sum)}`;
     }
-    const key = `${tKey}_v${roadGraph.version}_z${zSig}`;
+    const mtCount = terrain._manualClearedTrees ? terrain._manualClearedTrees.size : 0;
+    const key = `${tKey}_v${roadGraph.version}_z${zSig}_mt${mtCount}`;
     if (this._interactionKey === key) return;
 
     const isSameTerrain = this._lastTerrainKey === tKey;
@@ -914,8 +915,13 @@ export class GameRenderer {
 
     // 1. Accurate tree clearance + "POOF!" particle burst on newly cleared trees
     const nextCleared = new Set();
+    const manualCleared = terrain._manualClearedTrees || null;
     const trees = terrain.trees || [];
     for (let i = 0; i < trees.length; i++) {
+      if (manualCleared && manualCleared.has(i)) {
+        nextCleared.add(i);
+        continue;
+      }
       const tr = trees[i];
       let blocked = false;
       for (let j = 0; j < segSamples.length; j++) {
@@ -6553,6 +6559,77 @@ export class GameRenderer {
       if (bPat) {
         ctx.fillStyle = bPat;
         ctx.fill();
+      }
+    }
+
+    // PASS 2b: Smooth Real-World Surface Transition Apron where differing road types meet (e.g. Paving <-> Asphalt <-> Dirt)
+    if (elevation >= 0 && pedFilter !== 'only') {
+      const hexToRgb = (hex) => {
+        if (!hex || hex[0] !== '#' || (hex.length !== 7 && hex.length !== 4)) return null;
+        const h = hex.length === 4 ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}` : hex;
+        const v = parseInt(h.slice(1), 16);
+        return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+      };
+      const visitedNodes = new Set();
+      for (const seg of segs) {
+        const endIds = [seg.n0, seg.n1];
+        for (const nid of endIds) {
+          if (visitedNodes.has(nid)) continue;
+          visitedNodes.add(nid);
+          const node = roadGraph.nodes.get(nid);
+          if (!node) continue;
+          const connected = roadGraph.getNodeSegments(nid).filter(
+            (s) => s.type !== 'pedestrian' && !s.isSlipRoad && roadGraph.getSegmentElevations(s).renderLayer === elevation
+          );
+          if (connected.length < 2) continue;
+          const types = new Set(connected.map((s) => s.type));
+          if (types.size < 2) continue;
+          // Pick dominant surface color (widest / highest-tier road at this node)
+          let domSeg = connected[0];
+          let domW = computeRoadGeometrySpec(domSeg).pavedW;
+          for (let ci = 1; ci < connected.length; ci++) {
+            const w = computeRoadGeometrySpec(connected[ci]).pavedW;
+            if (w > domW) {
+              domW = w;
+              domSeg = connected[ci];
+            }
+          }
+          const domHex = (ROAD_TYPES[domSeg.type] || ROAD_TYPES.local).asphalt;
+          const domRgb = hexToRgb(domHex);
+          if (!domRgb) continue;
+          const [dr, dg, db] = domRgb;
+          for (const arm of connected) {
+            if (arm.type === domSeg.type) continue;
+            const armHex = (ROAD_TYPES[arm.type] || ROAD_TYPES.local).asphalt;
+            if (!armHex || armHex === domHex) continue;
+            const n0 = roadGraph.nodes.get(arm.n0);
+            const n1 = roadGraph.nodes.get(arm.n1);
+            if (!n0 || !n1) continue;
+            const armSpec = computeRoadGeometrySpec(arm);
+            const armLen = arm.ctrl ? quadLength(n0, arm.ctrl, n1) : dist(n0.x, n0.y, n1.x, n1.y);
+            if (armLen < 2.5) continue;
+            const isStart = arm.n0 === nid;
+            const blendDist = Math.min(armLen * 0.65, Math.max(8, armSpec.pavedW * 1.45));
+            const tEnd = Math.min(1, blendDist / armLen);
+            const t0 = isStart ? 0 : 1;
+            const t1 = isStart ? tEnd : 1 - tEnd;
+            const p0 = isStart ? n0 : n1;
+            const p1 = arm.ctrl
+              ? quadPoint(n0, arm.ctrl, n1, t1)
+              : { x: n0.x + (n1.x - n0.x) * t1, y: n0.y + (n1.y - n0.y) * t1 };
+            const grad = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y);
+            grad.addColorStop(0, `rgba(${dr}, ${dg}, ${db}, 0.94)`);
+            grad.addColorStop(0.38, `rgba(${dr}, ${dg}, ${db}, 0.48)`);
+            grad.addColorStop(1, `rgba(${dr}, ${dg}, ${db}, 0)`);
+            ctx.save();
+            ctx.lineCap = 'butt';
+            ctx.lineWidth = armSpec.pavedW + 0.15;
+            ctx.strokeStyle = grad;
+            this._traceSubQuad(ctx, n0, arm.ctrl, n1, Math.min(t0, t1), Math.max(t0, t1));
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
       }
     }
 
