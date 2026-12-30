@@ -732,10 +732,12 @@ export class RoadGraph {
     if (!node || node.roundaboutId || node._userConfiguredSignals) return;
     const connected = this.getNodeSegments(nodeId);
     if (connected.length < 3) return;
+    const motorSegs = connected.filter((s) => s.type !== 'pedestrian');
     const allUnsignalized = connected.every(
-      (s) => s.type === 'dirt' || s.type === 'paving' || s.type === 'plain_asphalt'
+      (s) => s.type === 'dirt' || s.type === 'paving' || s.type === 'plain_asphalt' || s.type === 'pedestrian'
     );
-    if (allUnsignalized) {
+    const pedSidewalkTee = motorSegs.length <= 2 && connected.length > motorSegs.length;
+    if (allUnsignalized || pedSidewalkTee) {
       node.signalMode = 'priority';
       node.showYellowBox = false;
       node.showZebraCross = false;

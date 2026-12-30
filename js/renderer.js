@@ -791,12 +791,41 @@ export class GameRenderer {
       this._drawGatewayLabels(ctx, terrain, camera);
     }
 
-    // 7d. Pure 2D Time-of-Day atmosphere (Siang / Sore / Malam — 0% parallax, 60 FPS)
+    // 7d. Smooth 2D Time-of-Day atmosphere (Pagi -> Siang -> Sore -> Malam -> Pagi, 0% parallax, 60 FPS)
     const tod = uiState.timeOfDay || 'day';
-    if (tod === 'dusk' || tod === 'night') {
+    const hour = typeof uiState.clockHour === 'number' ? ((uiState.clockHour % 24) + 24) % 24 : (tod === 'night' ? 22 : tod === 'dusk' ? 17.75 : 10);
+    let tintR = 0, tintG = 0, tintB = 0, tintA = 0;
+    const blend = (a, b, t) => a + (b - a) * t;
+    if (uiState.autoDayNight) {
+      if (hour >= 19.2 || hour < 4.8) {
+        // Night
+        tintR = 10; tintG = 20; tintB = 44; tintA = 0.36;
+      } else if (hour >= 4.8 && hour < 6.0) {
+        // Late night -> Pre-dawn warm blush
+        const t = (hour - 4.8) / 1.2;
+        tintR = blend(10, 255, t); tintG = blend(20, 178, t); tintB = blend(44, 118, t); tintA = blend(0.36, 0.10, t);
+      } else if (hour >= 6.0 && hour < 7.6) {
+        // Sunrise -> Crisp morning daylight
+        const t = (hour - 6.0) / 1.6;
+        tintR = 255; tintG = 192; tintB = 128; tintA = blend(0.10, 0, t);
+      } else if (hour >= 16.4 && hour < 17.8) {
+        // Afternoon -> Golden dusk
+        const t = (hour - 16.4) / 1.4;
+        tintR = 255; tintG = 148; tintB = 68; tintA = blend(0, 0.14, t);
+      } else if (hour >= 17.8 && hour < 19.2) {
+        // Golden dusk -> Night indigo
+        const t = (hour - 17.8) / 1.4;
+        tintR = blend(255, 10, t); tintG = blend(148, 20, t); tintB = blend(68, 44, t); tintA = blend(0.14, 0.36, t);
+      }
+    } else if (tod === 'night') {
+      tintR = 10; tintG = 20; tintB = 44; tintA = 0.36;
+    } else if (tod === 'dusk') {
+      tintR = 255; tintG = 148; tintB = 68; tintA = 0.13;
+    }
+    if (tintA > 0.005) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = tod === 'night' ? 'rgba(10, 20, 44, 0.36)' : 'rgba(255, 148, 68, 0.12)';
+      ctx.fillStyle = `rgba(${Math.round(tintR)}, ${Math.round(tintG)}, ${Math.round(tintB)}, ${tintA.toFixed(3)})`;
       ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
       ctx.restore();
     }

@@ -10,18 +10,42 @@ export function hasSavedGame() {
   }
 }
 
-export function saveGame(payload) {
+function purgeOldSaves(keepKey = null) {
   try {
-    const json = JSON.stringify({
-      version: 1,
-      savedAt: Date.now(),
-      ...payload,
-    });
+    const toDelete = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || k === keepKey) continue;
+      if (k.startsWith('nusantara_road_engine_') || k.startsWith('baja_save_')) {
+        toDelete.push(k);
+      }
+    }
+    for (const k of toDelete) localStorage.removeItem(k);
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+export function saveGame(payload) {
+  const json = JSON.stringify({
+    version: 1,
+    savedAt: Date.now(),
+    ...payload,
+  });
+  try {
+    purgeOldSaves(STORAGE_KEY);
     localStorage.setItem(STORAGE_KEY, json);
     return { ok: true, sizeKB: Math.round((json.length / 1024) * 10) / 10 };
   } catch (err) {
-    console.warn('Save failed:', err);
-    return { ok: false, error: err.message };
+    try {
+      purgeOldSaves(null);
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.setItem(STORAGE_KEY, json);
+      return { ok: true, sizeKB: Math.round((json.length / 1024) * 10) / 10 };
+    } catch (retryErr) {
+      console.warn('Save failed:', retryErr || err);
+      return { ok: false, error: (retryErr || err).message };
+    }
   }
 }
 

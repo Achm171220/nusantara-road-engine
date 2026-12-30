@@ -90,6 +90,8 @@ const uiState = {
   snappedAngleDeg: null,
   propsOpen: false,
   timeOfDay: 'day', // 'day' | 'dusk' | 'night'
+  autoDayNight: true,
+  clockHour: 9.0, // 0..24h continuous cycle (morning start)
   budget: STARTING_BUDGET,
   netIncome: 0,
   incomeTax: 0,
@@ -1478,10 +1480,17 @@ function initGameUI() {
       camera: camera.toJSON(),
       budget: uiState.budget,
       trafficLevelPct: uiState.trafficLevelPct,
+      timeOfDay: uiState.timeOfDay,
+      autoDayNight: uiState.autoDayNight,
+      clockHour: uiState.clockHour,
     });
     if (res.ok) {
       el.btnContinueSaved.classList.remove('hidden');
-      showToast(`Tersimpan (${res.sizeKB} KB)`);
+      if (el.loadGameMeta) {
+        const nowStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        el.loadGameMeta.textContent = `Terbaru: ${currentTerrain.regionName || 'Wilayah'} · ${nowStr}`;
+      }
+      showToast(`Tersimpan (data lama diperbarui · ${res.sizeKB} KB)`);
     } else {
       showToast('Gagal menyimpan');
     }
@@ -2058,18 +2067,27 @@ function initGameUI() {
     });
   }
   if (el.btnTimeOfDay) {
-    const todOrder = ['day', 'dusk', 'night'];
+    const todOrder = ['auto', 'day', 'dusk', 'night'];
     const todMeta = {
-      day: { label: 'Siang Cerah', active: false },
-      dusk: { label: 'Sore (Senja)', active: true },
-      night: { label: 'Malam (Lampu PJU & Kendaraan)', active: true },
+      auto: { label: 'Otomatis (Pagi → Malam)', active: true },
+      day: { label: 'Siang Cerah (Terkunci)', active: false },
+      dusk: { label: 'Sore / Senja (Terkunci)', active: true },
+      night: { label: 'Malam (Terkunci)', active: true },
     };
+    el.btnTimeOfDay.classList.toggle('active', Boolean(uiState.autoDayNight));
     el.btnTimeOfDay.addEventListener('click', () => {
-      const idx = todOrder.indexOf(uiState.timeOfDay || 'day');
+      const curMode = uiState.autoDayNight ? 'auto' : (uiState.timeOfDay || 'day');
+      const idx = todOrder.indexOf(curMode);
       const next = todOrder[(idx + 1) % todOrder.length];
-      uiState.timeOfDay = next;
+      if (next === 'auto') {
+        uiState.autoDayNight = true;
+      } else {
+        uiState.autoDayNight = false;
+        uiState.timeOfDay = next;
+        uiState.clockHour = next === 'night' ? 22.0 : next === 'dusk' ? 17.6 : 10.0;
+      }
       el.btnTimeOfDay.classList.toggle('active', todMeta[next].active);
-      showToast(`Suasana 2D: ${todMeta[next].label}`, 1600);
+      showToast(`Waktu: ${todMeta[next].label}`, 1700);
     });
   }
   if (el.btnParallel) {
@@ -4051,6 +4069,14 @@ function loop(now) {
       if (sim.simSpeed > 0) {
         zoneManager.update(FIXED_DT * sim.simSpeed, roadGraph, sim);
         uiState.econTimer += FIXED_DT * sim.simSpeed;
+        if (uiState.autoDayNight) {
+          // 1 full 24h day-night cycle takes 180s at 1x speed (speeds up cleanly at 2x / 3x)
+          uiState.clockHour = (uiState.clockHour + (FIXED_DT * sim.simSpeed * 24) / 180) % 24;
+          const h = uiState.clockHour;
+          if (h >= 19.0 || h < 5.2) uiState.timeOfDay = 'night';
+          else if ((h >= 16.8 && h < 19.0) || (h >= 5.2 && h < 6.8)) uiState.timeOfDay = 'dusk';
+          else uiState.timeOfDay = 'day';
+        }
         if (uiState.econTimer >= 5.0) {
           uiState.econTimer -= 5.0;
           computeCityEconomy();
@@ -4187,7 +4213,12 @@ function refreshLoadGameButton() {
   if (saved && saved.region) {
     el.btnContinueSaved.disabled = false;
     if (el.loadGameMeta) {
-      el.loadGameMeta.textContent = `Lanjutkan: ${saved.region.name || 'Wilayah Tersimpan'}`;
+      const ts = saved.savedAt
+        ? new Date(saved.savedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+        : '';
+      el.loadGameMeta.textContent = ts
+        ? `Terbaru: ${saved.region.name || 'Wilayah'} · ${ts}`
+        : `Terbaru: ${saved.region.name || 'Wilayah Tersimpan'}`;
     }
   } else {
     el.btnContinueSaved.disabled = true;
