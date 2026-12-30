@@ -216,21 +216,87 @@ export class GameRenderer {
       c.fill();
     }
 
-    // 5. Rivers, Canals & Streams (continuous smooth splines carving cleanly through terrain)
-    //    Pass A: Outer earth/sand riverbank contour on both sides
+    // 5. Rivers, Canals & Streams (continuous smooth splines with realistic rocky/gravel banks & region-adapted palette)
+    const rNameLow = (terrain.regionName || '').toLowerCase();
+    const demRelief = terrain.dem ? (terrain.dem.max - terrain.dem.min) : 0;
+    const isHighland =
+      demRelief > 75 ||
+      /bandung|bogor|malang|batu|garut|cianjur|puncak|sukabumi|bukittinggi|toraja|dieng|wonosobo|salatiga|magelang|cimahi/.test(rNameLow);
+    const isCoastal =
+      /utara|pesisir|pantai|bali|denpasar|badung|surabaya|semarang|makassar|manado|balikpapan|batam|padang|kupang|ambon/.test(rNameLow);
+
+    // Region-adapted rock & shoreline palettes (highland volcanic andesite vs lowland river cobbles vs coastal warm coral/sandstone)
+    const bankOuterCol = isHighland ? '#7d8a68' : isCoastal ? '#c8ba98' : TERRAIN_COLORS.riverBankOuter;
+    const bankInnerCol = isHighland ? '#948d7a' : isCoastal ? '#d4c49c' : TERRAIN_COLORS.riverBank;
+    const rockPalette = isHighland
+      ? ['#575b58', '#6b706c', '#7d817c', '#4c514f', '#898b83']
+      : isCoastal
+        ? ['#a89b82', '#8f8674', '#b8ab92', '#7a7568', '#c6ba9f']
+        : ['#747771', '#8a897e', '#636762', '#9b9687', '#7f8179'];
+    const rockHighlight = isHighland ? 'rgba(218, 224, 214, 0.34)' : 'rgba(246, 240, 224, 0.36)';
+
+    // Deterministic fast hash for natural shoreline rock & sediment placement
+    const shoreHash = (a, b) => {
+      const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453123;
+      return s - Math.floor(s);
+    };
+
+    const drawShoreRock = (rx, ry, rad, ang, seed) => {
+      const col = rockPalette[Math.floor(seed * rockPalette.length) % rockPalette.length];
+      c.save();
+      c.translate(rx, ry);
+      c.rotate(ang);
+      // Soft SE grounded shadow (consistent top-left light)
+      c.fillStyle = 'rgba(20, 32, 26, 0.24)';
+      c.beginPath();
+      c.ellipse(rad * 0.22, rad * 0.26, rad * 1.05, rad * 0.72, 0, 0, Math.PI * 2);
+      c.fill();
+      // Faceted organic river boulder / pebble
+      c.fillStyle = col;
+      c.beginPath();
+      c.moveTo(-rad, -rad * 0.12);
+      c.lineTo(-rad * 0.55, -rad * 0.68);
+      c.lineTo(rad * 0.35, -rad * 0.64);
+      c.lineTo(rad * 0.96, -rad * 0.08);
+      c.lineTo(rad * 0.62, rad * 0.62);
+      c.lineTo(-rad * 0.45, rad * 0.58);
+      c.closePath();
+      c.fill();
+      // Sunlit NW facet highlight
+      c.fillStyle = rockHighlight;
+      c.beginPath();
+      c.ellipse(-rad * 0.24, -rad * 0.22, rad * 0.44, rad * 0.24, -0.35, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    };
+
+    const drawRiparianTuft = (tx, ty, rad, seed) => {
+      c.fillStyle = seed > 0.5 ? 'rgba(66, 108, 56, 0.72)' : 'rgba(84, 126, 66, 0.68)';
+      c.beginPath();
+      c.arc(tx, ty, rad, 0, Math.PI * 2);
+      c.arc(tx + rad * 0.75, ty - rad * 0.25, rad * 0.72, 0, Math.PI * 2);
+      c.arc(tx - rad * 0.6, ty + rad * 0.3, rad * 0.65, 0, Math.PI * 2);
+      c.fill();
+    };
+
+    //    Pass A: Outer riparian transition + sandy/gravel riverbank contour on both sides
     for (const river of terrain.rivers || []) {
       if (!river.points || river.points.length < 2) continue;
       const rw = Math.max(4.5, river.width || 10);
       c.lineCap = 'round';
       c.lineJoin = 'round';
       this._traceSmoothLine(c, river.points);
-      c.strokeStyle = TERRAIN_COLORS.riverBankOuter;
-      c.lineWidth = rw + 7.2;
+      c.strokeStyle = 'rgba(72, 108, 58, 0.28)';
+      c.lineWidth = rw + 11.0;
       c.stroke();
-      c.strokeStyle = TERRAIN_COLORS.riverBank;
+      c.strokeStyle = bankOuterCol;
+      c.lineWidth = rw + 7.6;
+      c.stroke();
+      c.strokeStyle = bankInnerCol;
       c.lineWidth = rw + 4.4;
       c.stroke();
     }
+
     //    Pass B: Natural water depth gradient (shallow turquoise -> mid river blue -> deep center)
     for (const river of terrain.rivers || []) {
       if (!river.points || river.points.length < 2) continue;
@@ -239,7 +305,7 @@ export class GameRenderer {
       c.lineJoin = 'round';
       this._traceSmoothLine(c, river.points);
       c.strokeStyle = TERRAIN_COLORS.waterEdge;
-      c.lineWidth = rw + 1.4;
+      c.lineWidth = rw + 1.5;
       c.stroke();
       c.strokeStyle = TERRAIN_COLORS.waterShallow;
       c.lineWidth = rw * 0.96;
@@ -248,33 +314,162 @@ export class GameRenderer {
       c.lineWidth = rw * 0.72;
       c.stroke();
       c.strokeStyle = TERRAIN_COLORS.waterDeep;
-      c.lineWidth = Math.max(2.0, rw * 0.36);
+      c.lineWidth = Math.max(2.0, rw * 0.38);
       c.stroke();
     }
 
-    // 6. Lakes, Situ, Waduk & Coastal Water polygons (clean sandy shoreline + turquoise rim + deep water)
-    for (const poly of terrain.waterPolygons || []) {
+    //    Pass C: Natural riverbank gravel speckles, clustered river boulders & riparian reeds along BOTH banks
+    for (let ri = 0; ri < (terrain.rivers || []).length; ri++) {
+      const river = terrain.rivers[ri];
+      const pts = river.points;
+      if (!pts || pts.length < 2) continue;
+      const rw = Math.max(4.5, river.width || 10);
+      let acc = 0;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const a = pts[k];
+        const b = pts[k + 1];
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+        if (segLen < 0.5) continue;
+        const dx = (b.x - a.x) / segLen;
+        const dy = (b.y - a.y) / segLen;
+        const nx = -dy;
+        const ny = dx;
+        const step = 4.5;
+        let d = (step - (acc % step)) % step;
+        while (d < segLen) {
+          const px = a.x + dx * d;
+          const py = a.y + dy * d;
+          const h1 = shoreHash(px * 0.13 + ri, py * 0.17);
+          const h2 = shoreHash(px * 0.29, py * 0.23 + ri);
+          for (const side of [-1, 1]) {
+            const hs = side === -1 ? h1 : h2;
+            const bankOff = rw * 0.5 + 1.2 + hs * 2.5;
+            const bx = px + nx * side * bankOff;
+            const by = py + ny * side * bankOff;
+            if (hs > 0.58) {
+              // Clustered river rocks / cobbles
+              const rSize = (isHighland ? 1.55 : 1.15) + (hs - 0.58) * 3.8;
+              drawShoreRock(bx, by, rSize, hs * Math.PI * 2, hs);
+              if (hs > 0.78) {
+                const subAng = hs * 19.3;
+                drawShoreRock(
+                  bx + Math.cos(subAng) * (rSize * 1.15),
+                  by + Math.sin(subAng) * (rSize * 1.15),
+                  rSize * 0.62,
+                  subAng,
+                  (hs * 1.7) % 1
+                );
+              }
+            } else if (hs < 0.24) {
+              // Riparian grass / reeds tucked along the outer edge
+              drawRiparianTuft(
+                px + nx * side * (rw * 0.5 + 3.0 + hs * 4.0),
+                py + ny * side * (rw * 0.5 + 3.0 + hs * 4.0),
+                1.2 + hs * 2.4,
+                hs * 3.1
+              );
+            } else {
+              // Subtle bank gravel / pebble grain
+              c.fillStyle = hs > 0.41 ? 'rgba(92, 86, 74, 0.32)' : 'rgba(232, 222, 198, 0.36)';
+              c.beginPath();
+              c.arc(bx, by, 0.75 + (hs % 0.15) * 4.0, 0, Math.PI * 2);
+              c.fill();
+            }
+          }
+          d += step;
+        }
+        acc += segLen;
+      }
+    }
+
+    // 6. Lakes, Situ, Waduk & Coastal Water polygons (rocky/sandy shoreline + stepped bathymetry + riparian tufts)
+    for (let wi = 0; wi < (terrain.waterPolygons || []).length; wi++) {
+      const poly = terrain.waterPolygons[wi];
       if (!poly || poly.length < 3) continue;
+
+      // Soft outer riparian green rim + earthy/sandy shoreline collar
       this._traceSmoothPoly(c, poly);
-      c.strokeStyle = TERRAIN_COLORS.riverBank;
-      c.lineWidth = 4.6;
       c.lineJoin = 'round';
+      c.strokeStyle = 'rgba(72, 108, 58, 0.26)';
+      c.lineWidth = 10.5;
+      c.stroke();
+      c.strokeStyle = bankOuterCol;
+      c.lineWidth = 6.8;
+      c.stroke();
+      c.strokeStyle = bankInnerCol;
+      c.lineWidth = 4.2;
       c.stroke();
       c.fillStyle = TERRAIN_COLORS.waterShallow;
       c.fill();
+
+      // Stepped natural lake bathymetry clipped strictly inside the polygon
       c.save();
       c.clip();
       this._traceSmoothPoly(c, poly);
-      c.strokeStyle = TERRAIN_COLORS.waterEdge;
-      c.lineWidth = 2.4;
-      c.stroke();
-      // Inset deeper water core
-      c.fillStyle = TERRAIN_COLORS.water;
+      c.fillStyle = TERRAIN_COLORS.waterDeep;
       c.fill();
+      c.strokeStyle = TERRAIN_COLORS.water;
+      c.lineWidth = 18;
+      c.stroke();
       c.strokeStyle = TERRAIN_COLORS.waterShallow;
-      c.lineWidth = 5.5;
+      c.lineWidth = 7.5;
+      c.stroke();
+      c.strokeStyle = TERRAIN_COLORS.waterEdge;
+      c.lineWidth = 2.6;
+      c.stroke();
+      // Subtle shallow shoreline foam / wet rim
+      c.strokeStyle = 'rgba(232, 248, 255, 0.28)';
+      c.lineWidth = 1.0;
       c.stroke();
       c.restore();
+
+      // Natural boulders, pebbles & shoreline reeds around the perimeter of every situ/danau
+      for (let k = 0; k < poly.length; k++) {
+        const a = poly[k];
+        const b = poly[(k + 1) % poly.length];
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+        if (segLen < 1.5) continue;
+        const dx = (b.x - a.x) / segLen;
+        const dy = (b.y - a.y) / segLen;
+        // Outward normal (pick whichever side is outside the lake polygon!)
+        let nx = -dy;
+        let ny = dx;
+        const midX = (a.x + b.x) * 0.5;
+        const midY = (a.y + b.y) * 0.5;
+        if (pointInPolygon(midX + nx * 2.5, midY + ny * 2.5, poly)) {
+          nx = -nx;
+          ny = -ny;
+        }
+        const step = 6.5;
+        for (let d = 1.5; d < segLen; d += step) {
+          const px = a.x + dx * d;
+          const py = a.y + dy * d;
+          const h = shoreHash(px * 0.19 + wi, py * 0.21);
+          const off = 0.9 + h * 2.4;
+          const rx = px + nx * off;
+          const ry = py + ny * off;
+          if (h > 0.52) {
+            const rad = (isHighland ? 1.7 : 1.3) + (h - 0.52) * 3.6;
+            drawShoreRock(rx, ry, rad, h * Math.PI * 2, h);
+            if (h > 0.76) {
+              drawShoreRock(
+                rx + dx * rad * 1.15 + nx * 0.6,
+                ry + dy * rad * 1.15 + ny * 0.6,
+                rad * 0.64,
+                h * 9.7,
+                (h * 1.9) % 1
+              );
+            }
+          } else if (h < 0.26) {
+            drawRiparianTuft(px + nx * (2.6 + h * 4.5), py + ny * (2.6 + h * 4.5), 1.4 + h * 2.2, h * 3.3);
+          } else {
+            c.fillStyle = h > 0.39 ? 'rgba(98, 92, 78, 0.32)' : 'rgba(235, 224, 198, 0.38)';
+            c.beginPath();
+            c.arc(rx, ry, 0.8 + (h % 0.14) * 4.5, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+      }
     }
 
     if (hasBoundary) {
@@ -1087,22 +1282,43 @@ export class GameRenderer {
       const { seg, n0, n1, spec, approxLen, steps, pts } = sm;
       const elev = seg.elevation || 0;
 
-      // 2a. Water-crossing bridge spans (for ground & flyover roads)
+      // 2a. Water-crossing bridge spans (for ground & flyover roads — checks centerline + road edges so even narrow streams get clean bridges!)
       if (elev >= 0) {
         let inWater = false;
         let spanStart = 0;
-        const padT = Math.min(0.14, 4.5 / approxLen);
+        const padT = Math.min(0.16, 4.8 / Math.max(8, approxLen));
+        const edgeCheckOff = Math.max(1.8, (spec.pavedW || 6) * 0.36);
         for (let k = 0; k <= steps; k++) {
           const p = pts[k];
-          const wet = isPointInWater(p.x, p.y, terrain);
+          let wet = isPointInWater(p.x, p.y, terrain);
+          if (!wet) {
+            const tVal = k / steps;
+            const nrm = quadNormal(n0, seg.ctrl, n1, tVal);
+            if (
+              isPointInWater(p.x + nrm.x * edgeCheckOff, p.y + nrm.y * edgeCheckOff, terrain) ||
+              isPointInWater(p.x - nrm.x * edgeCheckOff, p.y - nrm.y * edgeCheckOff, terrain)
+            ) {
+              wet = true;
+            }
+          }
           if (wet && !inWater) {
             inWater = true;
-            spanStart = Math.max(0.02, k / steps - padT);
+            spanStart = Math.max(0.015, k / steps - padT);
           } else if ((!wet || k === steps) && inWater) {
             inWater = false;
-            const spanEnd = Math.min(0.98, k / steps + padT);
-            if ((spanEnd - spanStart) * approxLen >= 6) {
-              this.bridgeSpans.push({ seg, n0, n1, spec, elev, tA: spanStart, tB: spanEnd, approxLen });
+            const spanEnd = Math.min(0.985, k / steps + padT);
+            if ((spanEnd - spanStart) * approxLen >= 4.2) {
+              const pA = quadPoint(n0, seg.ctrl, n1, spanStart);
+              const pM = quadPoint(n0, seg.ctrl, n1, (spanStart + spanEnd) * 0.5);
+              const pB = quadPoint(n0, seg.ctrl, n1, spanEnd);
+              const margin = (spec.totalW || 10) + 14;
+              const bounds = {
+                minX: Math.min(pA.x, pM.x, pB.x) - margin,
+                maxX: Math.max(pA.x, pM.x, pB.x) + margin,
+                minY: Math.min(pA.y, pM.y, pB.y) - margin,
+                maxY: Math.max(pA.y, pM.y, pB.y) + margin,
+              };
+              this.bridgeSpans.push({ seg, n0, n1, spec, elev, tA: spanStart, tB: spanEnd, approxLen, bounds });
             }
           }
         }
@@ -1324,40 +1540,194 @@ export class GameRenderer {
   }
 
   /**
-   * Living 2D Map Realism: Animated gentle current ripples along real OSM rivers & sun sparkles on lakes/situ.
+   * Living 2D Map Realism: Animated waves, shoreline lapping ripples, and sun/moon water shimmer on rivers, situ & lakes.
    */
   _drawWaterAnimations(ctx, terrain, camera, simTime) {
-    if (!terrain || camera.zoom < 0.32) return;
+    if (!terrain || camera.zoom < 0.28) return;
     const rivers = terrain.rivers || [];
     const waters = terrain.waterPolygons || [];
     if (rivers.length === 0 && waters.length === 0) return;
 
-    const bounds = camera.getVisibleBounds();
+    const bounds = this._activeBounds || camera.getVisibleBounds();
+    const night = this._timeOfDay === 'night';
+    const dusk = this._timeOfDay === 'dusk';
+
     ctx.save();
     if (!this._regionClipped && terrain.boundaryPolygons && terrain.boundaryPolygons.length > 0) {
       const bp = this._getBoundaryPath2D(terrain);
       if (bp) ctx.clip(bp);
     }
 
-    // 1. Flowing current: 3 layered streaks at different speeds (SimCity4-like river flow)
+    // 1. Situ, Danau & Waduk: realistic pulsing shoreline lapping waves + drifting wave crests + sun/moon shimmer
+    if (waters.length > 0) {
+      const waveCol = night
+        ? 'rgba(182, 222, 255, 0.20)'
+        : dusk
+          ? 'rgba(255, 220, 178, 0.34)'
+          : 'rgba(244, 252, 255, 0.38)';
+      const troughCol = night
+        ? 'rgba(14, 34, 62, 0.20)'
+        : 'rgba(28, 92, 134, 0.16)';
+      const shoreFoamCol = night
+        ? 'rgba(170, 215, 250, 0.22)'
+        : dusk
+          ? 'rgba(255, 232, 200, 0.36)'
+          : 'rgba(240, 252, 255, 0.44)';
+
+      for (let wi = 0; wi < waters.length; wi++) {
+        const poly = waters[wi];
+        if (!poly || poly.length < 3) continue;
+
+        // Cache bounding box & Path2D once per polygon for 60 FPS culling + clipping
+        if (!poly._waterBounds) {
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          const p2d = new Path2D();
+          p2d.moveTo(poly[0].x, poly[0].y);
+          for (let k = 0; k < poly.length; k++) {
+            const pt = poly[k];
+            if (pt.x < minX) minX = pt.x;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.y > maxY) maxY = pt.y;
+            if (k > 0) p2d.lineTo(pt.x, pt.y);
+          }
+          p2d.closePath();
+          poly._waterBounds = { minX, maxX, minY, maxY };
+          poly._waterPath = p2d;
+        }
+
+        const wb = poly._waterBounds;
+        if (wb.maxX < bounds.minX - 10 || wb.minX > bounds.maxX + 10 || wb.maxY < bounds.minY - 10 || wb.minY > bounds.maxY + 10) {
+          continue;
+        }
+
+        ctx.save();
+        ctx.clip(poly._waterPath);
+
+        // 1a. Gentle pulsing shoreline lapping waves (ombak tepi danau/situ)
+        const lapPulse = 0.5 + 0.5 * Math.sin(simTime * 1.65 + wi * 1.3);
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = shoreFoamCol;
+        ctx.lineWidth = 1.2 + lapPulse * 1.4;
+        ctx.setLineDash([7, 11]);
+        ctx.lineDashOffset = -(simTime * 3.5 + wi * 5);
+        ctx.stroke(poly._waterPath);
+
+        const lapPulse2 = 0.5 + 0.5 * Math.sin(simTime * 1.65 + wi * 1.3 + Math.PI);
+        ctx.strokeStyle = waveCol;
+        ctx.lineWidth = 4.2 + lapPulse2 * 2.2;
+        ctx.setLineDash([4, 18]);
+        ctx.lineDashOffset = simTime * 2.4 + wi * 9;
+        ctx.stroke(poly._waterPath);
+        ctx.setLineDash([]);
+
+        // 1b. Drifting sinusoidal wavelets & specular glints across the visible water surface
+        const visMinX = Math.max(wb.minX, bounds.minX - 18);
+        const visMaxX = Math.min(wb.maxX, bounds.maxX + 18);
+        const visMinY = Math.max(wb.minY, bounds.minY - 18);
+        const visMaxY = Math.min(wb.maxY, bounds.maxY + 18);
+        const rowSpacing = camera.zoom >= 0.55 ? 11 : 16;
+        const colSpacing = camera.zoom >= 0.55 ? 20 : 28;
+        const startRow = Math.floor(visMinY / rowSpacing);
+        const endRow = Math.ceil(visMaxY / rowSpacing);
+        const startCol = Math.floor(visMinX / colSpacing);
+        const endCol = Math.ceil(visMaxX / colSpacing);
+
+        ctx.lineWidth = camera.zoom >= 0.55 ? 1.05 : 1.35;
+        ctx.strokeStyle = waveCol;
+        ctx.beginPath();
+        for (let r = startRow; r <= endRow; r++) {
+          const baseY = r * rowSpacing;
+          const rowShift = ((r & 1) ? colSpacing * 0.5 : 0) + ((simTime * (4.2 + (r % 3) * 1.1)) % colSpacing);
+          for (let cIdx = startCol - 1; cIdx <= endCol + 1; cIdx++) {
+            const wx = cIdx * colSpacing + rowShift;
+            const phase = simTime * 2.2 + r * 0.9 + cIdx * 1.4;
+            const wy = baseY + Math.sin(phase) * 1.4;
+            const wLen = 4.6 + 2.2 * Math.sin(phase * 0.7);
+            ctx.moveTo(wx - wLen, wy);
+            ctx.quadraticCurveTo(wx, wy - 1.35, wx + wLen, wy);
+          }
+        }
+        ctx.stroke();
+
+        // Subtle secondary wave troughs for realistic 2D depth
+        if (camera.zoom >= 0.48) {
+          ctx.strokeStyle = troughCol;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          for (let r = startRow; r <= endRow; r += 2) {
+            const baseY = r * rowSpacing + 3.2;
+            const rowShift = ((simTime * 3.1) % colSpacing);
+            for (let cIdx = startCol - 1; cIdx <= endCol + 1; cIdx += 2) {
+              const wx = cIdx * colSpacing + rowShift;
+              const wy = baseY + Math.cos(simTime * 1.8 + r + cIdx) * 1.1;
+              ctx.moveTo(wx - 4.2, wy);
+              ctx.quadraticCurveTo(wx, wy + 1.1, wx + 4.2, wy);
+            }
+          }
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+    }
+
+    // 2. Rivers: viewport-culled flowing current ribbons, gentle surface ripples & bank foam
     if (rivers.length > 0) {
-      const night = this._timeOfDay === 'night';
       const layers = [
-        { dash: [9, 26], speed: 14, wf: 0.16, off: -0.22, col: night ? 'rgba(180,224,255,0.16)' : 'rgba(255,255,255,0.40)' },
-        { dash: [4, 15], speed: 22, wf: 0.1, off: 0.2, col: night ? 'rgba(160,210,250,0.12)' : 'rgba(235,248,255,0.30)' },
-        { dash: [14, 40], speed: 8, wf: 0.2, off: 0.0, col: night ? 'rgba(40,90,130,0.12)' : 'rgba(40,110,150,0.16)' }
+        {
+          dash: [10, 22],
+          speed: 15,
+          wf: 0.16,
+          off: -0.22,
+          col: night ? 'rgba(180,224,255,0.18)' : dusk ? 'rgba(255,222,184,0.38)' : 'rgba(255,255,255,0.44)',
+        },
+        {
+          dash: [5, 13],
+          speed: 23,
+          wf: 0.11,
+          off: 0.22,
+          col: night ? 'rgba(160,210,250,0.14)' : dusk ? 'rgba(255,208,165,0.30)' : 'rgba(235,248,255,0.34)',
+        },
+        {
+          dash: [14, 34],
+          speed: 9,
+          wf: 0.20,
+          off: 0.0,
+          col: night ? 'rgba(30,70,110,0.16)' : 'rgba(32,102,144,0.18)',
+        },
       ];
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      for (const L of layers) {
-        ctx.strokeStyle = L.col;
-        ctx.setLineDash(L.dash);
-        ctx.lineDashOffset = -(simTime * L.speed);
-        for (let i = 0; i < rivers.length; i++) {
-          const r = rivers[i];
-          if (!r.points || r.points.length < 2) continue;
-          ctx.lineWidth = Math.max(0.8, Math.min(2.6, r.width * L.wf));
-          const n = r.points.length;
+
+      for (let i = 0; i < rivers.length; i++) {
+        const r = rivers[i];
+        if (!r.points || r.points.length < 2) continue;
+        if (!r._riverBounds) {
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          for (let k = 0; k < r.points.length; k++) {
+            const pt = r.points[k];
+            if (pt.x < minX) minX = pt.x;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.y > maxY) maxY = pt.y;
+          }
+          r._riverBounds = { minX, maxX, minY, maxY };
+        }
+        const rb = r._riverBounds;
+        const pad = (r.width || 10) + 12;
+        if (rb.maxX < bounds.minX - pad || rb.minX > bounds.maxX + pad || rb.maxY < bounds.minY - pad || rb.minY > bounds.maxY + pad) {
+          continue;
+        }
+
+        const n = r.points.length;
+        for (let li = 0; li < layers.length; li++) {
+          const L = layers[li];
+          ctx.strokeStyle = L.col;
+          ctx.setLineDash(L.dash);
+          ctx.lineDashOffset = -(simTime * L.speed);
+          ctx.lineWidth = Math.max(0.85, Math.min(2.6, r.width * L.wf));
           ctx.beginPath();
           for (let k = 0; k < n; k++) {
             const p = r.points[k];
@@ -1367,9 +1737,10 @@ export class GameRenderer {
             let dy = q.y - o.y;
             const len = Math.hypot(dx, dy) || 1;
             dx /= len; dy /= len;
-            const sh = L.off * r.width;
-            const x = p.x - dy * sh;
-            const y = p.y + dx * sh;
+            // Subtle sinusoidal weave so river currents look like living moving ripples
+            const waveShift = (L.off + Math.sin(simTime * 2.1 + k * 0.7 + li) * 0.045) * r.width;
+            const x = p.x - dy * waveShift;
+            const y = p.y + dx * waveShift;
             if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
           }
           ctx.stroke();
@@ -4889,27 +5260,68 @@ export class GameRenderer {
 
   _drawBridgeShadows(ctx) {
     if (this.bridgeSpans.length === 0) return;
+    const bnds = this._activeBounds;
     ctx.save();
     ctx.lineCap = 'butt';
-    // Soft outer penumbra over water
+
+    // 1. Concrete water piers (tiang pancang) & whitewater ripple collars beneath medium/long bridges
+    for (let i = 0; i < this.bridgeSpans.length; i++) {
+      const br = this.bridgeSpans[i];
+      if (bnds && br.bounds && (br.bounds.maxX < bnds.minX || br.bounds.minX > bnds.maxX || br.bounds.maxY < bnds.minY || br.bounds.minY > bnds.maxY)) continue;
+      const spanLen = (br.tB - br.tA) * br.approxLen;
+      if (spanLen < 16) continue;
+      const pierCount = Math.min(4, Math.max(1, Math.floor(spanLen / 16)));
+      const pierOff = br.spec.pavedW * 0.5 + 1.8;
+      for (let pIdx = 1; pIdx <= pierCount; pIdx++) {
+        const t = br.tA + ((br.tB - br.tA) * pIdx) / (pierCount + 1);
+        const p = quadPoint(br.n0, br.seg.ctrl, br.n1, t);
+        const n = quadNormal(br.n0, br.seg.ctrl, br.n1, t);
+        const tan = quadTangent(br.n0, br.seg.ctrl, br.n1, t);
+        const ang = Math.atan2(tan.y, tan.x);
+        for (const side of [-1, 1]) {
+          const px = p.x + n.x * side * pierOff;
+          const py = p.y + n.y * side * pierOff;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(ang);
+          // Subtle whitewater foam collar around submerged pier
+          ctx.strokeStyle = 'rgba(232, 248, 255, 0.32)';
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.ellipse(0.3, 0.3, 2.8, 1.9, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          // Submerged concrete pier base
+          ctx.fillStyle = '#8b938e';
+          ctx.beginPath();
+          ctx.ellipse(0.2, 0.25, 1.9, 1.25, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    // 2. Soft outer penumbra shadow over water (top-left light -> SE cast)
     ctx.save();
     ctx.translate(5.5, 7.2);
     for (let i = 0; i < this.bridgeSpans.length; i++) {
       const br = this.bridgeSpans[i];
+      if (bnds && br.bounds && (br.bounds.maxX < bnds.minX || br.bounds.minX > bnds.maxX || br.bounds.maxY < bnds.minY || br.bounds.minY > bnds.maxY)) continue;
       this._traceSubQuad(ctx, br.n0, br.seg.ctrl, br.n1, br.tA, br.tB);
-      ctx.strokeStyle = 'rgba(20, 46, 58, 0.095)';
-      ctx.lineWidth = br.spec.totalW + 6.4;
+      ctx.strokeStyle = 'rgba(16, 42, 56, 0.11)';
+      ctx.lineWidth = br.spec.totalW + 7.2;
       ctx.stroke();
     }
     ctx.restore();
-    // Soft core shadow
+
+    // 3. Soft core shadow
     ctx.save();
-    ctx.translate(4.0, 5.4);
+    ctx.translate(3.8, 5.2);
     for (let i = 0; i < this.bridgeSpans.length; i++) {
       const br = this.bridgeSpans[i];
+      if (bnds && br.bounds && (br.bounds.maxX < bnds.minX || br.bounds.minX > bnds.maxX || br.bounds.maxY < bnds.minY || br.bounds.minY > bnds.maxY)) continue;
       this._traceSubQuad(ctx, br.n0, br.seg.ctrl, br.n1, br.tA, br.tB);
-      ctx.strokeStyle = 'rgba(18, 42, 54, 0.16)';
-      ctx.lineWidth = br.spec.totalW + 2.4;
+      ctx.strokeStyle = 'rgba(14, 38, 52, 0.19)';
+      ctx.lineWidth = br.spec.totalW + 3.0;
       ctx.stroke();
     }
     ctx.restore();
@@ -4918,42 +5330,84 @@ export class GameRenderer {
 
   _drawBridgeStructures(ctx, elevation) {
     if (this.bridgeSpans.length === 0) return;
+    const bnds = this._activeBounds;
+    const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
+    const isNight = this._timeOfDay === 'night';
     ctx.save();
     for (let i = 0; i < this.bridgeSpans.length; i++) {
       const br = this.bridgeSpans[i];
       if (br.elev !== elevation) continue;
+      if (bnds && br.bounds && (br.bounds.maxX < bnds.minX || br.bounds.minX > bnds.maxX || br.bounds.maxY < bnds.minY || br.bounds.minY > bnds.maxY)) continue;
+
       const { seg, n0, n1, spec, tA, tB, approxLen } = br;
       const spanLen = (tB - tA) * approxLen;
-      const steps = Math.max(8, Math.ceil(spanLen / 3.5));
-      const railOff = spec.pavedW * 0.5 + 1.05;
+      const steps = Math.max(8, Math.ceil(spanLen / 3.2));
+      const isPed = seg.type === 'pedestrian';
+      const deckOff = spec.pavedW * 0.5 + (isPed ? 0.65 : 1.15);
+      const railOff = spec.pavedW * 0.5 + (isPed ? 0.95 : 1.65);
+      const isTrussBridge = !isPed && (spanLen >= 18 || spec.pavedW >= 9.5);
 
-      const drawSideCurve = (side, strokeStyle, lineWidth) => {
+      const drawSideCurve = (side, offset, strokeStyle, lineWidth, dash = null) => {
         ctx.beginPath();
         for (let k = 0; k <= steps; k++) {
           const t = tA + ((tB - tA) * k) / steps;
           const p = quadPoint(n0, seg.ctrl, n1, t);
           const n = quadNormal(n0, seg.ctrl, n1, t);
-          const x = p.x + n.x * side * railOff;
-          const y = p.y + n.y * side * railOff;
+          const x = p.x + n.x * side * offset;
+          const y = p.y + n.y * side * offset;
           if (k === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
         ctx.strokeStyle = strokeStyle;
         ctx.lineWidth = lineWidth;
         ctx.lineCap = 'butt';
+        if (dash) ctx.setLineDash(dash);
         ctx.stroke();
+        if (dash) ctx.setLineDash([]);
       };
 
-      // 1. Concrete bridge edge decks / parapets on BOTH sides
-      drawSideCurve(-1, '#cfd5d1', 2.2);
-      drawSideCurve(1, '#cfd5d1', 2.2);
+      // 0. Metallic Expansion Joints (Siar Muai) across road deck at both bridge approaches
+      if (!isPed) {
+        for (const tEnd of [tA, tB]) {
+          const p = quadPoint(n0, seg.ctrl, n1, tEnd);
+          const n = quadNormal(n0, seg.ctrl, n1, tEnd);
+          const halfW = spec.pavedW * 0.5 + 0.4;
+          ctx.beginPath();
+          ctx.moveTo(p.x - n.x * halfW, p.y - n.y * halfW);
+          ctx.lineTo(p.x + n.x * halfW, p.y + n.y * halfW);
+          ctx.strokeStyle = 'rgba(42, 48, 54, 0.72)';
+          ctx.lineWidth = 1.15;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(206, 214, 218, 0.55)';
+          ctx.lineWidth = 0.45;
+          ctx.stroke();
+        }
+      }
 
-      // 2. Crisp steel/concrete bridge guardrails
-      drawSideCurve(-1, '#f3f6f4', 0.9);
-      drawSideCurve(1, '#f3f6f4', 0.9);
+      // 1. Concrete bridge sidewalk fascia & parapet walls on BOTH sides (with outer edge shadow)
+      drawSideCurve(-1, deckOff + 0.45, 'rgba(26, 38, 42, 0.28)', 1.2);
+      drawSideCurve(1, deckOff + 0.45, 'rgba(26, 38, 42, 0.28)', 1.2);
 
-      // 3. Structural bridge posts (tiang pagar jembatan) every ~6m along both sides
-      const postCount = Math.max(2, Math.floor(spanLen / 6.2));
+      drawSideCurve(-1, deckOff, isPed ? '#d9cdb8' : '#d2d7d4', isPed ? 1.1 : 2.35);
+      drawSideCurve(1, deckOff, isPed ? '#d9cdb8' : '#d2d7d4', isPed ? 1.1 : 2.35);
+
+      // Inner curb separator line
+      drawSideCurve(-1, spec.pavedW * 0.5 + 0.12, 'rgba(72, 82, 86, 0.42)', 0.45);
+      drawSideCurve(1, spec.pavedW * 0.5 + 0.12, 'rgba(72, 82, 86, 0.42)', 0.45);
+
+      // 2. Outer metallic bridge guardrails / parapet cap (Nusantara silver-white or warm wood-steel for pedestrian)
+      const railCol = isPed ? '#8a6946' : isTrussBridge ? '#3b82b8' : '#eef2f0';
+      const railHi = isPed ? '#b8946c' : isTrussBridge ? '#7dc1f0' : '#ffffff';
+      drawSideCurve(-1, railOff, '#647074', isPed ? 0.9 : 1.35);
+      drawSideCurve(1, railOff, '#647074', isPed ? 0.9 : 1.35);
+      drawSideCurve(-1, railOff, railCol, isPed ? 0.65 : 0.95);
+      drawSideCurve(1, railOff, railCol, isPed ? 0.65 : 0.95);
+      drawSideCurve(-1, railOff - 0.18, railHi, 0.35);
+      drawSideCurve(1, railOff - 0.18, railHi, 0.35);
+
+      // 3. Structural bridge posts (tiang pagar), Indonesian steel arch/truss ribs, abutment wing walls & bridge lamps
+      const postSpacing = isPed ? 4.5 : 5.6;
+      const postCount = Math.max(2, Math.floor(spanLen / postSpacing));
       for (let k = 0; k <= postCount; k++) {
         const t = tA + ((tB - tA) * k) / postCount;
         const p = quadPoint(n0, seg.ctrl, n1, t);
@@ -4969,17 +5423,69 @@ export class GameRenderer {
           ctx.translate(px, py);
           ctx.rotate(ang);
           if (isEnd) {
-            // Sturdy concrete bridge abutment pillar + Indonesian red-white safety reflector
-            ctx.fillStyle = '#bcc3be';
-            ctx.fillRect(-1.8, -1.45, 3.6, 2.9);
-            ctx.strokeStyle = '#6c7570';
-            ctx.lineWidth = 0.4;
-            ctx.strokeRect(-1.8, -1.45, 3.6, 2.9);
-            ctx.fillStyle = '#e0483e';
-            ctx.fillRect(-0.9, -0.55, 1.8, 1.1);
+            // Concrete bridge abutment wing wall + pillar (Kepala Jembatan khas Indonesia)
+            const wingDir = k === 0 ? -1 : 1;
+            ctx.fillStyle = '#aeb6b2';
+            ctx.beginPath();
+            ctx.moveTo(0, -1.2 * side);
+            ctx.lineTo(wingDir * 3.4, 0.6 * side);
+            ctx.lineTo(wingDir * 3.4, 2.0 * side);
+            ctx.lineTo(0, 1.3 * side);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#68736e';
+            ctx.lineWidth = 0.38;
+            ctx.stroke();
+
+            // Sturdy abutment pillar
+            const pw = isPed ? 2.2 : 3.6;
+            const ph = isPed ? 1.8 : 2.9;
+            ctx.fillStyle = '#cfd5d1';
+            ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+            ctx.strokeStyle = '#646e6a';
+            ctx.lineWidth = 0.42;
+            ctx.strokeRect(-pw * 0.5, -ph * 0.5, pw, ph);
+            // Classic Indonesian red-white safety reflector cap
+            if (!isPed) {
+              ctx.fillStyle = '#e03e36';
+              ctx.fillRect(-1.0, -0.58, 1.0, 1.16);
+              ctx.fillStyle = '#f8fafc';
+              ctx.fillRect(0, -0.58, 1.0, 1.16);
+            }
           } else {
-            ctx.fillStyle = '#8b9590';
-            ctx.fillRect(-0.7, -0.95, 1.4, 1.9);
+            // Mid-span structural truss/guardrail stanchion post
+            ctx.fillStyle = isTrussBridge ? '#2e6a98' : '#7d8884';
+            ctx.fillRect(-0.75, -1.05, 1.5, 2.1);
+            if (isTrussBridge) {
+              // Subtle elevated steel truss/arch rib cap + highlight
+              ctx.fillStyle = '#9fd3f7';
+              ctx.fillRect(-0.45, -0.65, 0.9, 1.3);
+            }
+          }
+
+          // Bridge street lamp posts on alternate stanchions (with warm glow at dusk/night)
+          if (!isPed && !isEnd && postCount >= 3 && k % 2 === 1) {
+            ctx.fillStyle = '#475569';
+            ctx.beginPath();
+            ctx.arc(0, 0, 0.55, 0, Math.PI * 2);
+            ctx.fill();
+            // Lamp arm extending slightly inward over deck
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 0.35;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(0, -side * 1.45);
+            ctx.stroke();
+            ctx.fillStyle = isLit ? '#fef08a' : '#e2e8f0';
+            ctx.beginPath();
+            ctx.arc(0, -side * 1.5, 0.48, 0, Math.PI * 2);
+            ctx.fill();
+            if (isLit) {
+              ctx.fillStyle = isNight ? 'rgba(254, 240, 138, 0.24)' : 'rgba(254, 240, 138, 0.14)';
+              ctx.beginPath();
+              ctx.arc(0, -side * 1.5, 3.8, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
           ctx.restore();
         }
