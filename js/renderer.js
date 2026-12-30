@@ -20,7 +20,7 @@ import {
   computeRoundaboutOuterArcIntervals,
 } from './roundaboutGeometry.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary, fbmNoise2D } from './osm.js';
-import { ZONE_TYPES, SERVICE_TYPES, isServiceType, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
+import { ZONE_TYPES, SERVICE_TYPES, LANDMARK_TYPES, isServiceType, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -721,8 +721,11 @@ export class GameRenderer {
       this._drawBridgeStructures(ctx, 0);
     }
 
-    // 8e. Roundabout central tropical islands (sit flush inside the circular/oval ring)
+    // 8e. Roundabout central tropical islands & iconic Indonesian Landmarks (Monas, HI, Pancoran, Tugu, GWK, Jam Gadang)
     this._drawRoundaboutIslands(ctx, roadGraph, camera, uiState);
+    if (zoneManager && zoneManager.landmarks && zoneManager.landmarks.length > 0) {
+      this._drawLandmarks(ctx, zoneManager, camera, sim ? sim.time : 0);
+    }
 
     // 8f. Open-ramp underpass vehicles + Ground Vehicles (0) -> Concrete Tunnel Portals ABOVE them
     if (!showUnderground) {
@@ -868,8 +871,16 @@ export class GameRenderer {
       }
       zSig = `${zoneManager.zones.size}_${Math.round(sum)}`;
     }
+    let lmCount = 0;
+    if (zoneManager && Array.isArray(zoneManager.landmarks) && zoneManager.landmarks.length > 0) {
+      lmCount = zoneManager.landmarks.length;
+      for (const lm of zoneManager.landmarks) {
+        const r = (lm.radius || 10) + 2.4;
+        bBoxes.push({ cx: lm.x, cy: lm.y, hw: r, hd: r, rad: r, cos: 1, sin: 0, polygon: null });
+      }
+    }
     const mtCount = terrain._manualClearedTrees ? terrain._manualClearedTrees.size : 0;
-    const key = `${tKey}_v${roadGraph.version}_z${zSig}_mt${mtCount}`;
+    const key = `${tKey}_v${roadGraph.version}_z${zSig}_lm${lmCount}_mt${mtCount}`;
     if (this._interactionKey === key) return;
 
     const isSameTerrain = this._lastTerrainKey === tKey;
@@ -2266,6 +2277,134 @@ export class GameRenderer {
           ctx.beginPath();
           ctx.arc(fx, fy, 1.0, 0, Math.PI * 2);
           ctx.fill();
+        }
+      } else if (zone.type === 'cityhall') {
+        // KANTOR WALIKOTA (BALAI KOTA): Megah, luas, area parkir 10 slot kendaraan keluar-masuk, lapangan upacara & bendera Merah Putih!
+        // 1. Stone perimeter courtyard & manicured lawns
+        ctx.fillStyle = '#e5e2d9';
+        ctx.fillRect(-hw + 0.6, -hd + 0.6, w - 1.2, d - 1.2);
+
+        // 2. Wide paved front parking apron (-hd side facing main road) for real vehicle entry/parking/exit
+        ctx.fillStyle = '#475058';
+        ctx.fillRect(-hw + 1.4, -hd + 0.8, w - 2.8, 12.2);
+        // Grand central ceremonial entrance driveway dividing left & right parking wings
+        ctx.fillStyle = '#dad6ca';
+        ctx.fillRect(-6.0, -hd + 0.6, 12.0, 14.5);
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 0.45;
+        ctx.strokeRect(-5.8, -hd + 0.8, 11.6, 14.1);
+
+        // Crisp white perpendicular parking bay markings (8 front bays + 2 inner bays matching getLotAccessSpec)
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+        ctx.lineWidth = 0.34;
+        const bayXs = [-20.5, -16.5, -12.5, -8.5, 8.5, 12.5, 16.5, 20.5];
+        for (const bx of bayXs) {
+          ctx.strokeRect(bx - 1.7, -hd + 1.2, 3.4, 4.6);
+        }
+        for (const bx of [-16.5, 16.5]) {
+          ctx.strokeRect(bx - 1.7, -hd + 7.2, 3.4, 4.6);
+        }
+
+        // 3. Flanking formal green gardens & tropical trees
+        ctx.fillStyle = '#6ba057';
+        ctx.fillRect(-hw + 1.6, -hd + 13.8, 9.5, d - 15.2);
+        ctx.fillRect(hw - 11.1, -hd + 13.8, 9.5, d - 15.2);
+        for (const [tx, ty] of [
+          [-hw + 4.4, -hd + 16.5], [hw - 4.4, -hd + 16.5],
+          [-hw + 4.4, hd - 4.0], [hw - 4.4, hd - 4.0],
+        ]) {
+          ctx.fillStyle = 'rgba(20, 34, 22, 0.22)';
+          ctx.beginPath();
+          ctx.arc(tx + 0.6, ty + 0.7, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#2f6d3c';
+          ctx.beginPath();
+          ctx.arc(tx, ty, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#529b58';
+          ctx.beginPath();
+          ctx.arc(tx - 0.5, ty - 0.5, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 4. Ceremonial Forecourt (Lapangan Upacara) + Flagpole with waving Merah Putih!
+        ctx.fillStyle = '#d6d2c5';
+        ctx.beginPath();
+        ctx.arc(0, -hd + 11.4, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.arc(0, -hd + 11.4, 0.65, 0, Math.PI * 2);
+        ctx.fill();
+        const flutter = Math.sin(simTime * 5.2) * 0.45;
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.moveTo(0.2, -hd + 11.4);
+        ctx.quadraticCurveTo(2.1, -hd + 10.8 + flutter, 3.8, -hd + 11.1 - flutter * 0.6);
+        ctx.lineTo(3.8, -hd + 12.1 - flutter * 0.6);
+        ctx.quadraticCurveTo(2.1, -hd + 11.8 + flutter, 0.2, -hd + 12.3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.moveTo(0.2, -hd + 12.3);
+        ctx.quadraticCurveTo(2.1, -hd + 11.8 + flutter, 3.8, -hd + 12.1 - flutter * 0.6);
+        ctx.lineTo(3.8, -hd + 13.0 - flutter * 0.6);
+        ctx.quadraticCurveTo(2.1, -hd + 12.7 + flutter, 0.2, -hd + 13.2);
+        ctx.closePath();
+        ctx.fill();
+
+        // 5. Majestic Balai Kota Main Building (symmetrical white colonnade wings + Nusantara tiered limasan roof)
+        const bx = -15.5, by = -hd + 15.6, bW = 31.0, bD = d - 17.8;
+        ctx.fillStyle = 'rgba(20, 30, 36, 0.24)';
+        this._roundRect(ctx, bx + 1.0, by + 1.2, bW, bD, 1.0);
+        ctx.fill();
+        // Lower white colonial/modern wing base
+        ctx.fillStyle = '#f8fafc';
+        this._roundRect(ctx, bx, by, bW, bD, 0.9);
+        ctx.fill();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 0.5;
+        ctx.stroke();
+
+        // Left & right wing terracotta hip roofs
+        ctx.fillStyle = '#9a3412';
+        ctx.fillRect(bx + 0.8, by + 1.2, 8.6, bD - 2.4);
+        ctx.fillRect(bx + bW - 9.4, by + 1.2, 8.6, bD - 2.4);
+        ctx.fillStyle = '#c2410c';
+        ctx.fillRect(bx + 1.8, by + 2.2, 6.6, bD - 4.4);
+        ctx.fillRect(bx + bW - 8.4, by + 2.2, 6.6, bD - 4.4);
+
+        // Grand central Pendopo / Limasan royal dome roof
+        const cxW = 14.6, cxD = bD + 1.2;
+        ctx.fillStyle = '#7c2d12';
+        this._roundRect(ctx, -cxW * 0.5, by - 0.6, cxW, cxD, 0.8);
+        ctx.fill();
+        ctx.fillStyle = '#b45309';
+        this._roundRect(ctx, -cxW * 0.38, by + 1.0, cxW * 0.76, cxD - 3.2, 0.6);
+        ctx.fill();
+        // Golden Nusantara crest ridge (Mustaka Emas)
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-3.6, by + cxD * 0.5 - 1.1, 7.2, 1.0);
+        ctx.beginPath();
+        ctx.arc(0, by + cxD * 0.5 - 0.6, 1.15, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Front portico pillars & warm night illumination
+        ctx.fillStyle = '#ffffff';
+        for (const px of [-5.2, -2.6, 2.6, 5.2]) {
+          ctx.beginPath();
+          ctx.arc(px, by - 0.2, 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (isLit) {
+          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(255, 232, 152, 0.72)' : 'rgba(255, 232, 152, 0.34)';
+          ctx.fillRect(-5.6, by - 1.4, 11.2, 1.3);
+          for (const lx of [-13.5, 13.5]) {
+            ctx.beginPath();
+            ctx.arc(lx, -hd + 6.4, 2.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
       if (isLit) {
@@ -4992,6 +5131,265 @@ export class GameRenderer {
       const spr = set[(t.variant != null ? t.variant : idx) % set.length];
       const sz = t.radius * 1.34;
       ctx.drawImage(spr, t.x - sz, t.y - sz, sz * 2, sz * 2);
+    }
+  }
+
+  _drawLandmarks(ctx, zoneManager, camera, simTime = 0) {
+    if (!zoneManager || !Array.isArray(zoneManager.landmarks) || zoneManager.landmarks.length === 0) return;
+    const bounds = camera.getVisibleBounds();
+    const isLit = this._timeOfDay === 'dusk' || this._timeOfDay === 'night';
+    const isNight = this._timeOfDay === 'night';
+
+    for (let i = 0; i < zoneManager.landmarks.length; i++) {
+      const lm = zoneManager.landmarks[i];
+      const r = lm.radius || 10;
+      if (lm.x < bounds.minX - r - 12 || lm.x > bounds.maxX + r + 12 || lm.y < bounds.minY - r - 12 || lm.y > bounds.maxY + r + 12) {
+        continue;
+      }
+      ctx.save();
+      ctx.translate(lm.x, lm.y);
+
+      // Soft stone plaza base (when free-placed, full circular plaza; when in roundabout, sits neatly inside island)
+      ctx.fillStyle = 'rgba(20, 32, 24, 0.16)';
+      ctx.beginPath();
+      ctx.arc(r * 0.06, r * 0.08, r * 1.02, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#e2dfd5';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#c4bfb2';
+      ctx.lineWidth = Math.max(0.4, r * 0.045);
+      ctx.stroke();
+
+      if (lm.kind === 'monas') {
+        // MONUMEN NASIONAL (MONAS): 4-quadrant green lawn, white marble goblet court, towering obelisk & shimmering golden flame!
+        ctx.fillStyle = '#6da358';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+        ctx.fill();
+        // Crossed white marble promenades
+        ctx.fillStyle = '#ece9e0';
+        ctx.fillRect(-r * 0.9, -r * 0.14, r * 1.8, r * 0.28);
+        ctx.fillRect(-r * 0.14, -r * 0.9, r * 0.28, r * 1.8);
+        // Cawan (marble goblet base) + cast shadow
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillRect(-r * 0.34 + r * 0.12, -r * 0.34 + r * 0.15, r * 0.68, r * 0.68);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(-r * 0.36, -r * 0.36, r * 0.72, r * 0.72);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 0.45;
+        ctx.strokeRect(-r * 0.36, -r * 0.36, r * 0.72, r * 0.72);
+        // Towering obelisk shadow (long top-left sun cast)
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.08, -r * 0.08);
+        ctx.lineTo(r * 0.56, r * 0.46);
+        ctx.lineTo(r * 0.46, r * 0.56);
+        ctx.lineTo(-r * 0.08, r * 0.08);
+        ctx.closePath();
+        ctx.fill();
+        // Obelisk shaft + observation deck
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-r * 0.15, -r * 0.15, r * 0.3, r * 0.3);
+        // Lidah Api Emas (Golden Flame!)
+        const shimmer = 1 + Math.sin(simTime * 4.5) * 0.1;
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.14 * shimmer, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(-r * 0.03, -r * 0.03, r * 0.075 * shimmer, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'bundaran_hi') {
+        // PATUNG SELAMAT DATANG (BUNDARAN HI): Turquoise fountain pool, animated water ripples & twin welcoming monument!
+        const poolGrad = ctx.createRadialGradient(-r * 0.15, -r * 0.15, r * 0.1, 0, 0, r * 0.86);
+        poolGrad.addColorStop(0, '#bae6fd');
+        poolGrad.addColorStop(0.55, '#38bdf8');
+        poolGrad.addColorStop(1, '#0284c7');
+        ctx.fillStyle = poolGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+        // Animated fountain concentric rings
+        const rip = (simTime * 0.55) % 1;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - rip) * 0.55})`;
+        ctx.lineWidth = 0.45;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * (0.28 + rip * 0.52), 0, Math.PI * 2);
+        ctx.stroke();
+        // Fountain spray jets (8 symmetrical jets)
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
+        ctx.lineWidth = 0.4;
+        for (let j = 0; j < 8; j++) {
+          const a = (j / 8) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72);
+          ctx.lineTo(Math.cos(a) * r * 0.36, Math.sin(a) * r * 0.36);
+          ctx.stroke();
+        }
+        // Central stone plinth & twin bronze statue silhouettes
+        ctx.fillStyle = '#f1f5f9';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.arc(-r * 0.08, 0, r * 0.09, 0, Math.PI * 2);
+        ctx.arc(r * 0.08, 0, r * 0.09, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'pancoran') {
+        // PATUNG DIRGANTARA (PANCORAN): Sweeping modern curved concrete arch pedestal + bronze statue pointing forward!
+        ctx.fillStyle = '#74a85e';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#e5e7eb';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2);
+        ctx.fill();
+        // Sweeping concrete arch shadow & body
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.lineWidth = r * 0.22;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.42 + 0.5, r * 0.22 + 0.6);
+        ctx.quadraticCurveTo(0.5, -r * 0.2 + 0.6, r * 0.38 + 0.5, -r * 0.16 + 0.6);
+        ctx.stroke();
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = r * 0.2;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.42, r * 0.22);
+        ctx.quadraticCurveTo(0, -r * 0.2, r * 0.38, -r * 0.16);
+        ctx.stroke();
+        // Bronze Dirgantara figure atop tip
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.ellipse(r * 0.32, -r * 0.16, r * 0.18, r * 0.09, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'tugu_jogja') {
+        // TUGU JOGJA: Iconic white-gold stepped pillar at the heart of Yogyakarta!
+        ctx.fillStyle = '#d4d0c5';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(r * 0.58, r * 0.52);
+        ctx.lineTo(r * 0.42, r * 0.62);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-r * 0.42, -r * 0.42, r * 0.84, r * 0.84);
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 0.55;
+        ctx.strokeRect(-r * 0.3, -r * 0.3, r * 0.6, r * 0.6);
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'jam_gadang') {
+        // JAM GADANG (BUKITTINGGI): Stepped square garden plaza + iconic curved Minangkabau gonjong roof!
+        ctx.fillStyle = '#73a65d';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f1efe8';
+        ctx.fillRect(-r * 0.54, -r * 0.54, r * 1.08, r * 1.08);
+        // White clock tower base + shadow
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.fillRect(-r * 0.28 + r * 0.16, -r * 0.28 + r * 0.18, r * 0.56, r * 0.56);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-r * 0.28, -r * 0.28, r * 0.56, r * 0.56);
+        // 4-point Minangkabau gonjong dark roof
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.48);
+        ctx.quadraticCurveTo(r * 0.12, -r * 0.12, r * 0.48, 0);
+        ctx.quadraticCurveTo(r * 0.12, r * 0.12, 0, r * 0.48);
+        ctx.quadraticCurveTo(-r * 0.12, r * 0.12, -r * 0.48, 0);
+        ctx.quadraticCurveTo(-r * 0.12, -r * 0.12, 0, -r * 0.48);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'tugu_pahlawan') {
+        // TUGU PAHLAWAN (SURABAYA): Star-shaped red-white ceremonial plaza & fluted towering obelisk!
+        ctx.fillStyle = '#6da15a';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        for (let p = 0; p < 10; p++) {
+          const rad = p % 2 === 0 ? r * 0.68 : r * 0.36;
+          const a = (p / 10) * Math.PI * 2 - Math.PI * 0.5;
+          if (p === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+          else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(r * 0.62, r * 0.52);
+        ctx.lineTo(r * 0.48, r * 0.62);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 0.55;
+        ctx.stroke();
+      } else if (lm.kind === 'gwk') {
+        // PATUNG GARUDA WISNU KENCANA (GWK BALI): Grand sandstone plaza + copper-patina Garuda wings!
+        ctx.fillStyle = '#d6c5a3';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#a89068';
+        ctx.lineWidth = 0.55;
+        ctx.strokeRect(-r * 0.56, -r * 0.56, r * 1.12, r * 1.12);
+        // Outstretched copper-patina Garuda wings
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.beginPath();
+        ctx.ellipse(r * 0.1, r * 0.14, r * 0.64, r * 0.26, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#0f766e';
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.24);
+        ctx.quadraticCurveTo(r * 0.48, -r * 0.34, r * 0.66, 0.04);
+        ctx.quadraticCurveTo(r * 0.34, r * 0.24, 0, r * 0.12);
+        ctx.quadraticCurveTo(-r * 0.34, r * 0.24, -r * 0.66, 0.04);
+        ctx.quadraticCurveTo(-r * 0.48, -r * 0.34, 0, -r * 0.24);
+        ctx.closePath();
+        ctx.fill();
+        // Golden crown centerpiece
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.04, r * 0.17, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Dramatic monument uplighting at dusk/night!
+      if (isLit) {
+        const g = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.05);
+        g.addColorStop(0, isNight ? 'rgba(255, 236, 170, 0.42)' : 'rgba(255, 236, 170, 0.20)');
+        g.addColorStop(1, 'rgba(255, 236, 170, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.05, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
     }
   }
 
@@ -8758,6 +9156,37 @@ export class GameRenderer {
           ctx.lineWidth = 1.6 * invScale;
           ctx.stroke();
           drawPinLabel(pointerWorld.x, pointerWorld.y - 10 * invScale, tool === 'service' ? 'KLIK LAYANAN' : 'KLIK BANGUNAN / TAMAN', '#c93338');
+        }
+        ctx.restore();
+        return;
+      }
+
+      // Live Indonesian Landmark Preview (auto-snaps dead-center into Roundabouts OR places freely on land!)
+      if (tool === 'zone' && uiState.zoneBrush === 'landmark' && zoneManager) {
+        const lKind = uiState.landmarkBrush || 'tugu_jogja';
+        const snap = zoneManager.computeLandmarkPlacement(lKind, pointerWorld.x, pointerWorld.y, roadGraph, terrain);
+        const lSpec = LANDMARK_TYPES[lKind] || LANDMARK_TYPES.tugu_jogja;
+        if (snap.ok) {
+          ctx.beginPath();
+          ctx.arc(snap.x, snap.y, snap.radius, 0, Math.PI * 2);
+          ctx.fillStyle = snap.inRoundabout ? 'rgba(245, 158, 11, 0.28)' : 'rgba(15, 118, 110, 0.24)';
+          ctx.fill();
+          ctx.strokeStyle = snap.inRoundabout ? '#d97706' : '#0f766e';
+          ctx.lineWidth = Math.max(1.3, 1.9 * invScale);
+          ctx.setLineDash([4 * invScale, 3 * invScale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const lbl = snap.inRoundabout
+            ? `${lSpec.name.toUpperCase()} · PUSAT BUNDARAN ✓`
+            : `${lSpec.name.toUpperCase()} (${lSpec.sizeLabel.toUpperCase()})`;
+          drawPinLabel(snap.x, snap.y - snap.radius - 6 * invScale, lbl, snap.inRoundabout ? '#b45309' : '#0f766e');
+        } else {
+          ctx.beginPath();
+          ctx.arc(pointerWorld.x, pointerWorld.y, lSpec.radius, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+          ctx.lineWidth = 1.6 * invScale;
+          ctx.stroke();
+          drawPinLabel(pointerWorld.x, pointerWorld.y - lSpec.radius - 6 * invScale, `⚠ ${snap.reason || 'LOKASI TIDAK VALID'}`, '#c93338');
         }
         ctx.restore();
         return;

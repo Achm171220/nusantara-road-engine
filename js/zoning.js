@@ -153,6 +153,17 @@ export const ZONE_TYPES = {
     popByLevel: [0, 0, 0, 0],
     jobsByLevel: [0, 12, 12, 12],
   },
+  cityhall: {
+    id: 'cityhall',
+    code: 'BKT',
+    name: 'Kantor Walikota (Balai Kota)',
+    fill: 'rgba(180, 83, 9, 0.20)',
+    stroke: '#b45309',
+    ground: '#e5e2d9',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 45, 45, 45],
+  },
 };
 
 export const SERVICE_TYPES = {
@@ -256,6 +267,18 @@ export const SERVICE_TYPES = {
     auraFill: 'rgba(14, 165, 233, 0.12)',
     auraEdge: 'rgba(2, 132, 199, 0.62)',
     badgeIcon: '💧',
+  },
+  cityhall: {
+    id: 'cityhall',
+    name: 'Kantor Walikota (Balai Kota)',
+    shortName: 'Balai Kota',
+    radius: 0,
+    mapWide: true,
+    required: false,
+    color: '#b45309',
+    auraFill: 'rgba(217, 119, 6, 0.12)',
+    auraEdge: 'rgba(180, 83, 9, 0.62)',
+    badgeIcon: '🏛',
   },
 };
 
@@ -369,6 +392,12 @@ export const BUILDING_SPECS = {
       width: 46, depth: 32, drivewayW: 6.0, pop: 0, jobs: 12, trafficWeight: 4, serviceRadius: 560,
     },
   },
+  cityhall: {
+    medium: {
+      level: 3, levelKey: 'medium', sizeLabel: 'Pusat Kota', name: 'Kantor Walikota (Balai Kota)',
+      width: 52, depth: 36, drivewayW: 7.4, pop: 0, jobs: 45, trafficWeight: 6, serviceRadius: 0, mapWide: true,
+    },
+  },
   park: {
     low: {
       level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Taman Lingkungan',
@@ -393,13 +422,13 @@ export function getBuildingSpec(type, levelKey = 'medium') {
 
 /**
  * Compute world-space vehicle access spec (entry gate, parking/loading slots, exit point, capacity)
- * for road-connected residential, commercial, and industrial buildings.
+ * for road-connected residential, commercial, industrial, and cityhall buildings.
  * Local -Y faces the road; +Y points into the lot.
  */
 export function getLotAccessSpec(zone) {
   if (!zone || zone.kind !== 'building' || !zone.hasRoadAccess || !zone.center || !zone.roadSegId) return null;
   const type = zone.type;
-  if (type !== 'residential' && type !== 'commercial' && type !== 'industrial') return null;
+  if (type !== 'residential' && type !== 'commercial' && type !== 'industrial' && type !== 'cityhall') return null;
 
   const w = zone.width || 18;
   const d = zone.depth || 16;
@@ -418,6 +447,34 @@ export function getLotAccessSpec(zone) {
 
   const parkAngleIn = ang + Math.PI * 0.5;  // strictly perpendicular facing into lot (+Y local)
   const parkAngleOut = ang - Math.PI * 0.5; // strictly perpendicular facing out to road (-Y local)
+
+  if (type === 'cityhall') {
+    // Wide official parking apron flanking the grand entrance driveway (10 perpendicular bays)
+    const localSlots = [
+      { x: -20.5, y: -hd + 3.4 },
+      { x: -16.5, y: -hd + 3.4 },
+      { x: -12.5, y: -hd + 3.4 },
+      { x: -8.5, y: -hd + 3.4 },
+      { x: 8.5, y: -hd + 3.4 },
+      { x: 12.5, y: -hd + 3.4 },
+      { x: 16.5, y: -hd + 3.4 },
+      { x: 20.5, y: -hd + 3.4 },
+      { x: -16.5, y: -hd + 9.4 },
+      { x: 16.5, y: -hd + 9.4 },
+    ];
+    return {
+      zone,
+      type: 'commercial', // vehicles park, dwell, and smoothly drive back out onto the road
+      allowHeavy: false,
+      disappearOnEnter: false,
+      capacity: localSlots.length,
+      parkAngleIn,
+      parkAngleOut,
+      entryPt: toWorld(-4.0, -hd + 0.8),
+      exitPt: toWorld(4.0, -hd + 0.8),
+      parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),
+    };
+  }
 
   if (type === 'residential') {
     const localSlots =
@@ -676,12 +733,23 @@ export const FREE_NATURE_TYPES = {
   lamp: { id: 'lamp', name: 'Lampu Taman', radius: 1.8, appeal: 3 },
 };
 
+export const LANDMARK_TYPES = {
+  tugu_jogja: { id: 'tugu_jogja', name: 'Tugu Jogja', sizeLabel: 'Kecil', radius: 7.5, appeal: 16, roundaboutOk: true },
+  jam_gadang: { id: 'jam_gadang', name: 'Jam Gadang', sizeLabel: 'Kecil', radius: 9.0, appeal: 18, roundaboutOk: true },
+  tugu_pahlawan: { id: 'tugu_pahlawan', name: 'Tugu Pahlawan', sizeLabel: 'Sedang', radius: 10.5, appeal: 20, roundaboutOk: true },
+  pancoran: { id: 'pancoran', name: 'Patung Dirgantara (Pancoran)', sizeLabel: 'Sedang', radius: 11.5, appeal: 22, roundaboutOk: true },
+  bundaran_hi: { id: 'bundaran_hi', name: 'Patung Selamat Datang (HI)', sizeLabel: 'Sedang', radius: 13.0, appeal: 26, roundaboutOk: true },
+  gwk: { id: 'gwk', name: 'Patung Garuda (GWK)', sizeLabel: 'Besar', radius: 16.5, appeal: 30, roundaboutOk: true },
+  monas: { id: 'monas', name: 'Monumen Nasional (Monas)', sizeLabel: 'Besar', radius: 19.5, appeal: 36, roundaboutOk: true },
+};
+
 export class ZoneManager {
   constructor() {
     this.zones = new Map(); // zoneId -> Zone
     this.busStops = new Map(); // stopId -> Sudirman Roadside Bus Stop
     this.streetProps = new Map(); // propId -> Indonesian Street Facility (ojol | pakogah | tollgate | polantas)
     this.freeProps = []; // Free-placed RTH nature decorations (trees, flowers, bushes, rocks, benches, lamps)
+    this.landmarks = []; // Iconic Indonesian landmarks (free-placed OR snapped cleanly inside roundabout islands!)
     this.citizens = []; // Active animated 2D pedestrians spawned from Residential buildings & Pedestrian walkways
     this._nextId = 1;
     this.version = 1;
@@ -719,11 +787,111 @@ export class ZoneManager {
     this.busStops.clear();
     this.streetProps.clear();
     this.freeProps = [];
+    this.landmarks = [];
     this.citizens = [];
     this.segActivity.clear();
     this.recentPops = [];
     this.version++;
     this._recomputeStats();
+  }
+
+  computeLandmarkPlacement(kind, wx, wy, roadGraph = null, terrain = null) {
+    const spec = LANDMARK_TYPES[kind];
+    if (!spec) return { ok: false, reason: 'Landmark tidak dikenal' };
+    // Priority 1: Magnetic snap dead-center into any nearby Roundabout island!
+    if (roadGraph && Array.isArray(roadGraph.roundabouts) && roadGraph.roundabouts.length > 0) {
+      let bestRb = null;
+      let bestD = Infinity;
+      for (const rb of roadGraph.roundabouts) {
+        const d = dist(wx, wy, rb.cx, rb.cy);
+        const snapThresh = Math.max(16, (rb.radius || 18) + 12);
+        if (d <= snapThresh && d < bestD) {
+          bestD = d;
+          bestRb = rb;
+        }
+      }
+      if (bestRb) {
+        const innerR = Math.max(5.2, (bestRb.innerRadius || bestRb.radius * 0.62 || 10) - 0.8);
+        const fitR = Math.max(4.8, Math.min(spec.radius, innerR));
+        return {
+          ok: true,
+          kind,
+          x: Number(bestRb.cx.toFixed(2)),
+          y: Number(bestRb.cy.toFixed(2)),
+          radius: Number(fitR.toFixed(2)),
+          roundaboutId: bestRb.id,
+          inRoundabout: true,
+          spec,
+        };
+      }
+    }
+    if (terrain && !isPointInBoundary(wx, wy, terrain)) {
+      return { ok: false, reason: 'Harus berada di dalam batas wilayah peta' };
+    }
+    if (terrain && isPointInWater(wx, wy, terrain)) {
+      return { ok: false, reason: 'Tidak dapat dibangun di atas perairan' };
+    }
+    for (let i = 0; i < this.landmarks.length; i++) {
+      const lm = this.landmarks[i];
+      if (!lm.roundaboutId && dist(wx, wy, lm.x, lm.y) < (lm.radius + spec.radius) * 0.72) {
+        return { ok: false, reason: 'Terlalu dekat dengan landmark lain' };
+      }
+    }
+    return {
+      ok: true,
+      kind,
+      x: Number(wx.toFixed(2)),
+      y: Number(wy.toFixed(2)),
+      radius: spec.radius,
+      roundaboutId: null,
+      inRoundabout: false,
+      spec,
+    };
+  }
+
+  addLandmark(kind, wx, wy, roadGraph = null, terrain = null) {
+    const snap = this.computeLandmarkPlacement(kind, wx, wy, roadGraph, terrain);
+    if (!snap.ok) return snap;
+    // If placing inside a roundabout that already has a landmark, replace the old centerpiece cleanly
+    if (snap.roundaboutId) {
+      this.landmarks = this.landmarks.filter((lm) => lm.roundaboutId !== snap.roundaboutId);
+    }
+    const landmark = {
+      id: this._id('lmk'),
+      kind: snap.kind,
+      x: snap.x,
+      y: snap.y,
+      radius: snap.radius,
+      roundaboutId: snap.roundaboutId || null,
+      inRoundabout: Boolean(snap.inRoundabout),
+      angle: 0,
+    };
+    this.landmarks.push(landmark);
+    this.recentPops.push({ x: landmark.x, y: landmark.y, t: 0, color: '#f59e0b' });
+    this.version++;
+    this._recomputeStats();
+    return { ok: true, landmark, inRoundabout: landmark.inRoundabout };
+  }
+
+  removeLandmarkAt(wx, wy, maxRadius = 14) {
+    let bestIdx = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < this.landmarks.length; i++) {
+      const lm = this.landmarks[i];
+      const d = dist(wx, wy, lm.x, lm.y);
+      const hitR = Math.max(maxRadius, (lm.radius || 8) * 0.95);
+      if (d <= hitR && d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      const [removed] = this.landmarks.splice(bestIdx, 1);
+      this.version++;
+      this._recomputeStats();
+      return removed;
+    }
+    return null;
   }
 
   addFreeProp(kind, wx, wy, terrain = null) {
@@ -2946,6 +3114,7 @@ export class ZoneManager {
       busStops: Array.from(this.busStops.values()).map((bs) => ({ ...bs })),
       streetProps: Array.from(this.streetProps.values()).map((sp) => ({ ...sp, gateTimers: undefined })),
       freeProps: Array.isArray(this.freeProps) ? this.freeProps.map((fp) => ({ ...fp })) : [],
+      landmarks: Array.isArray(this.landmarks) ? this.landmarks.map((lm) => ({ ...lm })) : [],
       zones: Array.from(this.zones.values()).map((z) => ({
         id: z.id,
         kind: z.kind || (z.type === 'park' ? 'park' : 'zone'),
@@ -2995,6 +3164,7 @@ export class ZoneManager {
     this.busStops.clear();
     this.streetProps.clear();
     this.freeProps = [];
+    this.landmarks = [];
     this.citizens = [];
     this.recentPops = [];
     if (!data) {
@@ -3002,11 +3172,14 @@ export class ZoneManager {
       return;
     }
 
-    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, freeProps, and legacy zones)
+    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, freeProps, landmarks, and legacy zones)
     if (data.format === 'poly_zones_v2' && Array.isArray(data.zones)) {
       this._nextId = Math.max(this._nextId, data.nextId || 1);
       if (Array.isArray(data.freeProps)) {
         this.freeProps = data.freeProps.filter((fp) => fp && fp.kind && typeof fp.x === 'number').map((fp) => ({ ...fp }));
+      }
+      if (Array.isArray(data.landmarks)) {
+        this.landmarks = data.landmarks.filter((lm) => lm && lm.kind && typeof lm.x === 'number').map((lm) => ({ ...lm }));
       }
       if (Array.isArray(data.busStops)) {
         for (const bs of data.busStops) {

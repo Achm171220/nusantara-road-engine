@@ -11,7 +11,7 @@ import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundar
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent, splitQuad, quadLength } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad, buildInterchangePreset } from './slipRoads.js';
-import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, FREE_NATURE_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
+import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, FREE_NATURE_TYPES, LANDMARK_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
 
 // ==================== App State ====================
 const canvas = document.getElementById('game-canvas');
@@ -30,9 +30,10 @@ let dpr = Math.min(window.devicePixelRatio || 1, 2);
 const uiState = {
   tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'zone' | 'service' | 'upgrade' | 'delete' | 'pan'
   roadSubTool: 'straight', // 'straight' | 'curve' | 'slip'
-  zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'nature' | 'erase'
+  zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'nature' | 'landmark' | 'erase'
   natureBrush: 'tree_shade', // 'tree_shade' | 'tree_pine' | 'tree_palm' | 'flower' | 'bush' | 'rock' | 'bench' | 'lamp'
-  serviceBrush: 'hospital', // 'hospital' | 'police' | 'fire' | 'school' | 'worship' | 'sports_small' | 'sports_large' | 'pln' | 'pdam' | 'erase'
+  landmarkBrush: 'tugu_jogja', // 'tugu_jogja' | 'jam_gadang' | 'tugu_pahlawan' | 'pancoran' | 'bundaran_hi' | 'gwk' | 'monas'
+  serviceBrush: 'hospital', // 'hospital' | 'police' | 'fire' | 'school' | 'worship' | 'sports_small' | 'sports_large' | 'pln' | 'pdam' | 'cityhall' | 'erase'
   zoneShape: 'rect', // 'rect' | 'polygon'
   zoneDensity: 'low', // 'low' (Kecil default) | 'medium' | 'high'
   zoneDragStart: null,
@@ -470,6 +471,10 @@ function updateBuildHint() {
         const nSpec = FREE_NATURE_TYPES[uiState.natureBrush] || FREE_NATURE_TYPES.tree_shade;
         return `RTH · ${nSpec.name}: Klik bebas di mana saja dalam peta untuk menambah ruang terbuka hijau`;
       }
+      if (uiState.zoneBrush === 'landmark') {
+        const lmSpec = LANDMARK_TYPES[uiState.landmarkBrush] || LANDMARK_TYPES.tugu_jogja;
+        return `Landmark · ${lmSpec.name} (${lmSpec.sizeLabel}): Klik tengah bundaran (snap otomatis) atau lahan darat bebas`;
+      }
       if (uiState.zoneBrush === 'busstop') return 'Halte Bus Sudirman (TransJabodetabek): Klik tepi jalan untuk pasang Halte & marka merah BUS STOP';
       if (uiState.zoneBrush === 'ojol') return 'Pangkalan Ojol: Klik tepi jalan untuk pasang Shelter & zona drop-off Ojek Online';
       if (uiState.zoneBrush === 'pakogah') return 'Pak Ogah: Klik pertigaan/perempatan tanpa lampu lalin untuk menugaskan pengatur simpang';
@@ -800,6 +805,7 @@ const SERVICE_MAINT_COST = {
   hospital: 950000,
   pln: 900000,
   pdam: 850000,
+  cityhall: 950000,
 };
 
 function computeCityEconomy() {
@@ -1682,6 +1688,7 @@ function initGameUI() {
   if (el.zoneBrushStrip) {
     const sepLevel = document.getElementById('zone-sep-level');
     const sepNature = document.getElementById('zone-sep-nature');
+    const sepLandmark = document.getElementById('zone-sep-landmark');
     const sepShape = document.getElementById('zone-sep-shape');
     const syncZoneBrushSubchips = () => {
       const isBuilding =
@@ -1690,10 +1697,13 @@ function initGameUI() {
         uiState.zoneBrush === 'industrial' ||
         uiState.zoneBrush === 'park';
       const isNature = uiState.zoneBrush === 'nature';
+      const isLandmark = uiState.zoneBrush === 'landmark';
       if (sepLevel) sepLevel.classList.toggle('hidden', !isBuilding);
       el.zoneBrushStrip.querySelectorAll('.zone-density-chip').forEach((b) => b.classList.toggle('hidden', !isBuilding));
       if (sepNature) sepNature.classList.toggle('hidden', !isNature);
       el.zoneBrushStrip.querySelectorAll('.nature-kind-chip').forEach((b) => b.classList.toggle('hidden', !isNature));
+      if (sepLandmark) sepLandmark.classList.toggle('hidden', !isLandmark);
+      el.zoneBrushStrip.querySelectorAll('.landmark-kind-chip').forEach((b) => b.classList.toggle('hidden', !isLandmark));
       if (sepShape) sepShape.classList.add('hidden');
       el.zoneBrushStrip.querySelectorAll('.zone-shape-chip').forEach((b) => b.classList.add('hidden'));
     };
@@ -1711,6 +1721,13 @@ function initGameUI() {
       btn.addEventListener('click', () => {
         uiState.natureBrush = btn.dataset.nature || 'tree_shade';
         el.zoneBrushStrip.querySelectorAll('.nature-kind-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        updateBuildHint();
+      });
+    });
+    el.zoneBrushStrip.querySelectorAll('.landmark-kind-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.landmarkBrush = btn.dataset.landmark || 'tugu_jogja';
+        el.zoneBrushStrip.querySelectorAll('.landmark-kind-chip').forEach((b) => b.classList.toggle('active', b === btn));
         updateBuildHint();
       });
     });
@@ -3005,11 +3022,39 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         showToast(`${lbl} dihapus`, 1300);
         return;
       }
+      const preLmSnap = captureCitySnapshot();
+      const hitLm = zoneManager.removeLandmarkAt(wx, wy, Math.max(12, 16 / camera.zoom));
+      if (hitLm) {
+        globalUndoStack.push(preLmSnap);
+        if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+        globalRedoStack.length = 0;
+        updateHistoryButtons();
+        const lmSpec = LANDMARK_TYPES[hitLm.kind];
+        showToast(`${lmSpec ? lmSpec.name : 'Landmark'} dihapus`, 1300);
+        return;
+      }
       const hitNat = zoneManager.removeFreePropAt(wx, wy, Math.max(10, 14 / camera.zoom));
       if (hitNat) {
         pushGlobalUndo();
         const nSpec = FREE_NATURE_TYPES[hitNat.kind];
         showToast(`${nSpec ? nSpec.name : 'Dekorasi RTH'} dihapus`, 1100);
+      }
+      return;
+    }
+
+    if (uiState.zoneBrush === 'landmark') {
+      const preSnap = captureCitySnapshot();
+      const res = zoneManager.addLandmark(uiState.landmarkBrush, wx, wy, roadGraph, currentTerrain);
+      if (res.ok) {
+        globalUndoStack.push(preSnap);
+        if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+        globalRedoStack.length = 0;
+        updateHistoryButtons();
+        const lmSpec = LANDMARK_TYPES[res.landmark.kind];
+        const locTxt = res.inRoundabout ? 'di Pusat Bundaran' : 'di lahan kota';
+        showToast(`${lmSpec ? lmSpec.name : 'Landmark'} terpasang ${locTxt}!`, 1900);
+      } else if (res.reason) {
+        showToast(`⚠ ${res.reason}`, 1800);
       }
       return;
     }
@@ -3204,6 +3249,17 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       pushGlobalUndo();
       zoneManager.deleteBusStop(hitBs.id);
       showToast('Halte Bus dihapus', 1300);
+      return;
+    }
+    const preLmSnap = captureCitySnapshot();
+    const hitLm = zoneManager.removeLandmarkAt(wx, wy, Math.max(10, 14 / camera.zoom));
+    if (hitLm) {
+      globalUndoStack.push(preLmSnap);
+      if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+      globalRedoStack.length = 0;
+      updateHistoryButtons();
+      const lmSpec = LANDMARK_TYPES[hitLm.kind];
+      showToast(`${lmSpec ? lmSpec.name : 'Landmark'} dihapus`, 1300);
       return;
     }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(10, 14 / camera.zoom));
