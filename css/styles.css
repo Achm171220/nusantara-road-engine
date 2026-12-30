@@ -3442,6 +3442,24 @@ select:focus {
   }
 }
 
+/* ==================== 60 FPS Compositor Optimization ==================== */
+#hud-root {
+  contain: layout style;
+}
+
+.top-status-bar,
+.map-control-rail,
+.contextual-panel,
+.bottom-nav,
+.build-hint,
+.props-panel,
+.more-menu-pop,
+.ctx-settings-pop {
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+
+
 
 
 

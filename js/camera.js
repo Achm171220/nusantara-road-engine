@@ -63,20 +63,27 @@ export class Camera {
     }
   }
 
-  // Smooth zoom anchored at screen coordinate (sx, sy)
-  zoomAt(screenX, screenY, factor) {
-    const oldZoom = this.targetZoom;
+  // Smooth zoom anchored at screen coordinate (sx, sy); pass instant=true for 1:1 touch pinch-zoom
+  zoomAt(screenX, screenY, factor, instant = false) {
+    const oldZoom = instant ? this.zoom : this.targetZoom;
     const newZoom = clamp(oldZoom * factor, this.minZoom, this.maxZoom);
     if (Math.abs(newZoom - oldZoom) < 1e-6) return;
 
-    // World point under cursor using target transform so rapid wheel events feel exact
-    const wx = (screenX - this.viewWidth * 0.5) / oldZoom + this.targetX;
-    const wy = (screenY - this.viewHeight * 0.5) / oldZoom + this.targetY;
+    const baseX = instant ? this.x : this.targetX;
+    const baseY = instant ? this.y : this.targetY;
+    const wx = (screenX - this.viewWidth * 0.5) / oldZoom + baseX;
+    const wy = (screenY - this.viewHeight * 0.5) / oldZoom + baseY;
 
     this.targetZoom = newZoom;
     this.targetX = wx - (screenX - this.viewWidth * 0.5) / newZoom;
     this.targetY = wy - (screenY - this.viewHeight * 0.5) / newZoom;
     this._clampTarget();
+
+    if (instant) {
+      this.zoom = this.targetZoom;
+      this.x = this.targetX;
+      this.y = this.targetY;
+    }
   }
 
   panByScreen(dx, dy) {
@@ -106,7 +113,7 @@ export class Camera {
   }
 
   update(dt) {
-    const smooth = 1 - Math.exp(-14 * dt);
+    const smooth = 1 - Math.exp(-24 * dt);
     this.zoom += (this.targetZoom - this.zoom) * smooth;
     this.x += (this.targetX - this.x) * smooth;
     this.y += (this.targetY - this.y) * smooth;

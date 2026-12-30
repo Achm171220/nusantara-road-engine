@@ -111,6 +111,32 @@ export class GameRenderer {
 
   invalidateTerrain() {
     this.terrainCache = null;
+    this._treeLayerCache = null;
+    this._treeLayerKey = null;
+    this._boundaryPath2D = null;
+    this._boundaryPathHash = null;
+  }
+
+  _getBoundaryPath2D(terrain) {
+    if (!terrain || !Array.isArray(terrain.boundaryPolygons) || terrain.boundaryPolygons.length === 0) {
+      return null;
+    }
+    const hash = terrain.boundaryHash || `${terrain.regionName}_${terrain.size}`;
+    if (this._boundaryPath2D && this._boundaryPathHash === hash) {
+      return this._boundaryPath2D;
+    }
+    const p = new Path2D();
+    for (const poly of terrain.boundaryPolygons) {
+      if (!poly || poly.length < 3) continue;
+      p.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) {
+        p.lineTo(poly[i].x, poly[i].y);
+      }
+      p.closePath();
+    }
+    this._boundaryPath2D = p;
+    this._boundaryPathHash = hash;
+    return p;
   }
 
   _traceBoundaryPolygons(ctx, boundaryPolygons) {
@@ -626,6 +652,8 @@ export class GameRenderer {
 
     const ctx = this.ctx;
     this._timeOfDay = uiState.timeOfDay || 'day';
+    this._activeCamera = camera;
+    this._activeBounds = camera.getVisibleBounds();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Seamless cartographic outside-region backdrop (zero harsh rectangular canvas frame!)
@@ -636,6 +664,7 @@ export class GameRenderer {
     camera.applyTransform(ctx, dpr);
 
     // LAYER 2-4: Cached Terrain Base (grass) -> Heightfield Hills & Hillshade -> Rivers & Riverbanks
+    const boundaryPath = terrain ? this._getBoundaryPath2D(terrain) : null;
     if (terrain) {
       this._ensureTerrainCache(terrain);
       this._syncRoadTerrainInteractions(terrain, roadGraph, zoneManager);
@@ -648,6 +677,17 @@ export class GameRenderer {
           terrain.size
         );
       }
+    }
+
+    // SINGLE cached Path2D clip for all in-region layers (replaces 6× per-frame polygon clips!)
+    const hasRegionClip = Boolean(boundaryPath);
+    this._regionClipped = hasRegionClip;
+    if (hasRegionClip) {
+      ctx.save();
+      ctx.clip(boundaryPath);
+    }
+
+    if (terrain) {
       // Subtle animated river flow ripples & highlights
       this._drawWaterAnimations(ctx, terrain, camera, sim ? sim.time : 0);
     }
@@ -657,7 +697,7 @@ export class GameRenderer {
       this._drawRailways(ctx, terrain, camera);
     }
 
-    // LAYER 6: Tree Ground Shadows -> Y-Sorted Layered Tree Canopies
+    // LAYER 6: Tree Ground Shadows -> Y-Sorted Layered Tree Canopies (cached offscreen layer!)
     if (terrain) {
       this._drawTrees(ctx, terrain, camera);
     }
@@ -672,16 +712,6 @@ export class GameRenderer {
       if (uiState.showGrid && isRoadBuildTool && camera.zoom >= 0.25) {
         this._drawAlignmentGrid(ctx, terrain, camera, true);
       }
-    }
-
-    // Clip all playable roads, markings, vehicles, bridges & buildings strictly to the exact jagged region boundary!
-    const hasRegionClip = Boolean(
-      terrain && Array.isArray(terrain.boundaryPolygons) && terrain.boundaryPolygons.length > 0
-    );
-    if (hasRegionClip) {
-      ctx.save();
-      this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
-      ctx.clip();
     }
 
     // LAYER 8: Player Roads, Road Bridges, Buildings & Vehicles
@@ -771,9 +801,27 @@ export class GameRenderer {
     this._drawVehicles(ctx, sim.vehicles, 2, sim.time);
     this._drawTrafficLights(ctx, roadGraph, 2);
 
+    // 7c2. Living 2D sky ambiance: gentle drifting cloud shadows & calm soaring tropical birds (clipped inside single region clip!)
+    if (terrain) {
+      this._drawLivingSkyAmbiance(ctx, terrain, camera, sim ? sim.time : 0);
+      if (hasRegionClip) {
+        const invZ = camera && camera.zoom ? 1 / camera.zoom : 1;
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(28, 44, 34, 0.06)';
+        ctx.lineWidth = Math.min(26, 12 * invZ);
+        ctx.stroke(boundaryPath);
+        ctx.strokeStyle = 'rgba(28, 44, 34, 0.09)';
+        ctx.lineWidth = Math.min(10, 4.5 * invZ);
+        ctx.stroke(boundaryPath);
+        ctx.restore();
+      }
+    }
+
     if (hasRegionClip) {
       ctx.restore();
     }
+    this._regionClipped = false;
     if (terrain) {
       this._drawRegionBorder(ctx, terrain, camera);
     }
@@ -787,9 +835,7 @@ export class GameRenderer {
     // 7c. Animated "poof!" puff & leaf particles where trees were just cleared by newly built roads
     this._drawPoofEffects(ctx);
 
-    // 7c2. Living 2D sky ambiance: gentle drifting cloud shadows & calm soaring tropical birds
     if (terrain) {
-      this._drawLivingSkyAmbiance(ctx, terrain, camera, sim ? sim.time : 0);
       this._drawRegionLabels(ctx, terrain, camera, uiState);
       this._drawGatewayLabels(ctx, terrain, camera);
     }
@@ -1288,9 +1334,9 @@ export class GameRenderer {
 
     const bounds = camera.getVisibleBounds();
     ctx.save();
-    if (terrain.boundaryPolygons && terrain.boundaryPolygons.length > 0) {
-      this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
-      ctx.clip();
+    if (!this._regionClipped && terrain.boundaryPolygons && terrain.boundaryPolygons.length > 0) {
+      const bp = this._getBoundaryPath2D(terrain);
+      if (bp) ctx.clip(bp);
     }
 
     // 1. Flowing current: 3 layered streaks at different speeds (SimCity4-like river flow)
@@ -1335,8 +1381,57 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  _ensureCloudSprites() {
+    if (this._cloudSprites) return this._cloudSprites;
+    const makeCloudCanvas = (variant, mode) => {
+      // mode: 'dayShadow' | 'duskShadow' | 'dayCloud' | 'duskCloud'
+      const cw = 360;
+      const ch = 220;
+      const can = document.createElement('canvas');
+      can.width = cw;
+      can.height = ch;
+      const c = can.getContext('2d');
+      const cx = cw * 0.5;
+      const cy = ch * 0.5;
+      const isShadow = mode === 'dayShadow' || mode === 'duskShadow';
+      const dusk = mode === 'duskShadow' || mode === 'duskCloud';
+      for (let k = 0; k < 7; k++) {
+        const ox = (k - 3) * 34 + Math.sin(variant * 5 + k * 2.3) * 14;
+        const oy = Math.cos(variant * 3 + k * 1.7) * 20;
+        const rr = 62 - Math.abs(k - 3) * 7 + (k % 2) * 8;
+        const gx = cx + ox;
+        const gy = cy + oy;
+        const g = c.createRadialGradient(gx - rr * 0.2, gy - rr * 0.25, rr * 0.1, gx, gy, rr);
+        if (isShadow) {
+          const sh = dusk ? '42, 24, 38' : '22, 44, 34';
+          g.addColorStop(0, `rgba(${sh}, 0.05)`);
+          g.addColorStop(1, `rgba(${sh}, 0)`);
+        } else {
+          const w = dusk ? '255, 218, 200' : '255, 255, 255';
+          const s = dusk ? '210, 170, 170' : '214, 226, 238';
+          g.addColorStop(0, `rgba(${w}, 0.11)`);
+          g.addColorStop(0.55, `rgba(${w}, 0.05)`);
+          g.addColorStop(0.85, `rgba(${s}, 0.015)`);
+          g.addColorStop(1, `rgba(${s}, 0)`);
+        }
+        c.fillStyle = g;
+        c.beginPath();
+        c.arc(gx, gy, rr, 0, Math.PI * 2);
+        c.fill();
+      }
+      return can;
+    };
+    this._cloudSprites = {
+      dayShadow: [0, 1, 2].map((v) => makeCloudCanvas(v, 'dayShadow')),
+      duskShadow: [0, 1, 2].map((v) => makeCloudCanvas(v, 'duskShadow')),
+      dayCloud: [0, 1, 2].map((v) => makeCloudCanvas(v, 'dayCloud')),
+      duskCloud: [0, 1, 2].map((v) => makeCloudCanvas(v, 'duskCloud')),
+    };
+    return this._cloudSprites;
+  }
+
   /**
-   * Living 2D Sky Ambiance: Subtle drifting cloud shadows & calm soaring tropical birds (zero parallax distortion).
+   * Living 2D Sky Ambiance: Pre-rendered volumetric clouds & calm soaring tropical birds (zero per-frame gradient allocations!).
    */
   _drawLivingSkyAmbiance(ctx, terrain, camera, simTime) {
     if (!terrain || this._timeOfDay === 'night') return;
@@ -1344,16 +1439,20 @@ export class GameRenderer {
     const span = half * 2.4;
 
     ctx.save();
-    if (terrain.boundaryPolygons && terrain.boundaryPolygons.length > 0) {
-      this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
-      ctx.clip();
+    if (!this._regionClipped && terrain.boundaryPolygons && terrain.boundaryPolygons.length > 0) {
+      const bp = this._getBoundaryPath2D(terrain);
+      if (bp) ctx.clip(bp);
     }
 
-    // 1. SimCity4-style volumetric clouds: soft ground shadow + layered white puffs
+    // 1. SimCity4-style volumetric clouds using pre-rendered sprites (replaces 98 createRadialGradient calls/frame!)
     const dusk = this._timeOfDay === 'dusk';
-    const bnds = camera.getVisibleBounds();
+    const sprites = this._ensureCloudSprites();
+    const shArr = dusk ? sprites.duskShadow : sprites.dayShadow;
+    const clArr = dusk ? sprites.duskCloud : sprites.dayCloud;
+    const bnds = this._activeBounds || camera.getVisibleBounds();
     const NC = 7;
     for (let pass = 0; pass < 2; pass++) {
+      const arr = pass === 0 ? shArr : clArr;
       for (let i = 0; i < NC; i++) {
         const cx = (((simTime * (6 + (i % 4) * 2.1) + i * 560) % span) - half * 1.2);
         const cy = -half * 0.8 + i * (half * 0.28) + Math.sin(simTime * 0.09 + i * 1.7) * 36;
@@ -1361,31 +1460,10 @@ export class GameRenderer {
         const off = pass === 0 ? 46 : 0; // ground shadow offset SE
         const px = cx + off;
         const py = cy + off * 0.8;
-        if (px < bnds.minX - 320 * sc || px > bnds.maxX + 320 * sc || py < bnds.minY - 200 * sc || py > bnds.maxY + 200 * sc) continue;
-        for (let k = 0; k < 7; k++) {
-          const ox = (k - 3) * 34 * sc + Math.sin(i * 5 + k * 2.3) * 14 * sc;
-          const oy = Math.cos(i * 3 + k * 1.7) * 20 * sc;
-          const rr = (62 - Math.abs(k - 3) * 7 + (k % 2) * 8) * sc;
-          const gx = px + ox;
-          const gy = py + oy;
-          const g = ctx.createRadialGradient(gx - rr * 0.2, gy - rr * 0.25, rr * 0.1, gx, gy, rr);
-          if (pass === 0) {
-            const sh = dusk ? '42, 24, 38' : '22, 44, 34';
-            g.addColorStop(0, `rgba(${sh}, 0.05)`);
-            g.addColorStop(1, `rgba(${sh}, 0)`);
-          } else {
-            const w = dusk ? '255, 218, 200' : '255, 255, 255';
-            const s = dusk ? '210, 170, 170' : '214, 226, 238';
-            g.addColorStop(0, `rgba(${w}, 0.11)`);
-            g.addColorStop(0.55, `rgba(${w}, 0.05)`);
-            g.addColorStop(0.85, `rgba(${s}, 0.015)`);
-            g.addColorStop(1, `rgba(${s}, 0)`);
-          }
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(gx, gy, rr, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        const drawW = 360 * sc;
+        const drawH = 220 * sc;
+        if (px < bnds.minX - drawW * 0.5 || px > bnds.maxX + drawW * 0.5 || py < bnds.minY - drawH * 0.5 || py > bnds.maxY + drawH * 0.5) continue;
+        ctx.drawImage(arr[i % arr.length], px - drawW * 0.5, py - drawH * 0.5, drawW, drawH);
       }
     }
 
@@ -3827,9 +3905,9 @@ export class GameRenderer {
     const sc = Math.min(1.45, Math.max(1.0, 0.42 / Math.max(0.25, zoom)));
 
     ctx.save();
-    if (terrain.boundaryPolygons && terrain.boundaryPolygons.length > 0) {
-      this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
-      ctx.clip();
+    if (!this._regionClipped && terrain.boundaryPolygons && terrain.boundaryPolygons.length > 0) {
+      const bp = this._getBoundaryPath2D(terrain);
+      if (bp) ctx.clip(bp);
     }
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'round';
@@ -5094,24 +5172,104 @@ export class GameRenderer {
     return sprites;
   }
 
+  _ensureTreeLayerCache(terrain) {
+    const tHash = terrain.boundaryHash || `${terrain.regionName}_${terrain.size}`;
+    const key = `${tHash}|${this._interactionKey || ''}|${this.clearedTreeSet.size}`;
+    if (this._treeLayerCache && this._treeLayerKey === key) return this._treeLayerCache;
+
+    if (!terrain._sortedTreeIndices || terrain._sortedTreeIndices.length !== terrain.trees.length) {
+      const idxs = new Int32Array(terrain.trees.length);
+      for (let i = 0; i < terrain.trees.length; i++) idxs[i] = i;
+      idxs.sort((a, b) => terrain.trees[a].y - terrain.trees[b].y);
+      terrain._sortedTreeIndices = idxs;
+    }
+
+    const res = 2048;
+    const off = this._treeLayerCache || document.createElement('canvas');
+    if (off.width !== res || off.height !== res) {
+      off.width = res;
+      off.height = res;
+    }
+    const c = off.getContext('2d');
+    c.clearRect(0, 0, res, res);
+
+    const scale = res / terrain.size;
+    const sprites = this._ensureTreeSprites();
+    const idxs = terrain._sortedTreeIndices;
+    const cleared = this.clearedTreeSet;
+
+    c.save();
+    c.scale(scale, scale);
+    c.translate(terrain.half, terrain.half);
+
+    // Pass 1: Ground shadows (baked once into offscreen cache!)
+    c.fillStyle = 'rgba(30, 44, 28, 0.20)';
+    for (let k = 0; k < idxs.length; k++) {
+      const idx = idxs[k];
+      if (cleared.has(idx)) continue;
+      const t = terrain.trees[idx];
+      const r = t.radius;
+      c.beginPath();
+      c.ellipse(t.x + r * 0.42, t.y + r * 0.48, r * 0.92, r * 0.62, 0.52, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Pass 2: Layered multi-tone tree canopies (Y-sorted)
+    for (let k = 0; k < idxs.length; k++) {
+      const idx = idxs[k];
+      if (cleared.has(idx)) continue;
+      const t = terrain.trees[idx];
+      const set = sprites[t.kind] || sprites.trembesi;
+      const spr = set[(t.variant != null ? t.variant : idx) % set.length];
+      const sz = t.radius * 1.34;
+      c.drawImage(spr, t.x - sz, t.y - sz, sz * 2, sz * 2);
+    }
+
+    c.restore();
+    this._treeLayerCache = off;
+    this._treeLayerKey = key;
+    return off;
+  }
+
   _drawTrees(ctx, terrain, camera) {
     if (!terrain || !terrain.trees || terrain.trees.length === 0) return;
-    const bounds = camera.getVisibleBounds();
+
+    // Fast path (zoom < 1.15): draw ALL native trees in ONE single cached drawImage()!
+    if (!camera || camera.zoom < 1.15) {
+      const cache = this._ensureTreeLayerCache(terrain);
+      if (cache) {
+        ctx.drawImage(cache, -terrain.half, -terrain.half, terrain.size, terrain.size);
+        return;
+      }
+    }
+
+    // High-zoom crisp path (>= 1.15): only a few dozen trees are on screen, already pre-sorted by Y!
+    if (!terrain._sortedTreeIndices || terrain._sortedTreeIndices.length !== terrain.trees.length) {
+      const idxs = new Int32Array(terrain.trees.length);
+      for (let i = 0; i < terrain.trees.length; i++) idxs[i] = i;
+      idxs.sort((a, b) => terrain.trees[a].y - terrain.trees[b].y);
+      terrain._sortedTreeIndices = idxs;
+    }
+
+    const bounds = this._activeBounds || camera.getVisibleBounds();
     const pad = 26;
     const sprites = this._ensureTreeSprites();
+    const idxs = terrain._sortedTreeIndices;
+    const cleared = this.clearedTreeSet;
 
-    // Filter visible non-cleared trees and sort strictly by Y (depth sorting: back -> front)
     const vis = [];
-    for (let i = 0; i < terrain.trees.length; i++) {
-      if (this.clearedTreeSet.has(i)) continue;
+    for (let k = 0; k < idxs.length; k++) {
+      const i = idxs[k];
+      if (cleared.has(i)) continue;
       const tt = terrain.trees[i];
-      if (tt.x < bounds.minX - pad || tt.x > bounds.maxX + pad || tt.y < bounds.minY - pad || tt.y > bounds.maxY + pad) continue;
+      if (tt.y < bounds.minY - pad) continue;
+      if (tt.y > bounds.maxY + pad) break; // pre-sorted by Y -> early exit!
+      if (tt.x < bounds.minX - pad || tt.x > bounds.maxX + pad) continue;
       vis.push(i);
     }
     if (vis.length === 0) return;
-    vis.sort((a, b) => terrain.trees[a].y - terrain.trees[b].y);
 
-    // Pass 1: Thin semi-transparent oval ground shadows (consistent top-left light -> cast to bottom-right)
+    // Pass 1: Thin semi-transparent oval ground shadows
     ctx.save();
     ctx.fillStyle = 'rgba(30, 44, 28, 0.20)';
     for (let k = 0; k < vis.length; k++) {
@@ -5123,7 +5281,7 @@ export class GameRenderer {
     }
     ctx.restore();
 
-    // Pass 2: Layered multi-tone tree canopies (Y-sorted)
+    // Pass 2: Layered multi-tone tree canopies
     for (let k = 0; k < vis.length; k++) {
       const idx = vis[k];
       const t = terrain.trees[idx];
@@ -6712,6 +6870,8 @@ export class GameRenderer {
   }
 
   _drawRoadLayer(ctx, roadGraph, elevation, uiState, pedFilter = 'all') {
+    const bnds = this._activeBounds;
+    const segPad = 56;
     const segs = [];
     const slipSegs = [];
     for (const seg of roadGraph.segments.values()) {
@@ -6719,12 +6879,34 @@ export class GameRenderer {
       if (el.renderLayer !== elevation) continue;
       if (pedFilter === 'only' && seg.type !== 'pedestrian') continue;
       if (pedFilter === 'skip' && seg.type === 'pedestrian') continue;
+      if (bnds) {
+        const n0 = roadGraph.nodes.get(seg.n0);
+        const n1 = roadGraph.nodes.get(seg.n1);
+        if (n0 && n1) {
+          const cx = seg.ctrl ? seg.ctrl.x : (n0.x + n1.x) * 0.5;
+          const cy = seg.ctrl ? seg.ctrl.y : (n0.y + n1.y) * 0.5;
+          const sMinX = Math.min(n0.x, n1.x, cx);
+          const sMaxX = Math.max(n0.x, n1.x, cx);
+          const sMinY = Math.min(n0.y, n1.y, cy);
+          const sMaxY = Math.max(n0.y, n1.y, cy);
+          if (sMaxX < bnds.minX - segPad || sMinX > bnds.maxX + segPad || sMaxY < bnds.minY - segPad || sMinY > bnds.maxY + segPad) {
+            continue;
+          }
+        }
+      }
       if (seg.isSlipRoad) slipSegs.push(seg);
       else segs.push(seg);
     }
     const geom = this._getRoadLayerGeom(roadGraph);
-    const junctions = pedFilter === 'only' ? [] : (geom.junctionsByLayer.get(elevation) || []);
-    const bendInfos = pedFilter === 'only' ? [] : (geom.bendsByLayer.get(elevation) || []);
+    const rawJunctions = pedFilter === 'only' ? [] : (geom.junctionsByLayer.get(elevation) || []);
+    const rawBends = pedFilter === 'only' ? [] : (geom.bendsByLayer.get(elevation) || []);
+    const jPad = 64;
+    const junctions = bnds && rawJunctions.length > 0
+      ? rawJunctions.filter((j) => j.node.x >= bnds.minX - jPad && j.node.x <= bnds.maxX + jPad && j.node.y >= bnds.minY - jPad && j.node.y <= bnds.maxY + jPad)
+      : rawJunctions;
+    const bendInfos = bnds && rawBends.length > 0
+      ? rawBends.filter((b) => b.node.x >= bnds.minX - jPad && b.node.x <= bnds.maxX + jPad && b.node.y >= bnds.minY - jPad && b.node.y <= bnds.maxY + jPad)
+      : rawBends;
     const { trimDistByEnd, rbOuterTrimByEnd, bendTrimByEnd } = geom;
 
     if (segs.length === 0 && slipSegs.length === 0 && junctions.length === 0 && bendInfos.length === 0) return;
@@ -6984,23 +7166,26 @@ export class GameRenderer {
       }
     }
 
-    // PASS 3: Cached surface grain (asphalt / paving conblock / rural dirt) & selection highlight
-    for (const seg of segs) {
-      const n0 = roadGraph.nodes.get(seg.n0);
-      const n1 = roadGraph.nodes.get(seg.n1);
-      if (!n0 || !n1) continue;
-      const spec = computeRoadGeometrySpec(seg);
-      traceSegBody(seg, n0, n1);
-      const segPat =
-        elevation >= 0 && seg.type === 'paving'
-          ? this.pavingPattern
-          : elevation >= 0 && seg.type === 'dirt'
-            ? this.dirtPattern
-            : this.asphaltPattern;
-      if (segPat) {
-        ctx.strokeStyle = segPat;
-        ctx.lineWidth = spec.pavedW;
-        ctx.stroke();
+    // PASS 3: Cached surface grain (asphalt / paving conblock / rural dirt) — skip when zoomed far out (<42% where grain is sub-pixel)
+    const activeZoom = this._activeCamera ? this._activeCamera.zoom : 1;
+    if (activeZoom >= 0.42) {
+      for (const seg of segs) {
+        const n0 = roadGraph.nodes.get(seg.n0);
+        const n1 = roadGraph.nodes.get(seg.n1);
+        if (!n0 || !n1) continue;
+        const spec = computeRoadGeometrySpec(seg);
+        traceSegBody(seg, n0, n1);
+        const segPat =
+          elevation >= 0 && seg.type === 'paving'
+            ? this.pavingPattern
+            : elevation >= 0 && seg.type === 'dirt'
+              ? this.dirtPattern
+              : this.asphaltPattern;
+        if (segPat) {
+          ctx.strokeStyle = segPat;
+          ctx.lineWidth = spec.pavedW;
+          ctx.stroke();
+        }
       }
     }
 
@@ -8078,41 +8263,27 @@ export class GameRenderer {
    * Minimalist Region Border (Layer 7): subtle inner bevel glow + crisp thin dashed dark outline.
    */
   _drawRegionBorder(ctx, terrain, camera) {
-    if (!terrain || !Array.isArray(terrain.boundaryPolygons) || terrain.boundaryPolygons.length === 0) return;
+    const bp = this._getBoundaryPath2D(terrain);
+    if (!bp) return;
     const invZ = camera && camera.zoom ? 1 / camera.zoom : 1;
 
-    // 1. Subtle inner bevel/glow along the inside edge of the playable region
+    // Crisp solid continuous soft-red boundary outline using cached Path2D (inner bevel drawn inside single region clip)
     ctx.save();
-    this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
-    ctx.clip();
-    this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(28, 44, 34, 0.06)';
-    ctx.lineWidth = Math.min(26, 12 * invZ);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(28, 44, 34, 0.09)';
-    ctx.lineWidth = Math.min(10, 4.5 * invZ);
-    ctx.stroke();
-    ctx.restore();
-
-    // 2. Crisp solid continuous soft-red boundary outline (no dashes)
-    ctx.save();
-    this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.strokeStyle = TERRAIN_COLORS.boundaryHalo;
     ctx.lineWidth = Math.max(2.6, 3.6 * invZ);
-    ctx.stroke();
+    ctx.stroke(bp);
     ctx.strokeStyle = TERRAIN_COLORS.boundaryStroke;
     ctx.lineWidth = Math.max(1.6, 2.0 * invZ);
     ctx.setLineDash([]);
-    ctx.stroke();
+    ctx.stroke(bp);
     ctx.restore();
   }
 
   _drawAlignmentGrid(ctx, terrain, camera, isBuildTool = false) {
     if (!camera || camera.zoom < 0.25) return; // hide grid completely below 25% zoom
-    const bounds = camera.getVisibleBounds();
+    const bounds = this._activeBounds || camera.getVisibleBounds();
     const half = terrain ? terrain.half : 1200;
     const minX = Math.max(-half, bounds.minX);
     const maxX = Math.min(half, bounds.maxX);
@@ -8125,10 +8296,9 @@ export class GameRenderer {
     const invZ = 1 / camera.zoom;
 
     ctx.save();
-    // Clip grid strictly INSIDE the playable region polygon (never draw a box outside!)
-    if (terrain && Array.isArray(terrain.boundaryPolygons) && terrain.boundaryPolygons.length > 0) {
-      this._traceBoundaryPolygons(ctx, terrain.boundaryPolygons);
-      ctx.clip();
+    if (!this._regionClipped) {
+      const bp = this._getBoundaryPath2D(terrain);
+      if (bp) ctx.clip(bp);
     }
 
     // Minor grid lines (8-10% opacity, shown only when zoomed in or actively building)
@@ -8878,13 +9048,20 @@ export class GameRenderer {
   }
 
   _drawVehicles(ctx, vehicles, elevation, simTime, surfaceRampOnly = false) {
+    if (!vehicles || vehicles.length === 0) return;
     const blinkOn = Math.floor(simTime * 3.5) % 2 === 0;
     const isNight = this._timeOfDay === 'night';
     const isDusk = this._timeOfDay === 'dusk';
     const headlightsOn = isNight || isDusk;
+    const bnds = this._activeBounds;
+    const zoom = this._activeCamera ? this._activeCamera.zoom : 1;
+    const lowDetail = zoom < 0.36;
 
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
+      if (bnds) {
+        if (v.x < bnds.minX - 18 || v.x > bnds.maxX + 18 || v.y < bnds.minY - 18 || v.y > bnds.maxY + 18) continue;
+      }
       let vLayer;
       if (v.lotState) {
         vLayer = 0;
@@ -8916,6 +9093,16 @@ export class GameRenderer {
       ctx.rotate(v.angle);
 
       const isBike = v.type === 'motorcycle' || v.type === 'ojol';
+      if (lowDetail) {
+        // Overview LOD (<36% zoom): fast crisp silhouette + shadow (saves ~85% per-vehicle draw calls!)
+        ctx.fillStyle = 'rgba(20, 30, 24, 0.16)';
+        ctx.fillRect(-length * 0.5 + 0.25, -width * 0.5 + 0.3, length, width);
+        ctx.fillStyle = v.type === 'ojol' ? '#334155' : (v.color === '#262b30' ? '#525b66' : v.color);
+        ctx.fillRect(-length * 0.5, -width * 0.5, length, width);
+        ctx.restore();
+        continue;
+      }
+
       // 2D Headlight beams at Sore (dusk) & Malam (night)
       if (headlightsOn) {
         const beamLen = isBike ? 5.5 : 8.5;

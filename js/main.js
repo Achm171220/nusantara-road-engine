@@ -25,7 +25,7 @@ const renderer = new GameRenderer(canvas);
 let currentTerrain = null;
 let selectedRegion = { ...REGION_PRESETS[0] };
 let isInGame = false;
-let dpr = Math.min(window.devicePixelRatio || 1, 2);
+let dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
 const uiState = {
   tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'zone' | 'service' | 'upgrade' | 'delete' | 'pan'
@@ -3951,7 +3951,7 @@ function initInput() {
         camera.panByScreen(cx - lastPinchCenter.x, cy - lastPinchCenter.y);
       }
       if (lastPinchDist && d > 10) {
-        camera.zoomAt(cx, cy, d / lastPinchDist);
+        camera.zoomAt(cx, cy, d / lastPinchDist, true);
       }
       lastPinchDist = d;
       lastPinchCenter = { x: cx, y: cy };
@@ -4263,7 +4263,7 @@ function initInput() {
 
 // ==================== Resize & Main Loop ====================
 function resize() {
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dpr = Math.min(window.devicePixelRatio || 1, 1.75);
   const w = window.innerWidth;
   const h = window.innerHeight;
   canvas.width = Math.floor(w * dpr);
@@ -4281,6 +4281,7 @@ const FIXED_DT = 1 / 60;
 let fpsFrames = 0;
 let fpsTimer = 0;
 let statsTimer = 0;
+let econHudTick = 0;
 
 function loop(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -4343,9 +4344,15 @@ function loop(now) {
       if (mssVeh) mssVeh.textContent = sim.stats.count;
       const mssCong = document.getElementById('mss-cong');
       if (mssCong) mssCong.textContent = `${sim.stats.congestionPct}%`;
-      computeCityEconomy();
-      updateEconomyHUD();
-      updateRciStatsModal();
+      econHudTick = (econHudTick + 1) % 3;
+      if (econHudTick === 0) {
+        computeCityEconomy();
+        updateEconomyHUD();
+        const rciModal = document.getElementById('rci-stats-modal');
+        if (rciModal && !rciModal.classList.contains('hidden')) {
+          updateRciStatsModal();
+        }
+      }
       const d = zoneManager.stats.demand;
       if (el.rciBarR) el.rciBarR.style.height = `${Math.round(Math.max(12, Math.min(100, (d.R + 1) * 50)))}%`;
       if (el.rciBarC) el.rciBarC.style.height = `${Math.round(Math.max(12, Math.min(100, (d.C + 1) * 50)))}%`;
