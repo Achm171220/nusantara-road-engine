@@ -1959,9 +1959,36 @@ export class TrafficSimulation {
       v.lotDwellTimer -= dt;
       if (v.lotDwellTimer > 0) return;
 
-      const lane = this.laneGraph.lanes.get(v.lotExitLaneId);
+      let lane = this.laneGraph.lanes.get(v.lotExitLaneId);
       const zone = this.zoneManager && v.lotZoneId ? this.zoneManager.zones.get(v.lotZoneId) : null;
-      if (!lane || !zone) {
+      if (!zone) {
+        v.dead = true;
+        this._releaseLotSlot(v);
+        return;
+      }
+      // If saved exit lane was rebuilt/missing or is a dead-end with no continuation, pick a live lane on the same segment
+      const isBadExitLane = (l) =>
+        !l || !l.lut || l.lut.length < 3 ||
+        (l.outgoingConnectors && l.outgoingConnectors.length === 0) ||
+        (this.laneGraph.despawnLanes && this.laneGraph.despawnLanes.has(l.id));
+      if (isBadExitLane(lane) && zone.roadSegId) {
+        let bestAlt = null;
+        for (const cand of this.laneGraph.lanes.values()) {
+          if (cand.isConnector || cand.segId !== zone.roadSegId) continue;
+          if (v.spec.heavy && cand.noHeavyVehicles) continue;
+          if (!isBadExitLane(cand)) {
+            bestAlt = cand;
+            break;
+          }
+          if (!bestAlt && cand.lut && cand.lut.length >= 3) bestAlt = cand;
+        }
+        if (bestAlt) {
+          lane = bestAlt;
+          v.lotExitLaneId = lane.id;
+          v.lotExitS = this._projectPointOntoLUT(lane.lut, v.x, v.y);
+        }
+      }
+      if (!lane || !lane.lut || lane.lut.length < 2) {
         v.dead = true;
         this._releaseLotSlot(v);
         return;
@@ -1973,8 +2000,20 @@ export class TrafficSimulation {
         return;
       }
 
-      const mergeS = Math.min(lane.lut.length - 2.5, Math.max(2, v.lotExitS + 11.5));
-      if (!this._isLaneSafeForMerge(lane, mergeS, v.spec.length + 7.5, laneMap)) {
+      // Clamp mergeS safely ahead of the bay but BEFORE any lane connector trigger so the vehicle continues smoothly on the road
+      const laneLen = lane.lut.length;
+      let maxMergeS = Math.max(1.5, laneLen - 3.5);
+      if (lane.outgoingConnectors && lane.outgoingConnectors.length > 0) {
+        for (let ci = 0; ci < lane.outgoingConnectors.length; ci++) {
+          const c = lane.outgoingConnectors[ci];
+          if (c.fromTriggerS !== undefined && c.fromTriggerS > 4) {
+            maxMergeS = Math.min(maxMergeS, c.fromTriggerS - 2.0);
+          }
+        }
+      }
+      const rawMergeS = Math.max(2, (v.lotExitS || 0) + 9.5);
+      const mergeS = clamp(Math.min(rawMergeS, maxMergeS), 1.0, Math.max(1.0, laneLen - 1.5));
+      if (!this._isLaneSafeForMerge(lane, mergeS, v.spec.length + 6.5, laneMap)) {
         // Wait smoothly for a safe gap on the main road
         v.lotDwellTimer = 0.35;
         return;
@@ -2009,7 +2048,7 @@ export class TrafficSimulation {
     if (v.lotState === 'exiting') {
       const lut = v.lotLut;
       const lane = this.laneGraph.lanes.get(v.lotExitLaneId) || v.lane;
-      if (!lut || lut.length < 0.5 || !lane) {
+      if (!lut || lut.length < 0.5 || !lane || !lane.lut) {
         v.dead = true;
         return;
       }
@@ -2027,15 +2066,28 @@ export class TrafficSimulation {
       }
       if (v.lotS >= lut.length - 0.05) {
         v.alpha = 1;
+        v.dead = false;
         v.lotState = null;
         v.lotLut = null;
         v.lotS = 0;
         v.lotDisappear = false;
         v.lane = lane;
+        v.laneChangeBlend = 0;
+        v.laneChangeProgress = 1;
+        v.emergencyOffset = 0;
+        v.yieldOffset = 0;
+        v.inContraflow = false;
+        v.waitTime = 0;
         v.s = clamp(v.lotExitS, 0.5, Math.max(0.5, lane.lut.length - 0.5));
-        v.nextConnector = this._pickNextConnector(lane, v.s, v);
+        const nextC = this._pickNextConnector(lane, v.s + 0.5, v);
+        // Never assign a connector whose trigger is already behind v.s (prevents instant jump/despawn)
+        if (nextC && (nextC.fromTriggerS === undefined || nextC.fromTriggerS > v.s + 0.25)) {
+          v.nextConnector = nextC;
+        } else {
+          v.nextConnector = null;
+        }
         v.signal = 'none';
-        v.lotCooldown = 10.0;
+        v.lotCooldown = 12.0;
       }
     }
   }

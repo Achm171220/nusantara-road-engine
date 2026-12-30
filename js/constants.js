@@ -329,7 +329,7 @@ export const VEHICLE_TYPES = {
     minGap: 2.6,
     headway: 1.2,
     weight: 42,
-    colors: ['#f4f5f2', '#d64541', '#2c6fb8', '#3c444d', '#e8a838', '#4d8a6c', '#9ea6ad'],
+    colors: ['#f4f5f2', '#d64541', '#2c6fb8', '#56606b', '#e8a838', '#4d8a6c', '#9ea6ad'],
   },
   motorcycle: {
     id: 'motorcycle',
@@ -342,7 +342,7 @@ export const VEHICLE_TYPES = {
     minGap: 1.6,
     headway: 0.85,
     weight: 22,
-    colors: ['#262b30', '#c0392b', '#2b6cb0', '#f1f2f0', '#d97706'],
+    colors: ['#525b66', '#c0392b', '#2b6cb0', '#f1f2f0', '#d97706'],
   },
   ojol: {
     id: 'ojol',

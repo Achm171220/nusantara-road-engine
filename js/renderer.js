@@ -8345,10 +8345,20 @@ export class GameRenderer {
       this._roundRect(ctx, -length * 0.5 + 0.22, -width * 0.5 + 0.3, length, width, isBike ? 0.35 : 0.65);
       ctx.fill();
 
-      // Main body
-      ctx.fillStyle = v.type === 'ojol' ? '#1e293b' : v.color;
+      // Main body (use matte metallic charcoal instead of flat asphalt-black for ojol frame)
+      const isDarkMatte = v.color === '#56606b' || v.color === '#525b66' || v.color === '#3c444d' || v.color === '#262b30';
+      ctx.fillStyle = v.type === 'ojol' ? '#334155' : (v.color === '#262b30' ? '#525b66' : v.color);
       this._roundRect(ctx, -length * 0.5, -width * 0.5, length, width, isBike ? 0.4 : 0.65);
       ctx.fill();
+      if (isDarkMatte && !isBike) {
+        // Subtle matte-metallic roof sheen so dark cars read clearly on dark asphalt
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.16)';
+        this._roundRect(ctx, -length * 0.34, -width * 0.36, length * 0.56, width * 0.72, 0.42);
+        ctx.fill();
+      }
+      ctx.strokeStyle = isDarkMatte ? 'rgba(226, 232, 240, 0.38)' : 'rgba(15, 23, 42, 0.22)';
+      ctx.lineWidth = isBike ? 0.12 : 0.15;
+      ctx.stroke();
 
       // Subtle vehicle details
       if (v.type === 'ojol') {
@@ -8366,9 +8376,13 @@ export class GameRenderer {
         ctx.arc(0.18, 0, width * 0.16, 0, Math.PI * 2);
         ctx.fill();
       } else if (v.type === 'motorcycle') {
-        ctx.fillStyle = '#1c2024';
+        ctx.fillStyle = '#3f4956';
         ctx.beginPath();
         ctx.arc(0, 0, width * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.36)';
+        ctx.beginPath();
+        ctx.arc(0.12, -0.06, width * 0.15, 0, Math.PI * 2);
         ctx.fill();
       } else {
         // Windshield
