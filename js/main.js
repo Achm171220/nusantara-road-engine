@@ -806,6 +806,9 @@ const SERVICE_MAINT_COST = {
   pln: 900000,
   pdam: 850000,
   cityhall: 950000,
+  spbu_pertamina: 400000,
+  spbu_shell: 420000,
+  spbu_vivo: 400000,
 };
 
 function computeCityEconomy() {

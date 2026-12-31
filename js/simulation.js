@@ -1896,7 +1896,14 @@ export class TrafficSimulation {
       if (leftDist < 1.0 || leftDist > 22) continue;
 
       // Natural entry probability per building type
-      const chance = access.type === 'residential' ? 0.28 : access.type === 'commercial' ? 0.36 : 0.42;
+      const chance =
+        access.type === 'spbu'
+          ? 0.46
+          : access.type === 'residential'
+            ? 0.28
+            : access.type === 'commercial'
+              ? 0.36
+              : 0.42;
       if (Math.random() > chance) {
         v.lotCooldown = 3.5;
         return false;
@@ -1906,20 +1913,24 @@ export class TrafficSimulation {
       if (slotIdx < 0) continue;
 
       const parkPt = access.parkSlots[slotIdx];
-      // Strictly perpendicular entry tangent (facing straight into the bay!)
+      // Entry tangent: for 1-way SPBU drive-through, glide smoothly parallel to road; for parking bays, perpendicular!
       const inAng = access.parkAngleIn;
       const inDx = Math.cos(inAng);
       const inDy = Math.sin(inAng);
       const chord = dist(pose.x, pose.y, parkPt.x, parkPt.y);
-      const hIn = Math.max(2.6, Math.min(7.2, chord * 0.48));
-      const hOut = Math.max(2.8, Math.min(7.8, chord * 0.46));
+      const hIn = access.oneWayDriveThrough
+        ? Math.max(4.0, Math.min(9.5, chord * 0.46))
+        : Math.max(2.6, Math.min(7.2, chord * 0.48));
+      const hOut = access.oneWayDriveThrough
+        ? Math.max(4.2, Math.min(9.5, chord * 0.46))
+        : Math.max(2.8, Math.min(7.8, chord * 0.46));
 
       const lut = this._buildBezierLUT(
         { x: pose.x, y: pose.y },
         { x: pose.x + fx * hOut, y: pose.y + fy * hOut },
         { x: parkPt.x - inDx * hIn, y: parkPt.y - inDy * hIn },
         parkPt,
-        18
+        access.oneWayDriveThrough ? 22 : 18
       );
       if (lut.length < 1.5) continue;
 
@@ -1932,9 +1943,17 @@ export class TrafficSimulation {
       v.lotParkAngle = access.parkAngleIn;
       v.lotDisappear = access.disappearOnEnter;
       v.lotDwellTimer =
-        access.type === 'commercial' ? 3.5 + Math.random() * 5.0 : 5.0 + Math.random() * 7.0;
+        access.type === 'spbu'
+          ? 2.8 + Math.random() * 2.6
+          : access.type === 'commercial'
+            ? 3.5 + Math.random() * 5.0
+            : 5.0 + Math.random() * 7.0;
       v.lotExitLaneId = lane.id;
-      v.lotExitS = this._projectPointOntoLUT(lane.lut, parkPt.x, parkPt.y);
+      v.lotExitS = this._projectPointOntoLUT(
+        lane.lut,
+        access.oneWayDriveThrough ? access.exitPt.x : parkPt.x,
+        access.oneWayDriveThrough ? access.exitPt.y : parkPt.y
+      );
       v.signal = 'left';
       v.braking = true;
       v.alpha = 1;
@@ -1972,7 +1991,7 @@ export class TrafficSimulation {
           v.dead = true;
           this._releaseLotSlot(v);
         } else {
-          // Commercial / Industrial: park STRICTLY perpendicular to the road!
+          // Commercial / Industrial / City Hall / SPBU: dwell smoothly at bay or dispenser
           v.lotState = 'dwelling';
           if (v.lotParkAngle !== undefined) v.angle = v.lotParkAngle;
           v.speed = 0;
@@ -2030,7 +2049,7 @@ export class TrafficSimulation {
         return;
       }
 
-      // Clamp mergeS safely ahead of the bay but BEFORE any lane connector trigger so the vehicle continues smoothly on the road
+      // Clamp mergeS safely ahead of the bay/exit gate but BEFORE any lane connector trigger so the vehicle continues smoothly on the road
       const laneLen = lane.lut.length;
       let maxMergeS = Math.max(1.5, laneLen - 3.5);
       if (lane.outgoingConnectors && lane.outgoingConnectors.length > 0) {
@@ -2041,7 +2060,10 @@ export class TrafficSimulation {
           }
         }
       }
-      const rawMergeS = Math.max(2, (v.lotExitS || 0) + 9.5);
+      const exitAnchorS = access.oneWayDriveThrough
+        ? this._projectPointOntoLUT(lane.lut, access.exitPt.x, access.exitPt.y) + 6.5
+        : (v.lotExitS || 0) + 9.5;
+      const rawMergeS = Math.max(2, exitAnchorS);
       const mergeS = clamp(Math.min(rawMergeS, maxMergeS), 1.0, Math.max(1.0, laneLen - 1.5));
       if (!this._isLaneSafeForMerge(lane, mergeS, v.spec.length + 6.5, laneMap)) {
         // Wait smoothly for a safe gap on the main road
@@ -2050,19 +2072,23 @@ export class TrafficSimulation {
       }
 
       const endPose = sampleLUT(lane.lut, mergeS);
-      // Exit straight perpendicular out from the parking bay toward the road, then merge tangentially!
+      // Exit smoothly: for 1-way SPBU drive-through, glide straight forward out the exit gate; for bays, perpendicular out!
       const outAng = access.parkAngleOut;
       const outDx = Math.cos(outAng);
       const outDy = Math.sin(outAng);
       const chord = dist(v.x, v.y, endPose.x, endPose.y);
-      const hStart = Math.max(2.6, Math.min(7.2, chord * 0.48));
-      const hEnd = Math.max(2.8, Math.min(8.2, chord * 0.48));
+      const hStart = access.oneWayDriveThrough
+        ? Math.max(4.0, Math.min(9.5, chord * 0.46))
+        : Math.max(2.6, Math.min(7.2, chord * 0.48));
+      const hEnd = access.oneWayDriveThrough
+        ? Math.max(4.2, Math.min(9.5, chord * 0.46))
+        : Math.max(2.8, Math.min(8.2, chord * 0.48));
       const lut = this._buildBezierLUT(
         { x: v.x, y: v.y },
         { x: v.x + outDx * hStart, y: v.y + outDy * hStart },
         { x: endPose.x - Math.cos(endPose.angle) * hEnd, y: endPose.y - Math.sin(endPose.angle) * hEnd },
         { x: endPose.x, y: endPose.y },
-        18
+        access.oneWayDriveThrough ? 22 : 18
       );
       this._releaseLotSlot(v);
       v.lane = lane;

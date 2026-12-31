@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261231a" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20261231a" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261231b" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20261231b" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261231a" />
+  <link rel="stylesheet" href="css/styles.css?v=20261231b" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -728,6 +728,15 @@
         <button type="button" class="tray-chip icon-chip service-chip" data-service="pdam" data-tip="Instalasi PDAM · Seluruh Peta" title="Instalasi PDAM · Seluruh Peta" aria-label="PDAM">
           <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2c2.8 3.6 5 6.3 5 9a5 5 0 01-10 0c0-2.7 2.2-5.4 5-9z" fill="#0ea5e9" fill-opacity="0.24"/></svg>
         </button>
+        <button type="button" class="tray-chip icon-chip service-chip" data-service="spbu_pertamina" data-tip="SPBU Pertamina · 1 Arah Masuk/Keluar" title="SPBU Pertamina · POM Bensin 1 Arah" aria-label="SPBU Pertamina">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="#dc2626" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8.5" height="12.5" rx="1.4" fill="#dc2626" fill-opacity="0.22"/><rect x="5.8" y="6" width="4.9" height="3.2" rx="0.5" fill="#1d4ed8" fill-opacity="0.35" stroke="#1d4ed8" stroke-width="1.1"/><path d="M12.5 7.5h1.6a1.4 1.4 0 011.4 1.4v4.2a1.2 1.2 0 002.4 0V8.2l-1.7-2.2" stroke="#16a34a" stroke-width="1.5"/><path d="M3 16.5h10.5"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip service-chip" data-service="spbu_shell" data-tip="SPBU Shell · 1 Arah Masuk/Keluar" title="SPBU Shell · POM Bensin 1 Arah" aria-label="SPBU Shell">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="#ca8a04" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8.5" height="12.5" rx="1.4" fill="#facc15" fill-opacity="0.36"/><rect x="5.8" y="6" width="4.9" height="3.2" rx="0.5" fill="#dc2626" fill-opacity="0.35" stroke="#dc2626" stroke-width="1.1"/><path d="M12.5 7.5h1.6a1.4 1.4 0 011.4 1.4v4.2a1.2 1.2 0 002.4 0V8.2l-1.7-2.2" stroke="#dc2626" stroke-width="1.5"/><path d="M3 16.5h10.5"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip service-chip" data-service="spbu_vivo" data-tip="SPBU Vivo · 1 Arah Masuk/Keluar" title="SPBU Vivo · POM Bensin 1 Arah" aria-label="SPBU Vivo">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="#0284c7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8.5" height="12.5" rx="1.4" fill="#0284c7" fill-opacity="0.24"/><rect x="5.8" y="6" width="4.9" height="3.2" rx="0.5" fill="#38bdf8" fill-opacity="0.4" stroke="#0369a1" stroke-width="1.1"/><path d="M12.5 7.5h1.6a1.4 1.4 0 011.4 1.4v4.2a1.2 1.2 0 002.4 0V8.2l-1.7-2.2" stroke="#0369a1" stroke-width="1.5"/><path d="M3 16.5h10.5"/></svg>
+        </button>
         <button type="button" class="tray-chip icon-chip danger-chip service-chip" data-service="erase" data-tip="Bulldozer / Hapus Layanan" title="Hapus bangunan layanan" aria-label="Hapus Layanan">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15.5h11v-3l-2-4H7l-2 4H3v3z" fill="currentColor" fill-opacity="0.15"/><path d="M14 12.5h3l2-3.5 1.5.8L19 15.5h-5"/><path d="M2.5 18.5a2 2 0 110-2h11a2 2 0 110 2h-11z"/></svg>
         </button>
@@ -1179,6 +1188,6 @@
   <!-- Shared Floating Tooltip (never clipped by capsule overflow) -->
   <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
 
-  <script type="module" src="js/main.js?v=20261231a"></script>
+  <script type="module" src="js/main.js?v=20261231b"></script>
 </body>
 </html>

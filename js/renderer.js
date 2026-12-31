@@ -2727,6 +2727,200 @@ export class GameRenderer {
           ctx.arc(fx, fy, 1.0, 0, Math.PI * 2);
           ctx.fill();
         }
+      } else if (zone.type === 'spbu_pertamina' || zone.type === 'spbu_shell' || zone.type === 'spbu_vivo') {
+        // POM BENSIN (SPBU) 3 BRAND INDONESIA: PERTAMINA, SHELL, VIVO — Alur 1 Arah Masuk (+X) -> Isi BBM -> Keluar (-X)
+        const brand =
+          zone.type === 'spbu_pertamina'
+            ? {
+                primary: '#dc2626',
+                secondary: '#1d4ed8',
+                accent: '#16a34a',
+                canopy: '#f8fafc',
+                fascia: '#dc2626',
+                stripe: '#1d4ed8',
+                shopRoof: '#b91c1c',
+                label: 'PERTAMINA',
+              }
+            : zone.type === 'spbu_shell'
+              ? {
+                  primary: '#facc15',
+                  secondary: '#dc2626',
+                  accent: '#fef08a',
+                  canopy: '#fefce8',
+                  fascia: '#facc15',
+                  stripe: '#dc2626',
+                  shopRoof: '#ca8a04',
+                  label: 'SHELL',
+                }
+              : {
+                  primary: '#0284c7',
+                  secondary: '#0369a1',
+                  accent: '#38bdf8',
+                  canopy: '#f0f9ff',
+                  fascia: '#0284c7',
+                  stripe: '#0369a1',
+                  shopRoof: '#0369a1',
+                  label: 'VIVO',
+                };
+
+        // 1. Concrete forecourt & clean 1-way asphalt drive-through apron (-hd faces main road)
+        ctx.fillStyle = '#d4d9dd';
+        ctx.fillRect(-hw + 0.5, -hd + 0.5, w - 1.0, d - 1.0);
+        ctx.fillStyle = '#475058';
+        ctx.fillRect(-hw + 1.2, -hd + 0.8, w - 2.4, 12.8);
+
+        // 2. Crisp 1-way white lane guide arrows (+X Masuk -> -X Keluar) on the forecourt
+        ctx.save();
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+        ctx.lineWidth = 0.48;
+        // Entry arrow at +X gate curving into forecourt
+        for (const [ax, ay] of [[hw - 4.2, -hd + 3.2], [0.2, -hd + 4.9], [0.2, -hd + 9.6], [-hw + 4.8, -hd + 3.2]]) {
+          ctx.beginPath();
+          ctx.moveTo(ax + 1.6, ay);
+          ctx.lineTo(ax - 1.4, ay);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(ax - 1.9, ay);
+          ctx.lineTo(ax - 0.7, ay - 0.75);
+          ctx.lineTo(ax - 0.7, ay + 0.75);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Subtle green MASUK & red KELUAR gate edge markers
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(hw - 6.8, -hd + 0.6, 5.2, 0.65);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(-hw + 1.6, -hd + 0.6, 5.2, 0.65);
+        ctx.restore();
+
+        // 3. Raised concrete fuel dispenser islands (2 islands with 4 brand-colored fuel pumps)
+        for (const iy of [-hd + 7.25]) {
+          for (const ix of [-3.6, 4.0]) {
+            ctx.fillStyle = '#e2e8f0';
+            this._roundRect(ctx, ix - 2.6, iy - 1.05, 5.2, 2.1, 0.85);
+            ctx.fill();
+            ctx.strokeStyle = brand.primary;
+            ctx.lineWidth = 0.35;
+            ctx.stroke();
+            // Twin fuel dispenser pumps on each island
+            for (const dx of [-1.25, 1.25]) {
+              ctx.fillStyle = brand.primary;
+              ctx.fillRect(ix + dx - 0.55, iy - 0.52, 1.1, 1.04);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(ix + dx - 0.32, iy - 0.3, 0.64, 0.6);
+            }
+          }
+        }
+
+        // 4. Translucent architectural SPBU canopy frame (brand fascia front/back + open skylight bays so refueling vehicles stay clearly visible!)
+        const canX = -10.4;
+        const canY = -hd + 2.3;
+        const canW = 20.8;
+        const canH = 9.9;
+        // Soft canopy drop shadow
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+        this._roundRect(ctx, canX + 1.0, canY + 1.1, canW, canH, 0.8);
+        ctx.fill();
+        // Translucent bright canopy glass/roof cover
+        ctx.fillStyle = isLit ? 'rgba(254, 249, 195, 0.28)' : 'rgba(248, 250, 252, 0.32)';
+        this._roundRect(ctx, canX, canY, canW, canH, 0.7);
+        ctx.fill();
+        // Iconic bold brand fascia rim along front & rear of canopy
+        ctx.fillStyle = brand.fascia;
+        ctx.fillRect(canX, canY, canW, 1.25);
+        ctx.fillRect(canX, canY + canH - 1.1, canW, 1.1);
+        ctx.fillStyle = brand.stripe;
+        ctx.fillRect(canX, canY + 1.25, canW, 0.42);
+        if (zone.type === 'spbu_pertamina') {
+          ctx.fillStyle = brand.accent;
+          ctx.fillRect(canX, canY + 1.67, canW * 0.45, 0.34);
+        }
+        // Structural steel canopy support pillars (4 corners)
+        ctx.fillStyle = '#f8fafc';
+        for (const [px, py] of [
+          [canX + 1.0, canY + 1.0],
+          [canX + canW - 1.0, canY + 1.0],
+          [canX + 1.0, canY + canH - 1.0],
+          [canX + canW - 1.0, canY + canH - 1.0],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(px, py, 0.65, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = brand.primary;
+          ctx.lineWidth = 0.25;
+          ctx.stroke();
+        }
+        // Brand emblem on canopy center beam
+        ctx.save();
+        ctx.translate(0, canY + 0.62);
+        if (zone.type === 'spbu_shell') {
+          // Shell yellow-red scallop emblem
+          ctx.fillStyle = '#dc2626';
+          ctx.beginPath();
+          ctx.arc(0, 0, 1.05, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(0, 0, 0.68, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (zone.type === 'spbu_pertamina') {
+          // Pertamina red-blue-green tri-bar emblem
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-1.8, -0.45, 3.6, 0.9);
+          ctx.fillStyle = '#dc2626';
+          ctx.fillRect(-1.5, -0.32, 0.9, 0.64);
+          ctx.fillStyle = '#1d4ed8';
+          ctx.fillRect(-0.45, -0.32, 0.9, 0.64);
+          ctx.fillStyle = '#16a34a';
+          ctx.fillRect(0.6, -0.32, 0.9, 0.64);
+        } else {
+          // Vivo blue-white emblem pill
+          ctx.fillStyle = '#ffffff';
+          this._roundRect(ctx, -1.9, -0.42, 3.8, 0.84, 0.35);
+          ctx.fill();
+          ctx.fillStyle = '#0284c7';
+          ctx.fillRect(-1.3, -0.22, 2.6, 0.44);
+        }
+        ctx.restore();
+
+        // 5. Rear SPBU Office / Minimarket / Musholla & Toilet building (+Y rear strip)
+        const shopY = -hd + 14.8;
+        const shopH = d - 16.0;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+        ctx.fillRect(-hw + 2.4, shopY + 0.6, w - 4.4, shopH);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(-hw + 2.0, shopY, w - 4.0, shopH);
+        // Brand roof parapet accent
+        ctx.fillStyle = brand.shopRoof;
+        ctx.fillRect(-hw + 2.0, shopY, w - 4.0, 1.8);
+        ctx.fillStyle = brand.primary;
+        ctx.fillRect(-hw + 2.0, shopY + 1.8, w - 4.0, 0.65);
+        // Underground fuel tank inspection hatches (right rear corner)
+        ctx.fillStyle = '#94a3b8';
+        for (let hi = 0; hi < 3; hi++) {
+          ctx.beginPath();
+          ctx.arc(hw - 4.5 - hi * 1.9, shopY - 0.95, 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 6. Iconic Brand Price Totem Sign at entry corner (+X, -hd)
+        ctx.save();
+        ctx.translate(hw - 1.9, -hd + 2.1);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillRect(-0.85, -0.65, 2.1, 1.8);
+        ctx.fillStyle = brand.primary;
+        this._roundRect(ctx, -1.0, -0.85, 2.0, 1.7, 0.35);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-0.65, -0.42, 1.3, 0.84);
+        if (isLit) {
+          ctx.fillStyle = isNight ? 'rgba(254, 240, 138, 0.30)' : 'rgba(254, 240, 138, 0.16)';
+          ctx.beginPath();
+          ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       } else if (zone.type === 'cityhall') {
         // KANTOR WALIKOTA (BALAI KOTA): Megah, luas, area parkir 10 slot kendaraan keluar-masuk, lapangan upacara & bendera Merah Putih!
         // 1. Stone perimeter courtyard & manicured lawns
@@ -7263,7 +7457,8 @@ export class GameRenderer {
     const slipMouthsByLayer = new Map();
 
     for (const node of roadGraph.nodes.values()) {
-      const connected = roadGraph.getNodeSegments(node.id);
+      // Exclude pedestrian walkways from vehicular junction/bend fillets so narrow footpaths join main roads cleanly without flared asphalt funnels!
+      const connected = roadGraph.getNodeSegments(node.id).filter((s) => s.type !== 'pedestrian');
       if (connected.length < 2) continue;
 
       // Determine the highest/lowest renderLayer among physically connected arms at this node

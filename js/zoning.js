@@ -164,6 +164,39 @@ export const ZONE_TYPES = {
     popByLevel: [0, 0, 0, 0],
     jobsByLevel: [0, 45, 45, 45],
   },
+  spbu_pertamina: {
+    id: 'spbu_pertamina',
+    code: 'PTM',
+    name: 'SPBU Pertamina',
+    fill: 'rgba(220, 38, 38, 0.18)',
+    stroke: '#dc2626',
+    ground: '#d9dde0',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 12, 12, 12],
+  },
+  spbu_shell: {
+    id: 'spbu_shell',
+    code: 'SHL',
+    name: 'SPBU Shell',
+    fill: 'rgba(234, 179, 8, 0.20)',
+    stroke: '#eab308',
+    ground: '#dce0e2',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 12, 12, 12],
+  },
+  spbu_vivo: {
+    id: 'spbu_vivo',
+    code: 'VVO',
+    name: 'SPBU Vivo',
+    fill: 'rgba(2, 132, 199, 0.18)',
+    stroke: '#0284c7',
+    ground: '#dbe0e5',
+    isService: true,
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 12, 12, 12],
+  },
 };
 
 export const SERVICE_TYPES = {
@@ -279,6 +312,39 @@ export const SERVICE_TYPES = {
     auraFill: 'rgba(217, 119, 6, 0.12)',
     auraEdge: 'rgba(180, 83, 9, 0.62)',
     badgeIcon: '🏛',
+  },
+  spbu_pertamina: {
+    id: 'spbu_pertamina',
+    name: 'SPBU Pertamina',
+    shortName: 'Pertamina',
+    radius: 260,
+    required: false,
+    color: '#dc2626',
+    auraFill: 'rgba(220, 38, 38, 0.12)',
+    auraEdge: 'rgba(220, 38, 38, 0.52)',
+    badgeIcon: '⛽',
+  },
+  spbu_shell: {
+    id: 'spbu_shell',
+    name: 'SPBU Shell',
+    shortName: 'Shell',
+    radius: 260,
+    required: false,
+    color: '#eab308',
+    auraFill: 'rgba(234, 179, 8, 0.14)',
+    auraEdge: 'rgba(202, 138, 4, 0.56)',
+    badgeIcon: '⛽',
+  },
+  spbu_vivo: {
+    id: 'spbu_vivo',
+    name: 'SPBU Vivo',
+    shortName: 'Vivo',
+    radius: 260,
+    required: false,
+    color: '#0284c7',
+    auraFill: 'rgba(2, 132, 199, 0.12)',
+    auraEdge: 'rgba(2, 132, 199, 0.54)',
+    badgeIcon: '⛽',
   },
 };
 
@@ -398,6 +464,24 @@ export const BUILDING_SPECS = {
       width: 52, depth: 36, drivewayW: 7.4, pop: 0, jobs: 45, trafficWeight: 6, serviceRadius: 0, mapWide: true,
     },
   },
+  spbu_pertamina: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'SPBU', name: 'SPBU Pertamina',
+      width: 34, depth: 24, drivewayW: 6.2, pop: 0, jobs: 12, trafficWeight: 6, serviceRadius: 260,
+    },
+  },
+  spbu_shell: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'SPBU', name: 'SPBU Shell',
+      width: 34, depth: 24, drivewayW: 6.2, pop: 0, jobs: 12, trafficWeight: 6, serviceRadius: 260,
+    },
+  },
+  spbu_vivo: {
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'SPBU', name: 'SPBU Vivo',
+      width: 34, depth: 24, drivewayW: 6.2, pop: 0, jobs: 12, trafficWeight: 6, serviceRadius: 260,
+    },
+  },
   park: {
     low: {
       level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Taman Lingkungan',
@@ -422,13 +506,14 @@ export function getBuildingSpec(type, levelKey = 'medium') {
 
 /**
  * Compute world-space vehicle access spec (entry gate, parking/loading slots, exit point, capacity)
- * for road-connected residential, commercial, industrial, and cityhall buildings.
+ * for road-connected residential, commercial, industrial, cityhall, and SPBU (1-way drive-through) buildings.
  * Local -Y faces the road; +Y points into the lot.
  */
 export function getLotAccessSpec(zone) {
   if (!zone || zone.kind !== 'building' || !zone.hasRoadAccess || !zone.center || !zone.roadSegId) return null;
   const type = zone.type;
-  if (type !== 'residential' && type !== 'commercial' && type !== 'industrial' && type !== 'cityhall') return null;
+  const isSpbu = type === 'spbu_pertamina' || type === 'spbu_shell' || type === 'spbu_vivo';
+  if (type !== 'residential' && type !== 'commercial' && type !== 'industrial' && type !== 'cityhall' && !isSpbu) return null;
 
   const w = zone.width || 18;
   const d = zone.depth || 16;
@@ -447,6 +532,32 @@ export function getLotAccessSpec(zone) {
 
   const parkAngleIn = ang + Math.PI * 0.5;  // strictly perpendicular facing into lot (+Y local)
   const parkAngleOut = ang - Math.PI * 0.5; // strictly perpendicular facing out to road (-Y local)
+
+  if (isSpbu) {
+    // Authentic Indonesian 1-Way Drive-Through SPBU:
+    // Vehicles enter smoothly from upstream gate (+X local), pull forward parallel to the road (-X local = ang + Math.PI)
+    // alongside fuel dispenser islands under the canopy, refuel, and exit smoothly forward through downstream gate (-X local)!
+    const driveAngle = ang + Math.PI;
+    const localSlots = [
+      { x: 4.0, y: -hd + 4.9 },
+      { x: -3.5, y: -hd + 4.9 },
+      { x: 4.0, y: -hd + 9.6 },
+      { x: -3.5, y: -hd + 9.6 },
+    ];
+    return {
+      zone,
+      type: 'spbu',
+      oneWayDriveThrough: true,
+      allowHeavy: true,
+      disappearOnEnter: false,
+      capacity: localSlots.length,
+      parkAngleIn: driveAngle,
+      parkAngleOut: driveAngle,
+      entryPt: toWorld(hw - 3.6, -hd + 0.8),
+      exitPt: toWorld(-hw + 3.6, -hd + 0.8),
+      parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),
+    };
+  }
 
   if (type === 'cityhall') {
     // Wide official parking apron flanking the grand entrance driveway (10 perpendicular bays)
