@@ -20,7 +20,7 @@ import {
   computeRoundaboutOuterArcIntervals,
 } from './roundaboutGeometry.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary, fbmNoise2D } from './osm.js';
-import { ZONE_TYPES, SERVICE_TYPES, LANDMARK_TYPES, isServiceType, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
+import { ZONE_TYPES, SERVICE_TYPES, LANDMARK_TYPES, ROAD_DECOR_TYPES, isServiceType, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -932,10 +932,11 @@ export class GameRenderer {
     // 8b. Ground Road Layer (0, excluding pedestrian walkways already rendered beneath zones)
     this._drawRoadLayer(ctx, roadGraph, 0, uiState, 'skip');
 
-    // 8c. Flush Asphalt Markings: Bus Stop, Ojol/GTO & Railway Crossing Planks + X KA + Garis Henti (BELOW ground vehicles!)
+    // 8c. Flush Asphalt Markings: Bus Stop, Ojol/GTO, Modular Road Decorations & Railway Crossing Planks (BELOW ground vehicles!)
     if (zoneManager) {
       this._drawBusStopMarkings(ctx, zoneManager, camera);
       this._drawStreetPropMarkings(ctx, zoneManager, camera);
+      this._drawRoadDecors(ctx, zoneManager, camera, sim ? sim.time : 0, 'marking');
     }
     if (sim && sim.railCrossings && sim.railCrossings.length > 0) {
       this._drawRailCrossingMarkings(ctx, sim, camera);
@@ -961,7 +962,7 @@ export class GameRenderer {
       this._drawTunnelPortals(ctx, roadGraph);
     }
 
-    // 8g. Above-ground street elements: KRL Trains & Boom Gates, Citizens, Shelters, Street Props, PKL/Warung Tenda
+    // 8g. Above-ground street elements: KRL Trains & Boom Gates, Citizens, Shelters, Street Props, Overhead Road Decorations (JPO, PJU, ETLE, APILL)
     if (sim && (sim.railCrossings?.length > 0 || sim.trains?.length > 0)) {
       this._drawRailCrossingsAndTrains(ctx, sim, camera);
     }
@@ -969,6 +970,7 @@ export class GameRenderer {
       this._drawCitizens(ctx, zoneManager, camera);
       this._drawBusStopShelters(ctx, zoneManager, camera, sim ? sim.time : 0);
       this._drawStreetPropStructures(ctx, zoneManager, camera, sim ? sim.time : 0);
+      this._drawRoadDecors(ctx, zoneManager, camera, sim ? sim.time : 0, 'over');
       this._drawIndonesianStreetAtmosphere(ctx, zoneManager, roadGraph, camera, sim ? sim.time : 0);
     }
 
@@ -1027,8 +1029,9 @@ export class GameRenderer {
       this._drawBottleneckAlerts(ctx, roadGraph, sim);
     }
 
-    // 7c. Animated "poof!" puff & leaf particles where trees were just cleared by newly built roads
+    // 7c. Animated "poof!" puff & leaf particles + Floating SPBU fuel purchase popups (+Rp)
     this._drawPoofEffects(ctx);
+    this._drawSpbuPopups(ctx, sim, camera);
 
     if (terrain) {
       this._drawRegionLabels(ctx, terrain, camera, uiState);
@@ -5668,6 +5671,522 @@ export class GameRenderer {
           ctx.fill();
         }
       }
+    }
+    ctx.restore();
+  }
+
+  _drawRoadDecors(ctx, zoneManager, camera, simTime = 0, layerFilter = 'marking') {
+    const list = zoneManager && zoneManager.roadDecors;
+    if (!list || list.length === 0) return;
+    if (camera && camera.zoom < 0.22) return;
+    const isLit = this._timeOfDay === 'night' || this._timeOfDay === 'dusk';
+
+    ctx.save();
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      const spec = ROAD_DECOR_TYPES[d.kind];
+      if (!spec || spec.layer !== layerFilter) continue;
+      if (this._viewBounds && !this._inView(d.x, d.y, (d.totalW || 16) + 14)) continue;
+      this._drawSingleRoadDecor(ctx, d, simTime, false, isLit);
+    }
+    ctx.restore();
+  }
+
+  _drawSingleRoadDecor(ctx, d, simTime = 0, isPreview = false, isLit = false) {
+    const pw = Math.max(5.5, d.pavedW || 8.5);
+    const hw = pw * 0.5;
+    const tw = Math.max(pw + 2.4, d.totalW || pw + 3.2);
+    const htw = tw * 0.5;
+    const side = d.side || 1;
+
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    ctx.rotate(d.angle || 0);
+    if (isPreview) ctx.globalAlpha = 0.82;
+
+    switch (d.kind) {
+      case 'zebra_cross': {
+        const stripeLen = 3.2;
+        const count = Math.max(4, Math.floor(pw / 1.35));
+        const step = (pw - 1.0) / count;
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+        for (let k = 0; k < count; k++) {
+          const y0 = -hw + 0.5 + k * step;
+          ctx.fillRect(-stripeLen * 0.5, y0, stripeLen, step * 0.54);
+        }
+        // Subtle stop bars on both approaches
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+        ctx.fillRect(-stripeLen * 0.5 - 1.5, -hw + 0.35, 0.45, hw - 0.5);
+        ctx.fillRect(stripeLen * 0.5 + 1.05, 0.15, 0.45, hw - 0.5);
+        break;
+      }
+
+      case 'left_turn_direct': {
+        // Green lane carpet on left/outer lane + crisp white curved left arrow
+        const laneH = Math.min(3.4, hw * 0.85);
+        const ly = -hw + 0.3;
+        ctx.fillStyle = 'rgba(22, 163, 74, 0.74)';
+        this._roundRect(ctx, -4.6, ly, 9.2, laneH, 0.5);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 0.3;
+        ctx.stroke();
+
+        // Curved left-turn arrow
+        const cy = ly + laneH * 0.5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.55;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-2.8, cy + 0.25);
+        ctx.lineTo(0.4, cy + 0.25);
+        ctx.quadraticCurveTo(1.7, cy + 0.25, 1.7, cy - 0.85);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(1.7, cy - 1.45);
+        ctx.lineTo(0.95, cy - 0.5);
+        ctx.lineTo(2.45, cy - 0.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Compact roadside green sign "BELOK KIRI"
+        ctx.fillStyle = '#15803d';
+        ctx.fillRect(-1.1, -hw - 1.7, 2.2, 1.05);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.18;
+        ctx.strokeRect(-1.1, -hw - 1.7, 2.2, 1.05);
+        break;
+      }
+
+      case 'straight_t': {
+        // "Lurus Tetap Lurus" T-Interchange channelization marking
+        ctx.fillStyle = 'rgba(22, 163, 74, 0.28)';
+        ctx.fillRect(-5.8, -hw + 0.3, 11.6, pw - 0.6);
+
+        // Solid guiding line + dashed lane separator
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 0.35;
+        ctx.beginPath();
+        ctx.moveTo(-5.6, -hw + 0.35);
+        ctx.lineTo(5.6, -hw + 0.35);
+        ctx.moveTo(-5.6, hw - 0.35);
+        ctx.lineTo(5.6, hw - 0.35);
+        ctx.stroke();
+
+        // Twin bold white straight arrows (both directions)
+        const drawStraightArrow = (yPos, dir) => {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+          ctx.beginPath();
+          ctx.moveTo(dir * 3.4, yPos);
+          ctx.lineTo(dir * 1.6, yPos - 0.85);
+          ctx.lineTo(dir * 1.6, yPos - 0.32);
+          ctx.lineTo(dir * -2.8, yPos - 0.32);
+          ctx.lineTo(dir * -2.8, yPos + 0.32);
+          ctx.lineTo(dir * 1.6, yPos + 0.32);
+          ctx.lineTo(dir * 1.6, yPos + 0.85);
+          ctx.closePath();
+          ctx.fill();
+        };
+        drawStraightArrow(-hw * 0.48, 1);
+        drawStraightArrow(hw * 0.48, -1);
+        break;
+      }
+
+      case 'zoss': {
+        // Iconic Indonesian ZOSS (Zona Selamat Sekolah) crimson red carpet + white zig-zag + ZOSS text
+        const len = 13.5;
+        ctx.fillStyle = 'rgba(214, 40, 40, 0.88)';
+        ctx.fillRect(-len * 0.5, -hw + 0.2, len, pw - 0.4);
+
+        // White outer border lines
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 0.32;
+        ctx.strokeRect(-len * 0.5, -hw + 0.25, len, pw - 0.5);
+
+        // Center zebra bars inside ZOSS
+        const stripes = Math.max(4, Math.floor(pw / 1.5));
+        const step = (pw - 1.0) / stripes;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        for (let k = 0; k < stripes; k++) {
+          ctx.fillRect(-1.35, -hw + 0.5 + k * step, 2.7, step * 0.5);
+        }
+
+        // White zig-zag warning lines on both approaches
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 0.28;
+        for (const endDir of [-1, 1]) {
+          for (const edgeY of [-hw + 0.65, hw - 0.65]) {
+            ctx.beginPath();
+            const sx = endDir * (len * 0.5 + 0.2);
+            ctx.moveTo(sx, edgeY);
+            ctx.lineTo(sx + endDir * 1.4, edgeY + (edgeY < 0 ? 0.55 : -0.55));
+            ctx.lineTo(sx + endDir * 2.8, edgeY);
+            ctx.lineTo(sx + endDir * 4.2, edgeY + (edgeY < 0 ? 0.55 : -0.55));
+            ctx.stroke();
+          }
+        }
+
+        // Bold ZOSS text
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 1.85px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ZOSS', -4.2, 0);
+        ctx.fillText('ZOSS', 4.2, 0);
+        break;
+      }
+
+      case 'yellow_box': {
+        const bw = Math.min(11, Math.max(7.2, pw * 1.05));
+        const bh = pw - 0.5;
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.20)';
+        ctx.fillRect(-bw * 0.5, -bh * 0.5, bw, bh);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 0.42;
+        ctx.strokeRect(-bw * 0.5, -bh * 0.5, bw, bh);
+        // Diagonal criss-cross inside box
+        ctx.lineWidth = 0.34;
+        ctx.beginPath();
+        ctx.moveTo(-bw * 0.5, -bh * 0.5);
+        ctx.lineTo(bw * 0.5, bh * 0.5);
+        ctx.moveTo(bw * 0.5, -bh * 0.5);
+        ctx.lineTo(-bw * 0.5, bh * 0.5);
+        ctx.moveTo(0, -bh * 0.5);
+        ctx.lineTo(bw * 0.5, 0);
+        ctx.moveTo(-bw * 0.5, 0);
+        ctx.lineTo(0, bh * 0.5);
+        ctx.moveTo(0, -bh * 0.5);
+        ctx.lineTo(-bw * 0.5, 0);
+        ctx.moveTo(bw * 0.5, 0);
+        ctx.lineTo(0, bh * 0.5);
+        ctx.stroke();
+        break;
+      }
+
+      case 'speed_bump': {
+        // Indonesian Polisi Tidur (yellow-black striped hump)
+        const humpW = 1.45;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+        ctx.fillRect(-humpW * 0.5 + 0.3, -hw + 0.35, humpW, pw - 0.7);
+        const segs = Math.max(5, Math.floor(pw / 1.15));
+        const step = (pw - 0.7) / segs;
+        for (let k = 0; k < segs; k++) {
+          ctx.fillStyle = k % 2 === 0 ? '#facc15' : '#1e293b';
+          ctx.fillRect(-humpW * 0.5, -hw + 0.35 + k * step, humpW, step + 0.05);
+        }
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.fillRect(-humpW * 0.22, -hw + 0.35, humpW * 0.32, pw - 0.7);
+        break;
+      }
+
+      case 'rhk_motor': {
+        // Iconic Indonesian RHK Motor (Red box + white border + white motorcycle silhouette)
+        const boxLen = 4.6;
+        ctx.fillStyle = 'rgba(220, 38, 38, 0.86)';
+        ctx.fillRect(-boxLen * 0.5, -hw + 0.3, boxLen, pw - 0.6);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+        ctx.lineWidth = 0.32;
+        ctx.strokeRect(-boxLen * 0.5, -hw + 0.3, boxLen, pw - 0.6);
+        // Stop bar ahead
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(boxLen * 0.5 + 0.3, -hw + 0.3, 0.45, pw - 0.6);
+
+        // Two small white motorcycle icons inside RHK
+        const drawMotoIcon = (yPos) => {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-1.0, yPos - 0.25, 2.0, 0.5);
+          ctx.beginPath();
+          ctx.arc(-0.9, yPos, 0.34, 0, Math.PI * 2);
+          ctx.arc(0.95, yPos, 0.34, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillRect(0.2, yPos - 0.65, 0.28, 1.3);
+        };
+        drawMotoIcon(-hw * 0.42);
+        drawMotoIcon(hw * 0.42);
+        break;
+      }
+
+      case 'no_stop': {
+        // Roadside S-Coret (Dilarang Stop) + yellow kerb zig-zag line
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 0.42;
+        ctx.beginPath();
+        const kerbY = -side * 1.15;
+        ctx.moveTo(-4.8, kerbY);
+        ctx.lineTo(-3.2, kerbY - side * 0.55);
+        ctx.lineTo(-1.6, kerbY);
+        ctx.lineTo(0, kerbY - side * 0.55);
+        ctx.lineTo(1.6, kerbY);
+        ctx.lineTo(3.2, kerbY - side * 0.55);
+        ctx.lineTo(4.8, kerbY);
+        ctx.stroke();
+
+        // Sign post shadow & disc
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.beginPath();
+        ctx.arc(0.45, 0.5, 1.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1d4ed8';
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 0.38;
+        ctx.stroke();
+        // White "S" + Red slash
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 1.35px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('S', 0, 0.06);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 0.34;
+        ctx.beginPath();
+        ctx.moveTo(-0.78, -0.78);
+        ctx.lineTo(0.78, 0.78);
+        ctx.stroke();
+        break;
+      }
+
+      case 'jpo': {
+        // Modern Indonesian JPO (Jembatan Penyeberangan Orang) spanning the entire carriageway + twin side stairs
+        const span = tw + 4.4;
+        const hSpan = span * 0.5;
+        const deckW = 3.2;
+
+        // Soft cast shadow on asphalt below
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        this._roundRect(ctx, -deckW * 0.5 + 1.4, -hSpan + 1.2, deckW, span, 0.8);
+        ctx.fill();
+
+        // Twin access staircases on both sides of the road
+        for (const sgn of [-1, 1]) {
+          const sy = sgn * (hSpan - 1.2);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(-1.2, sy - 0.9, 6.2, 1.8);
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 0.25;
+          ctx.strokeRect(-1.2, sy - 0.9, 6.2, 1.8);
+          // Stair steps
+          ctx.strokeStyle = '#64748b';
+          ctx.lineWidth = 0.22;
+          for (let st = 0.4; st < 4.6; st += 0.65) {
+            ctx.beginPath();
+            ctx.moveTo(st, sy - 0.8);
+            ctx.lineTo(st, sy + 0.8);
+            ctx.stroke();
+          }
+        }
+
+        // Main steel & polycarbonate bridge deck
+        ctx.fillStyle = '#e2e8f0';
+        this._roundRect(ctx, -deckW * 0.5, -hSpan, deckW, span, 0.65);
+        ctx.fill();
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 0.35;
+        ctx.stroke();
+
+        // Translucent modern Jakarta teal/sky skylight canopy
+        ctx.fillStyle = isLit ? 'rgba(56, 189, 248, 0.48)' : 'rgba(14, 165, 233, 0.34)';
+        ctx.fillRect(-deckW * 0.36, -hSpan + 0.8, deckW * 0.72, span - 1.6);
+
+        // Decorative modern arch ribs along the JPO span
+        ctx.strokeStyle = isLit ? '#38bdf8' : '#0f766e';
+        ctx.lineWidth = 0.38;
+        const ribCount = Math.max(4, Math.floor(span / 2.8));
+        for (let r = 0; r <= ribCount; r++) {
+          const ry = -hSpan + 1.0 + (r / ribCount) * (span - 2.0);
+          ctx.beginPath();
+          ctx.moveTo(-deckW * 0.52, ry);
+          ctx.lineTo(deckW * 0.52, ry);
+          ctx.stroke();
+        }
+
+        // Warm night illumination along JPO bridge
+        if (isLit) {
+          ctx.strokeStyle = 'rgba(254, 240, 138, 0.72)';
+          ctx.lineWidth = 0.4;
+          ctx.beginPath();
+          ctx.moveTo(0, -hSpan + 1.2);
+          ctx.lineTo(0, hSpan - 1.2);
+          ctx.stroke();
+        }
+        break;
+      }
+
+      case 'traffic_light': {
+        // Standalone Indonesian APILL cantilever traffic signal mast across road edge
+        const phase = Math.floor((simTime * 0.45 + (d.x + d.y) * 0.02) % 3);
+        const lightCol = phase === 0 ? '#22c55e' : phase === 1 ? '#facc15' : '#ef4444';
+
+        // Cantilever arm from outer side
+        const baseY = side * (hw + 1.15);
+        const tipY = side * (hw * 0.25);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.26)';
+        ctx.lineWidth = 0.75;
+        ctx.beginPath();
+        ctx.moveTo(0.6, baseY + 0.6);
+        ctx.lineTo(0.6, tipY + 0.6);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 0.55;
+        ctx.beginPath();
+        ctx.moveTo(0, baseY);
+        ctx.lineTo(0, tipY);
+        ctx.stroke();
+
+        // Mast pole base
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.arc(0, baseY, 0.62, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Signal housing box
+        const boxY = side * (hw * 0.55);
+        ctx.fillStyle = '#0f172a';
+        this._roundRect(ctx, -0.75, boxY - 1.1, 1.5, 2.2, 0.3);
+        ctx.fill();
+
+        // Active glowing lamp
+        if (isLit) {
+          const g = ctx.createRadialGradient(0, boxY, 0.2, 0, boxY, 3.6);
+          g.addColorStop(0, lightCol + 'aa');
+          g.addColorStop(1, lightCol + '00');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(0, boxY, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = lightCol;
+        ctx.beginPath();
+        ctx.arc(0, boxY, 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'street_lamp': {
+        // Indonesian PJU (Penerangan Jalan Umum) pole with overhanging LED luminaire + night pool
+        const armY = -side * 2.1;
+        if (isLit) {
+          const glowR = this._timeOfDay === 'night' ? 12.5 : 7.5;
+          const grad = ctx.createRadialGradient(0, armY, 0.4, 0, armY, glowR);
+          grad.addColorStop(0, this._timeOfDay === 'night' ? 'rgba(255, 226, 138, 0.52)' : 'rgba(255, 226, 138, 0.24)');
+          grad.addColorStop(1, 'rgba(255, 226, 138, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, armY, glowR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Shadow
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(0.5, 0.5);
+        ctx.lineTo(0.5, armY + 0.5);
+        ctx.stroke();
+
+        // Steel pole & overhang arm
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 0.42;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, armY);
+        ctx.stroke();
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        // Luminaire head
+        ctx.fillStyle = isLit ? '#fef08a' : '#e2e8f0';
+        this._roundRect(ctx, -0.55, armY - 0.35, 1.1, 0.7, 0.25);
+        ctx.fill();
+        break;
+      }
+
+      case 'cctv_etle': {
+        // Indonesian ETLE (Electronic Traffic Law Enforcement) overhead gantry with dual cameras
+        const span = tw + 1.8;
+        const hSpan = span * 0.5;
+        // Shadow
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillRect(-0.55 + 1.0, -hSpan + 0.9, 1.1, span);
+        // Steel truss gantry bar
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-0.55, -hSpan, 1.1, span);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 0.28;
+        ctx.strokeRect(-0.55, -hSpan, 1.1, span);
+        // Blue Polantas/ETLE accent badge in middle
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(-0.62, -1.6, 1.24, 3.2);
+        // Twin CCTV camera pods
+        for (const cy of [-hw * 0.46, hw * 0.46]) {
+          ctx.fillStyle = '#f8fafc';
+          this._roundRect(ctx, -1.1, cy - 0.5, 1.8, 1.0, 0.25);
+          ctx.fill();
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 0.2;
+          ctx.stroke();
+          // Subtle blinking status LED
+          const blink = Math.sin(simTime * 4.5 + cy) > 0;
+          ctx.fillStyle = blink ? '#38bdf8' : '#ef4444';
+          ctx.beginPath();
+          ctx.arc(-0.9, cy, 0.24, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+    }
+
+    ctx.restore();
+  }
+
+  _drawSpbuPopups(ctx, sim, camera) {
+    const list = sim && sim.spbuPopups;
+    if (!list || list.length === 0) return;
+    const zoom = camera && camera.zoom ? camera.zoom : 1;
+    const invZ = 1 / Math.max(0.45, Math.min(2.4, zoom));
+
+    ctx.save();
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      const t = Math.max(0, Math.min(1, p.age / (p.duration || 1.65)));
+      const rise = (1 - Math.pow(1 - t, 2.2)) * (13 * invZ);
+      const alpha = t < 0.14 ? (t / 0.14) : (t > 0.65 ? Math.max(0, (1 - t) / 0.35) : 1);
+      if (alpha <= 0.02) continue;
+
+      const x = p.x;
+      const y = p.y - 4 * invZ - rise;
+      const fontSize = Math.max(7.2, 9.6 * invZ);
+      ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+      const text = p.text || '+Rp 50 rb';
+      const padX = 5.2 * invZ;
+      const pillW = ctx.measureText(text).width + padX * 2 + 5.5 * invZ;
+      const pillH = 14 * invZ;
+
+      ctx.globalAlpha = alpha;
+      // Clean soft shadow + compact emerald toast pill
+      ctx.fillStyle = 'rgba(6, 78, 59, 0.90)';
+      this._roundRect(ctx, x - pillW * 0.5, y - pillH * 0.5, pillW, pillH, pillH * 0.5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(110, 231, 183, 0.85)';
+      ctx.lineWidth = Math.max(0.6, 0.9 * invZ);
+      ctx.stroke();
+
+      // Tiny bright green dot accent
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.arc(x - pillW * 0.5 + padX + 1.8 * invZ, y, 2.1 * invZ, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Amount text
+      ctx.fillStyle = '#ecfdf5';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x - pillW * 0.5 + padX + 5.4 * invZ, y + 0.35 * invZ);
     }
     ctx.restore();
   }
@@ -10320,6 +10839,66 @@ export class GameRenderer {
       ctx.fillText(text, x, ly + h * 0.72);
       ctx.restore();
     };
+
+    // Modular Road Decorations live preview (12 road markings & overhead structures + erase)
+    if (tool === 'decor' && pointerWorld && zoneManager) {
+      const dKind = uiState.decorBrush || 'traffic_light';
+      ctx.save();
+      if (dKind === 'erase') {
+        let near = null;
+        let bestD = 14;
+        for (const d of (zoneManager.roadDecors || [])) {
+          const dd = Math.hypot(d.x - pointerWorld.x, d.y - pointerWorld.y);
+          if (dd < bestD) { bestD = dd; near = d; }
+        }
+        if (near) {
+          ctx.beginPath();
+          ctx.arc(near.x, near.y, 7.5 * invScale, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+          ctx.fill();
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = Math.max(1.5, 2.1 * invScale);
+          ctx.stroke();
+          const sp = ROAD_DECOR_TYPES[near.kind];
+          drawPinLabel(near.x, near.y - 7 * invScale, `HAPUS ${sp ? sp.short.toUpperCase() : 'DEKORASI'}`, '#c93338');
+        } else {
+          ctx.beginPath();
+          ctx.arc(pointerWorld.x, pointerWorld.y, 8.5 * invScale, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+          ctx.lineWidth = 1.6 * invScale;
+          ctx.stroke();
+          drawPinLabel(pointerWorld.x, pointerWorld.y - 8 * invScale, 'KLIK DEKORASI / SIMPANG UNTUK HAPUS', '#c93338');
+        }
+        ctx.restore();
+        return;
+      }
+
+      const snap = zoneManager.computeRoadDecorPlacement(dKind, pointerWorld.x, pointerWorld.y, roadGraph);
+      const spec = ROAD_DECOR_TYPES[dKind];
+      if (snap.ok) {
+        this._drawSingleRoadDecor(ctx, snap, 0, true, this._timeOfDay === 'night' || this._timeOfDay === 'dusk');
+        ctx.beginPath();
+        ctx.arc(snap.x, snap.y, Math.max(5.5, (snap.pavedW || 8) * 0.55), 0, Math.PI * 2);
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = Math.max(1.2, 1.8 * invScale);
+        ctx.setLineDash([3.5 * invScale, 2.5 * invScale]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const lbl = snap.atJunction
+          ? `${spec.short} · Aktifkan Simpang`
+          : `${spec ? spec.name : dKind} · Klik Pasang`;
+        drawPinLabel(snap.x, snap.y - Math.max(6, (snap.pavedW || 8) * 0.55), lbl, '#0f766e');
+      } else {
+        ctx.beginPath();
+        ctx.arc(pointerWorld.x, pointerWorld.y, 6.5 * invScale, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(220, 38, 38, 0.85)';
+        ctx.lineWidth = 1.6 * invScale;
+        ctx.stroke();
+        drawPinLabel(pointerWorld.x, pointerWorld.y - 7 * invScale, snap.reason || 'Arahkan ke ruas jalan', '#c93338');
+      }
+      ctx.restore();
+      return;
+    }
 
     // Flexible 2D Zoning & City Services live preview (Road-snapped Buildings, Services with Coverage Aura, Parks, or Erase)
     if ((tool === 'zone' || tool === 'service') && pointerWorld) {

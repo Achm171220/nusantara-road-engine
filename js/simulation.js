@@ -47,7 +47,9 @@ export class TrafficSimulation {
       avgSpeedKmh: 0,
       congestionPct: 0,
       spbuRefuels: 0,
+      spbuEarnedBuffer: 0,
     };
+    this.spbuPopups = []; // Lightweight floating +Rp popups when vehicles exit SPBU
     this.congestionBySeg = new Map();
   }
 
@@ -826,6 +828,15 @@ export class TrafficSimulation {
 
     // Update smart demand-adaptive traffic lights
     this.roadGraph.updateTrafficLights(dt, demandByNode);
+
+    // Advance floating SPBU fuel purchase popups
+    if (this.spbuPopups && this.spbuPopups.length > 0) {
+      for (let i = this.spbuPopups.length - 1; i >= 0; i--) {
+        const pop = this.spbuPopups[i];
+        pop.age += dt;
+        if (pop.age >= pop.duration) this.spbuPopups.splice(i, 1);
+      }
+    }
 
     let sumSpeed = 0;
     let congestedCount = 0;
@@ -2131,6 +2142,28 @@ export class TrafficSimulation {
       if (access.type === 'spbu' && !v._spbuCounted) {
         v._spbuCounted = true;
         this.stats.spbuRefuels = (this.stats.spbuRefuels || 0) + 1;
+        // Realistic Indonesian fuel purchase per vehicle type & SPBU brand
+        const isBike = v.type === 'motorcycle' || v.type === 'ojol';
+        const isHeavy = Boolean(v.spec && v.spec.heavy);
+        const brandMult = zone.type === 'spbu_shell' ? 1.15 : 1.0;
+        const baseAmt = isBike
+          ? (25 + Math.floor(Math.random() * 4) * 5) * 1000
+          : isHeavy
+            ? (550 + Math.floor(Math.random() * 5) * 80) * 1000
+            : (180 + Math.floor(Math.random() * 5) * 40) * 1000;
+        const purchaseAmt = Math.round((baseAmt * brandMult) / 5000) * 5000;
+        this.stats.spbuEarnedBuffer = (this.stats.spbuEarnedBuffer || 0) + purchaseAmt;
+        const rbVal = Math.round(purchaseAmt / 1000);
+        const popLabel = rbVal >= 1000 ? `+Rp ${(rbVal / 1000).toFixed(1)} jt` : `+Rp ${rbVal} rb`;
+        if (this.spbuPopups && this.spbuPopups.length < 28) {
+          this.spbuPopups.push({
+            x: access.exitPt ? access.exitPt.x : v.x,
+            y: access.exitPt ? access.exitPt.y : v.y,
+            text: popLabel,
+            age: 0,
+            duration: 1.65,
+          });
+        }
       }
 
       const endPose = sampleLUT(lane.lut, mergeS);

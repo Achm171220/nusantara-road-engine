@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261231e" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20261231e" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261231f" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20261231f" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261231e" />
+  <link rel="stylesheet" href="css/styles.css?v=20261231f" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -780,9 +780,53 @@
           <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
         </button>
       </div>
+
+      <!-- Modular Road Decorations Tray (12 Indonesian road markings & structures + Bulldozer erase) -->
+      <div class="tool-tray decor-brush-strip hidden" id="decor-brush-strip" aria-label="Pilih dekorasi jalan">
+        <button type="button" class="tray-chip icon-chip decor-chip active" data-decor="traffic_light" data-tip="Lampu Lalu Lintas (APILL)" aria-label="Lampu Lalu Lintas">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6.5" y="2.2" width="7" height="15.6" rx="2" fill="#0f172a" fill-opacity="0.14"/><circle cx="10" cy="5.6" r="1.4" fill="#ef4444" stroke="none"/><circle cx="10" cy="10" r="1.4" fill="#facc15" stroke="none"/><circle cx="10" cy="14.4" r="1.4" fill="#22c55e" stroke="none"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="zebra_cross" data-tip="Zebra Cross (Penyeberangan)" aria-label="Zebra Cross">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="currentColor" aria-hidden="true"><rect x="2.5" y="4" width="15" height="2" rx="0.5"/><rect x="2.5" y="7.5" width="15" height="2" rx="0.5"/><rect x="2.5" y="11" width="15" height="2" rx="0.5"/><rect x="2.5" y="14.5" width="15" height="2" rx="0.5"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="left_turn_direct" data-tip="Marka Belok Kiri Langsung" aria-label="Belok Kiri Langsung">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 16V10a3 3 0 00-3-3H4.5"/><path d="M7.5 4L4.5 7l3 3"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="straight_t" data-tip="Lurus Tetap Lurus (T-Interchange)" aria-label="Lurus Tetap Lurus">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 16V4M4.5 6.5L7 4l2.5 2.5"/><path d="M13 16V4M10.5 6.5L13 4l2.5 2.5"/><path d="M3 10h1.5M15.5 10H17" stroke-opacity="0.5"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="jpo" data-tip="JPO (Jembatan Penyeberangan Orang)" aria-label="JPO">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 15.5L5 9.5h10l2.5 6"/><path d="M5 9.5c1.5-3.2 8.5-3.2 10 0" stroke="#0284c7"/><path d="M6.5 9.5v6M13.5 9.5v6"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="zoss" data-tip="ZOSS (Zona Selamat Sekolah)" aria-label="ZOSS">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.2" y="4.5" width="15.6" height="11" rx="2" fill="#dc2626" fill-opacity="0.88"/><path d="M4.5 7.5h11M4.5 12.5h11" stroke="#fff" stroke-width="1.2" stroke-dasharray="2 1.5"/><text x="10" y="11.3" text-anchor="middle" fill="#fff" font-size="4.4" font-weight="800" font-family="sans-serif">ZOSS</text></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="no_stop" data-tip="Dilarang Stop (Rambu S-Coret)" aria-label="Dilarang Stop">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.2" fill="#1d4ed8" stroke="#dc2626" stroke-width="2"/><text x="10" y="12.6" text-anchor="middle" fill="#fff" font-size="8.2" font-weight="800" font-family="sans-serif">S</text><path d="M5.2 5.2l9.6 9.6" stroke="#ef4444" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="yellow_box" data-tip="Yellow Box Junction (YBJ)" aria-label="Yellow Box">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="#eab308" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="1.5" fill="#facc15" fill-opacity="0.18"/><path d="M3 3l14 14M17 3L3 17M10 3l7 7M3 10l7 7"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="speed_bump" data-tip="Polisi Tidur (Speed Bump)" aria-label="Polisi Tidur">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="7.5" width="15" height="5" rx="2.5" fill="#1e293b"/><path d="M5 7.5v5M8.3 7.5v5M11.7 7.5v5M15 7.5v5" stroke="#facc15" stroke-width="2.1"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="rhk_motor" data-tip="RHK Motor (Ruang Henti Khusus)" aria-label="RHK Motor">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="1.8" fill="#dc2626" fill-opacity="0.88" stroke="#fff" stroke-width="1"/><circle cx="7" cy="11.5" r="1.8" stroke="#fff" stroke-width="1.3"/><circle cx="13" cy="11.5" r="1.8" stroke="#fff" stroke-width="1.3"/><path d="M7 11.5l2.5-3h3l.5 3" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="street_lamp" data-tip="Lampu Jalan (PJU)" aria-label="Lampu Jalan PJU">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 17V5.5a2 2 0 012-2H14"/><ellipse cx="14" cy="4.2" rx="2.2" ry="1.1" fill="#facc15" stroke="#ca8a04" stroke-width="1.1"/><path d="M12.5 7.5l-1 2M15.5 7.5l1 2M14 7.8v2.2" stroke="#eab308" stroke-width="1.2"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip decor-chip" data-decor="cctv_etle" data-tip="Kamera ETLE (Tilang Elektronik)" aria-label="Kamera ETLE">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16V6h14v10"/><rect x="6.5" y="7.8" width="7" height="3.6" rx="1" fill="#1d4ed8" fill-opacity="0.22"/><circle cx="10" cy="9.6" r="1" fill="#ef4444" stroke="none"/></svg>
+        </button>
+        <span class="tray-sep" aria-hidden="true"></span>
+        <button type="button" class="tray-chip icon-chip decor-chip danger-chip" data-decor="erase" data-tip="Hapus Dekorasi Jalan" aria-label="Hapus Dekorasi Jalan">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16h11v-3l-2-4H7L5 13H3v3z"/><path d="M14 13h3l2-3.5 1.5.8L19 16h-5"/><path d="M18 17l2.5-1.5M2.5 18.5a2 2 0 100-2h11a2 2 0 110 2h-11z"/></svg>
+        </button>
+      </div>
     </div>
 
-    <!-- Layer D: Fully Iconic Bottom Capsule Navigation Bar (5 Signature City-Builder Icons) -->
+    <!-- Layer D: Fully Iconic Bottom Capsule Navigation Bar (6 Signature City-Builder Icons) -->
     <div class="bottom-nav" id="mode-tools" role="tablist" aria-label="Navigasi utama">
       <button class="bnav-btn tool-btn" data-tool="select" type="button" data-tip="Edit & Manipulasi (V)" title="Pilih, Edit, Upgrade & Hapus (V)" aria-label="Edit">
         <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l6.2 15.2 2.4-5.7 5.7-2.4L5 4z"/><circle cx="18" cy="18" r="2.5"/></svg>
@@ -792,11 +836,15 @@
         <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 20L8.8 4M19.5 20L15.2 4"/><path d="M12 5.5v3M12 11.2v3M12 16.8v2.7" stroke-width="2"/><path d="M3 20h18"/></svg>
         <span class="sr-only">Jalan</span>
       </button>
+      <button class="bnav-btn tool-btn" data-tool="decor" type="button" data-tip="Dekorasi Jalan (D)" title="Dekorasi Jalan: Lampu Lalin, Zebra Cross, JPO, ZOSS, YBJ, Marka & ETLE (D)" aria-label="Dekorasi Jalan">
+        <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="3" width="9" height="14.5" rx="2.5"/><circle cx="12" cy="6.6" r="1.2" fill="#ef4444" stroke="none"/><circle cx="12" cy="10.2" r="1.2" fill="#facc15" stroke="none"/><circle cx="12" cy="13.8" r="1.2" fill="#22c55e" stroke="none"/><path d="M12 17.5V21M8.5 21h7"/></svg>
+        <span class="sr-only">Dekorasi</span>
+      </button>
       <button class="bnav-btn tool-btn" data-tool="zone" type="button" data-tip="Bangunan, Taman & RTH (Z)" title="Bangunan, Taman & Ruang Terbuka Hijau (Z)" aria-label="Bangunan">
         <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20V11l5-4 5 4v9"/><path d="M13 20V6h4.5l3.5 3v11"/><path d="M6.5 20v-4h3v4M16 10h2M16 13.5h2M16 17h2"/><path d="M2 20h20"/></svg>
         <span class="sr-only">Bangunan</span>
       </button>
-      <button class="bnav-btn tool-btn" data-tool="service" type="button" data-tip="Layanan Kota (L)" title="Layanan Kota: RS, Polisi, Damkar, Sekolah, Olahraga, PLN & PDAM (L)" aria-label="Layanan">
+      <button class="bnav-btn tool-btn" data-tool="service" type="button" data-tip="Layanan Kota (L)" title="Layanan Kota: RS, Polisi, Damkar, Sekolah, Olahraga, SPBU, PLN & PDAM (L)" aria-label="Layanan">
         <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2l7 2.8v5.6c0 4.1-3 7.1-7 8.4-4-1.3-7-4.3-7-8.4V6l7-2.8z"/><path d="M12 8.2v6M9 11.2h6"/></svg>
         <span class="sr-only">Layanan</span>
       </button>
@@ -1190,6 +1238,6 @@
   <!-- Shared Floating Tooltip (never clipped by capsule overflow) -->
   <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
 
-  <script type="module" src="js/main.js?v=20261231e"></script>
+  <script type="module" src="js/main.js?v=20261231f"></script>
 </body>
 </html>

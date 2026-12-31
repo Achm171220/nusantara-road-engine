@@ -854,6 +854,21 @@ export const LANDMARK_TYPES = {
   monas: { id: 'monas', name: 'Monumen Nasional (Monas)', sizeLabel: 'Besar', radius: 19.5, appeal: 36, roundaboutOk: true },
 };
 
+export const ROAD_DECOR_TYPES = {
+  traffic_light: { id: 'traffic_light', name: 'Lampu Lalu Lintas (APILL)', short: 'Lampu Lalin', layer: 'over', snapMode: 'nodeOrRoad' },
+  zebra_cross: { id: 'zebra_cross', name: 'Zebra Cross', short: 'Zebra Cross', layer: 'marking', snapMode: 'road' },
+  left_turn_direct: { id: 'left_turn_direct', name: 'Belok Kiri Langsung', short: 'Kiri Langsung', layer: 'marking', snapMode: 'road' },
+  straight_t: { id: 'straight_t', name: 'Lurus Tetap Lurus (T-Interchange)', short: 'Lurus T', layer: 'marking', snapMode: 'road' },
+  jpo: { id: 'jpo', name: 'JPO (Jembatan Penyeberangan)', short: 'JPO', layer: 'over', snapMode: 'road' },
+  zoss: { id: 'zoss', name: 'ZOSS (Zona Selamat Sekolah)', short: 'ZOSS', layer: 'marking', snapMode: 'road' },
+  no_stop: { id: 'no_stop', name: 'Dilarang Stop (S-Coret)', short: 'Dilarang Stop', layer: 'marking', snapMode: 'roadSide' },
+  yellow_box: { id: 'yellow_box', name: 'Yellow Box Junction', short: 'Yellow Box', layer: 'marking', snapMode: 'nodeOrRoad' },
+  speed_bump: { id: 'speed_bump', name: 'Polisi Tidur (Speed Bump)', short: 'Polisi Tidur', layer: 'marking', snapMode: 'road' },
+  rhk_motor: { id: 'rhk_motor', name: 'RHK Motor (Ruang Henti Khusus)', short: 'RHK Motor', layer: 'marking', snapMode: 'road' },
+  street_lamp: { id: 'street_lamp', name: 'Lampu Jalan (PJU)', short: 'Lampu PJU', layer: 'over', snapMode: 'roadSide' },
+  cctv_etle: { id: 'cctv_etle', name: 'Kamera ETLE (Tilang Elektronik)', short: 'Kamera ETLE', layer: 'over', snapMode: 'road' },
+};
+
 export class ZoneManager {
   constructor() {
     this.zones = new Map(); // zoneId -> Zone
@@ -861,6 +876,7 @@ export class ZoneManager {
     this.streetProps = new Map(); // propId -> Indonesian Street Facility (ojol | pakogah | tollgate | polantas)
     this.freeProps = []; // Free-placed RTH nature decorations (trees, flowers, bushes, rocks, benches, lamps)
     this.landmarks = []; // Iconic Indonesian landmarks (free-placed OR snapped cleanly inside roundabout islands!)
+    this.roadDecors = []; // Player-placed modular Road Decorations (traffic_light, zebra_cross, left_turn_direct, straight_t, jpo, zoss, no_stop, yellow_box, speed_bump, rhk_motor, street_lamp, cctv_etle)
     this.citizens = []; // Active animated 2D pedestrians spawned from Residential buildings & Pedestrian walkways
     this._nextId = 1;
     this.version = 1;
@@ -899,11 +915,162 @@ export class ZoneManager {
     this.streetProps.clear();
     this.freeProps = [];
     this.landmarks = [];
+    this.roadDecors = [];
     this.citizens = [];
     this.segActivity.clear();
     this.recentPops = [];
     this.version++;
     this._recomputeStats();
+  }
+
+  computeRoadDecorPlacement(kind, wx, wy, roadGraph) {
+    const spec = ROAD_DECOR_TYPES[kind];
+    if (!spec || !roadGraph) return { ok: false, reason: 'Dekorasi jalan tidak dikenal' };
+
+    // 1. Node-priority snapping for traffic_light & yellow_box
+    if (spec.snapMode === 'nodeOrRoad') {
+      const node = roadGraph.findNearestNode ? roadGraph.findNearestNode(wx, wy, 18) : null;
+      if (node && roadGraph.getNodeDegree(node.id) >= 3) {
+        const segs = roadGraph.getNodeSegments(node.id);
+        let maxW = 8;
+        let angle = 0;
+        for (const s of segs) {
+          const rs = computeRoadGeometrySpec(s);
+          if (rs.pavedW > maxW) maxW = rs.pavedW;
+          const n0 = roadGraph.nodes.get(s.n0);
+          const n1 = roadGraph.nodes.get(s.n1);
+          if (n0 && n1) {
+            const tan = quadTangent(n0, s.ctrl, n1, s.n0 === node.id ? 0 : 1);
+            angle = Math.atan2(tan.y, tan.x);
+          }
+        }
+        return {
+          ok: true,
+          kind,
+          x: node.x,
+          y: node.y,
+          angle,
+          pavedW: maxW,
+          totalW: maxW + 3.2,
+          nodeId: node.id,
+          segId: null,
+          side: 1,
+          atJunction: true,
+        };
+      }
+    }
+
+    // 2. Snap cleanly onto nearest road segment
+    const hit = roadGraph.findNearestSegment ? roadGraph.findNearestSegment(wx, wy, 24) : null;
+    if (!hit || !hit.seg) {
+      return { ok: false, reason: 'Arahkan kursor ke ruas jalan atau persimpangan' };
+    }
+    const seg = hit.seg;
+    if (seg.type === 'pedestrian') {
+      return { ok: false, reason: 'Dekorasi ini untuk jalan kendaraan (bukan pedestrian)' };
+    }
+    const n0 = roadGraph.nodes.get(seg.n0);
+    const n1 = roadGraph.nodes.get(seg.n1);
+    if (!n0 || !n1) return { ok: false, reason: 'Ruas jalan tidak valid' };
+    const t = clamp(hit.t ?? 0.5, 0.05, 0.95);
+    const pt = quadPoint(n0, seg.ctrl, n1, t);
+    const tan = quadTangent(n0, seg.ctrl, n1, t);
+    const nrm = quadNormal(n0, seg.ctrl, n1, t);
+    const rSpec = computeRoadGeometrySpec(seg);
+    const sideDot = (wx - pt.x) * nrm.x + (wy - pt.y) * nrm.y;
+    const side = sideDot >= 0 ? 1 : -1;
+    const angle = Math.atan2(tan.y, tan.x);
+
+    let px = pt.x;
+    let py = pt.y;
+    if (spec.snapMode === 'roadSide') {
+      const off = rSpec.pavedW * 0.5 + 1.05;
+      px = pt.x + nrm.x * side * off;
+      py = pt.y + nrm.y * side * off;
+    }
+
+    return {
+      ok: true,
+      kind,
+      x: px,
+      y: py,
+      angle,
+      pavedW: rSpec.pavedW,
+      totalW: rSpec.totalW,
+      segId: seg.id,
+      t,
+      nodeId: null,
+      side,
+      atJunction: false,
+    };
+  }
+
+  addRoadDecor(kind, wx, wy, roadGraph) {
+    const snap = this.computeRoadDecorPlacement(kind, wx, wy, roadGraph);
+    if (!snap.ok) return snap;
+
+    // Special interactive upgrade: placing traffic_light or yellow_box on a junction ALSO activates the live junction signal/YBJ!
+    if (snap.atJunction && snap.nodeId && roadGraph) {
+      const node = roadGraph.nodes.get(snap.nodeId);
+      if (node) {
+        if (kind === 'traffic_light') {
+          node.signalMode = 'auto';
+          node._userConfiguredSignals = true;
+          roadGraph.version++;
+          return { ok: true, kind, atJunction: true, activatedJunction: true, decor: snap };
+        }
+        if (kind === 'yellow_box') {
+          node.showYellowBox = true;
+          node._userConfiguredMarkings = true;
+          roadGraph.version++;
+          return { ok: true, kind, atJunction: true, activatedJunction: true, decor: snap };
+        }
+      }
+    }
+
+    // Prevent exact duplicate stacking at the same spot
+    for (let i = 0; i < this.roadDecors.length; i++) {
+      const d = this.roadDecors[i];
+      if (d.kind === kind && Math.hypot(d.x - snap.x, d.y - snap.y) < 3.5) {
+        return { ok: false, reason: 'Dekorasi serupa sudah terpasang di titik ini' };
+      }
+    }
+
+    const decor = {
+      id: this._id('rdec'),
+      kind,
+      x: Number(snap.x.toFixed(2)),
+      y: Number(snap.y.toFixed(2)),
+      angle: Number(snap.angle.toFixed(4)),
+      pavedW: Number((snap.pavedW || 8).toFixed(2)),
+      totalW: Number((snap.totalW || 11).toFixed(2)),
+      segId: snap.segId || null,
+      t: snap.t ?? 0.5,
+      side: snap.side || 1,
+    };
+    this.roadDecors.push(decor);
+    this.version++;
+    return { ok: true, kind, decor, atJunction: false };
+  }
+
+  removeRoadDecorAt(wx, wy, hitRadius = 11) {
+    let bestIdx = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < this.roadDecors.length; i++) {
+      const d = this.roadDecors[i];
+      const dd = Math.hypot(d.x - wx, d.y - wy);
+      const r = Math.max(hitRadius, (d.pavedW || 8) * 0.65);
+      if (dd <= r && dd < bestD) {
+        bestD = dd;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      const [removed] = this.roadDecors.splice(bestIdx, 1);
+      this.version++;
+      return removed;
+    }
+    return null;
   }
 
   computeLandmarkPlacement(kind, wx, wy, roadGraph = null, terrain = null) {
@@ -3226,6 +3393,7 @@ export class ZoneManager {
       streetProps: Array.from(this.streetProps.values()).map((sp) => ({ ...sp, gateTimers: undefined })),
       freeProps: Array.isArray(this.freeProps) ? this.freeProps.map((fp) => ({ ...fp })) : [],
       landmarks: Array.isArray(this.landmarks) ? this.landmarks.map((lm) => ({ ...lm })) : [],
+      roadDecors: Array.isArray(this.roadDecors) ? this.roadDecors.map((rd) => ({ ...rd })) : [],
       zones: Array.from(this.zones.values()).map((z) => ({
         id: z.id,
         kind: z.kind || (z.type === 'park' ? 'park' : 'zone'),
@@ -3276,6 +3444,7 @@ export class ZoneManager {
     this.streetProps.clear();
     this.freeProps = [];
     this.landmarks = [];
+    this.roadDecors = [];
     this.citizens = [];
     this.recentPops = [];
     if (!data) {
@@ -3283,7 +3452,7 @@ export class ZoneManager {
       return;
     }
 
-    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, freeProps, landmarks, and legacy zones)
+    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, freeProps, landmarks, roadDecors, and legacy zones)
     if (data.format === 'poly_zones_v2' && Array.isArray(data.zones)) {
       this._nextId = Math.max(this._nextId, data.nextId || 1);
       if (Array.isArray(data.freeProps)) {
@@ -3291,6 +3460,9 @@ export class ZoneManager {
       }
       if (Array.isArray(data.landmarks)) {
         this.landmarks = data.landmarks.filter((lm) => lm && lm.kind && typeof lm.x === 'number').map((lm) => ({ ...lm }));
+      }
+      if (Array.isArray(data.roadDecors)) {
+        this.roadDecors = data.roadDecors.filter((rd) => rd && rd.kind && typeof rd.x === 'number').map((rd) => ({ ...rd }));
       }
       if (Array.isArray(data.busStops)) {
         for (const bs of data.busStops) {

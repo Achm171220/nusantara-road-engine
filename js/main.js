@@ -11,7 +11,7 @@ import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundar
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
 import { dist, quadTangent, splitQuad, quadLength } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad, buildInterchangePreset } from './slipRoads.js';
-import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, FREE_NATURE_TYPES, LANDMARK_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
+import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, FREE_NATURE_TYPES, LANDMARK_TYPES, ROAD_DECOR_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
 
 // ==================== App State ====================
 const canvas = document.getElementById('game-canvas');
@@ -28,8 +28,9 @@ let isInGame = false;
 let dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
 const uiState = {
-  tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'zone' | 'service' | 'upgrade' | 'delete' | 'pan'
+  tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'decor' | 'zone' | 'service' | 'upgrade' | 'delete' | 'pan'
   roadSubTool: 'straight', // 'straight' | 'curve' | 'slip'
+  decorBrush: 'traffic_light', // 'traffic_light' | 'zebra_cross' | 'left_turn_direct' | 'straight_t' | 'jpo' | 'zoss' | 'no_stop' | 'yellow_box' | 'speed_bump' | 'rhk_motor' | 'street_lamp' | 'cctv_etle' | 'erase'
   zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'nature' | 'landmark' | 'erase'
   natureBrush: 'tree_shade', // 'tree_shade' | 'tree_pine' | 'tree_palm' | 'flower' | 'bush' | 'rock' | 'bench' | 'lamp'
   landmarkBrush: 'tugu_jogja', // 'tugu_jogja' | 'jam_gadang' | 'tugu_pahlawan' | 'pancoran' | 'bundaran_hi' | 'gwk' | 'monas'
@@ -284,6 +285,7 @@ const el = {
   roadTypeStrip: document.getElementById('road-type-strip'),
   zoneBrushStrip: document.getElementById('zone-brush-strip'),
   serviceBrushStrip: document.getElementById('service-brush-strip'),
+  decorBrushStrip: document.getElementById('decor-brush-strip'),
   slipOptionsStrip: document.getElementById('slip-options-strip'),
   btnRotateInterchange: document.getElementById('btn-rotate-interchange'),
   btnFinishRoad: document.getElementById('btn-finish-road'),
@@ -465,6 +467,11 @@ function updateBuildHint() {
       ? 'Pilih End Anchor pada lajur tujuan · Klik kanan / "Selesai" batal'
       : 'Slip Anchor: Klik lajur jalan untuk pasang Start Node (mendukung banyak slip road di 1 ruas!)',
     roundabout: 'Klik area peta untuk menempatkan bundaran',
+    decor: (() => {
+      if (uiState.decorBrush === 'erase') return 'Klik dekorasi jalan (atau simpang) yang ingin dihapus';
+      const dSpec = ROAD_DECOR_TYPES[uiState.decorBrush] || ROAD_DECOR_TYPES.traffic_light;
+      return `Dekorasi Jalan · ${dSpec.name}: Klik pada ruas jalan atau persimpangan untuk memasang`;
+    })(),
     zone: (() => {
       if (uiState.zoneBrush === 'erase') return 'Klik bangunan, taman, pohon RTH, atau halte yang ingin dihapus';
       if (uiState.zoneBrush === 'nature') {
@@ -1779,6 +1786,15 @@ function initGameUI() {
       });
     });
   }
+  if (el.decorBrushStrip) {
+    el.decorBrushStrip.querySelectorAll('.decor-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.decorBrush = btn.dataset.decor || 'traffic_light';
+        el.decorBrushStrip.querySelectorAll('.decor-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        updateBuildHint();
+      });
+    });
+  }
   if (el.slipOptionsStrip) {
     el.slipOptionsStrip.querySelectorAll('.slip-lanes-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2423,6 +2439,7 @@ function setTool(tool) {
   const econStrip = document.getElementById('economy-panel-strip');
   const isZone = tool === 'zone';
   const isService = tool === 'service';
+  const isDecor = tool === 'decor';
   const isSlip = tool === 'slip';
   const showRoadStrip = isDrawRoad || tool === 'upgrade';
 
@@ -2434,6 +2451,7 @@ function setTool(tool) {
   }
   if (el.roadTypeStrip) el.roadTypeStrip.classList.toggle('hidden', !showRoadStrip);
   if (el.slipOptionsStrip) el.slipOptionsStrip.classList.toggle('hidden', !isSlip);
+  if (el.decorBrushStrip) el.decorBrushStrip.classList.toggle('hidden', !isDecor);
   if (el.zoneBrushStrip) el.zoneBrushStrip.classList.toggle('hidden', !isZone);
   if (el.serviceBrushStrip) el.serviceBrushStrip.classList.toggle('hidden', !isService);
   if (editStrip) editStrip.classList.toggle('hidden', !isEditGroup);
@@ -3043,6 +3061,58 @@ function handleWorldClick(wx, wy, shiftKey = false) {
     return;
   }
 
+  if (uiState.tool === 'decor') {
+    const dKind = uiState.decorBrush || 'traffic_light';
+    if (dKind === 'erase') {
+      const preSnap = captureCitySnapshot();
+      const removed = zoneManager.removeRoadDecorAt(wx, wy, Math.max(11, 15 / camera.zoom));
+      if (removed) {
+        globalUndoStack.push(preSnap);
+        if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+        globalRedoStack.length = 0;
+        updateHistoryButtons();
+        const sp = ROAD_DECOR_TYPES[removed.kind];
+        showToast(`${sp ? sp.name : 'Dekorasi jalan'} dihapus`, 1300);
+        return;
+      }
+      // Also allow turning off junction signals / yellow box when clicking a junction with erase!
+      const jNode = roadGraph.findNearestNode(wx, wy, Math.max(14, 18 / camera.zoom));
+      if (jNode && roadGraph.getNodeDegree(jNode.id) >= 3 && (jNode.signalMode !== 'none' || jNode.showYellowBox)) {
+        pushGlobalUndo();
+        jNode.signalMode = 'none';
+        jNode.showYellowBox = false;
+        jNode._userConfiguredSignals = true;
+        jNode._userConfiguredMarkings = true;
+        roadGraph.version++;
+        rebuildLaneGraph();
+        showToast('Lampu lalin & Yellow Box persimpangan dinonaktifkan', 1500);
+        return;
+      }
+      showToast('Tidak ada dekorasi jalan di titik ini', 1200);
+      return;
+    }
+
+    const preSnap = captureCitySnapshot();
+    const res = zoneManager.addRoadDecor(dKind, wx, wy, roadGraph);
+    if (res.ok) {
+      globalUndoStack.push(preSnap);
+      if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+      globalRedoStack.length = 0;
+      updateHistoryButtons();
+      if (res.activatedJunction) rebuildLaneGraph();
+      const sp = ROAD_DECOR_TYPES[dKind];
+      showToast(
+        res.activatedJunction
+          ? `${sp ? sp.name : dKind} diaktifkan di persimpangan`
+          : `${sp ? sp.name : dKind} terpasang`,
+        1400
+      );
+    } else if (res.reason) {
+      showToast(`⚠ ${res.reason}`, 1500);
+    }
+    return;
+  }
+
   if (uiState.tool === 'zone') {
     if (uiState.zoneBrush === 'erase') {
       const hitSp = zoneManager.findStreetPropAt(wx, wy, Math.max(14, 18 / camera.zoom));
@@ -3306,6 +3376,17 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       updateHistoryButtons();
       const lmSpec = LANDMARK_TYPES[hitLm.kind];
       showToast(`${lmSpec ? lmSpec.name : 'Landmark'} dihapus`, 1300);
+      return;
+    }
+    const preRdSnap = captureCitySnapshot();
+    const hitRd = zoneManager.removeRoadDecorAt(wx, wy, Math.max(9, 13 / camera.zoom));
+    if (hitRd) {
+      globalUndoStack.push(preRdSnap);
+      if (globalUndoStack.length > MAX_GLOBAL_HISTORY) globalUndoStack.shift();
+      globalRedoStack.length = 0;
+      updateHistoryButtons();
+      const rdSpec = ROAD_DECOR_TYPES[hitRd.kind];
+      showToast(`${rdSpec ? rdSpec.name : 'Dekorasi jalan'} dihapus`, 1300);
       return;
     }
     const segHit = roadGraph.findNearestSegment(wx, wy, Math.max(10, 14 / camera.zoom));
@@ -4337,6 +4418,8 @@ function initInput() {
     else if (e.key === '3') setTool('roundabout');
     else if (e.key === '4') setTool('slip');
     else if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) setTool('zone');
+    else if (e.key.toLowerCase() === 'd' && !e.ctrlKey && !e.metaKey) setTool('decor');
+    else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey) setTool('service');
     else if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey && el.btnTimeOfDay) el.btnTimeOfDay.click();
     else if (e.key.toLowerCase() === 'u') setTool('upgrade');
     else if (e.key.toLowerCase() === 'k') {
@@ -4411,6 +4494,11 @@ function loop(now) {
       let steps = 0;
       while (accumulator >= FIXED_DT && steps < 4) {
         sim.step(FIXED_DT);
+        if (sim.stats && sim.stats.spbuEarnedBuffer > 0) {
+          uiState.budget += sim.stats.spbuEarnedBuffer;
+          sim.stats.spbuEarnedBuffer = 0;
+          updateEconomyHUD();
+        }
         if (sim.simSpeed > 0) {
           zoneManager.update(FIXED_DT * sim.simSpeed, roadGraph, sim);
           uiState.econTimer += FIXED_DT * sim.simSpeed;
