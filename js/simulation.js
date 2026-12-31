@@ -46,6 +46,7 @@ export class TrafficSimulation {
       count: 0,
       avgSpeedKmh: 0,
       congestionPct: 0,
+      spbuRefuels: 0,
     };
     this.congestionBySeg = new Map();
   }
@@ -2015,35 +2016,85 @@ export class TrafficSimulation {
         this._releaseLotSlot(v);
         return;
       }
-      // If saved exit lane was rebuilt/missing or is a dead-end with no continuation, pick a live lane on the same segment
-      const isBadExitLane = (l) =>
-        !l || !l.lut || l.lut.length < 3 ||
-        (l.outgoingConnectors && l.outgoingConnectors.length === 0) ||
-        (this.laneGraph.despawnLanes && this.laneGraph.despawnLanes.has(l.id));
-      if (isBadExitLane(lane) && zone.roadSegId) {
-        let bestAlt = null;
-        for (const cand of this.laneGraph.lanes.values()) {
-          if (cand.isConnector || cand.segId !== zone.roadSegId) continue;
-          if (v.spec.heavy && cand.noHeavyVehicles) continue;
-          if (!isBadExitLane(cand)) {
-            bestAlt = cand;
-            break;
-          }
-          if (!bestAlt && cand.lut && cand.lut.length >= 3) bestAlt = cand;
-        }
-        if (bestAlt) {
-          lane = bestAlt;
-          v.lotExitLaneId = lane.id;
-          v.lotExitS = this._projectPointOntoLUT(lane.lut, v.x, v.y);
-        }
-      }
-      if (!lane || !lane.lut || lane.lut.length < 2) {
+      const access = getLotAccessSpec(zone);
+      if (!access) {
         v.dead = true;
         this._releaseLotSlot(v);
         return;
       }
-      const access = getLotAccessSpec(zone);
-      if (!access) {
+
+      let isCarefulUturn = false;
+      let crossCheckLane = null;
+      let crossCheckS = 0;
+
+      if (access.oneWayDriveThrough && zone.roadSegId) {
+        // SPBU 1-way exit: find BOTH same-direction kerbside lane AND opposite-direction lane (for careful U-turn!)
+        const outDx = Math.cos(access.parkAngleOut);
+        const outDy = Math.sin(access.parkAngleOut);
+        const seg = this.roadGraph && this.roadGraph.segments ? this.roadGraph.segments.get(zone.roadSegId) : null;
+        const hasMedianBarrier = Boolean(seg && (seg.median || seg.type === 'toll'));
+        let sameDirLane = null;
+        let oppDirLane = null;
+
+        for (const cand of this.laneGraph.lanes.values()) {
+          if (cand.isConnector || cand.segId !== zone.roadSegId || !cand.lut || cand.lut.length < 3) continue;
+          if (v.spec.heavy && cand.noHeavyVehicles) continue;
+          const projS = this._projectPointOntoLUT(cand.lut, access.exitPt.x, access.exitPt.y);
+          const cp = sampleLUT(cand.lut, projS);
+          const dot = Math.cos(cp.angle) * outDx + Math.sin(cp.angle) * outDy;
+          if (dot > 0.35) {
+            // Prefer kerbside lane (lanePos === 0) matching the SPBU side
+            if (!sameDirLane || (cand.lanePos === 0 && sameDirLane.lanePos !== 0) || cand.id === v.lotExitLaneId) {
+              sameDirLane = cand;
+            }
+          } else if (dot < -0.35 && !hasMedianBarrier) {
+            if (!oppDirLane || (cand.lanePos === 0 && oppDirLane.lanePos !== 0)) {
+              oppDirLane = cand;
+            }
+          }
+        }
+
+        // Decide once per SPBU visit: ~72% continue straight in same direction, ~28% careful U-turn to opposite lane!
+        if (v.lotWantsUturn === undefined) {
+          v.lotWantsUturn = Boolean(oppDirLane) && Math.random() < 0.28;
+        }
+        if (v.lotWantsUturn && oppDirLane) {
+          lane = oppDirLane;
+          isCarefulUturn = true;
+          crossCheckLane = sameDirLane;
+          if (sameDirLane) {
+            crossCheckS = this._projectPointOntoLUT(sameDirLane.lut, access.exitPt.x, access.exitPt.y);
+          }
+        } else if (sameDirLane) {
+          lane = sameDirLane;
+        }
+        if (lane) v.lotExitLaneId = lane.id;
+      } else {
+        // Non-SPBU lots: if saved exit lane was rebuilt/missing or is a dead-end, pick a live lane on the same segment
+        const isBadExitLane = (l) =>
+          !l || !l.lut || l.lut.length < 3 ||
+          (l.outgoingConnectors && l.outgoingConnectors.length === 0) ||
+          (this.laneGraph.despawnLanes && this.laneGraph.despawnLanes.has(l.id));
+        if (isBadExitLane(lane) && zone.roadSegId) {
+          let bestAlt = null;
+          for (const cand of this.laneGraph.lanes.values()) {
+            if (cand.isConnector || cand.segId !== zone.roadSegId) continue;
+            if (v.spec.heavy && cand.noHeavyVehicles) continue;
+            if (!isBadExitLane(cand)) {
+              bestAlt = cand;
+              break;
+            }
+            if (!bestAlt && cand.lut && cand.lut.length >= 3) bestAlt = cand;
+          }
+          if (bestAlt) {
+            lane = bestAlt;
+            v.lotExitLaneId = lane.id;
+            v.lotExitS = this._projectPointOntoLUT(lane.lut, v.x, v.y);
+          }
+        }
+      }
+
+      if (!lane || !lane.lut || lane.lut.length < 2) {
         v.dead = true;
         this._releaseLotSlot(v);
         return;
@@ -2061,34 +2112,49 @@ export class TrafficSimulation {
         }
       }
       const exitAnchorS = access.oneWayDriveThrough
-        ? this._projectPointOntoLUT(lane.lut, access.exitPt.x, access.exitPt.y) + 6.5
+        ? this._projectPointOntoLUT(lane.lut, access.exitPt.x, access.exitPt.y) + (isCarefulUturn ? 7.5 : 6.5)
         : (v.lotExitS || 0) + 9.5;
       const rawMergeS = Math.max(2, exitAnchorS);
       const mergeS = clamp(Math.min(rawMergeS, maxMergeS), 1.0, Math.max(1.0, laneLen - 1.5));
-      if (!this._isLaneSafeForMerge(lane, mergeS, v.spec.length + 6.5, laneMap)) {
-        // Wait smoothly for a safe gap on the main road
+
+      // Safety check: for careful U-turn, verify BOTH the near lane being crossed AND the opposite target lane are clear!
+      const mergeClearGap = isCarefulUturn ? v.spec.length + 10.0 : v.spec.length + 6.5;
+      if (!this._isLaneSafeForMerge(lane, mergeS, mergeClearGap, laneMap)) {
+        v.lotDwellTimer = 0.35;
+        return;
+      }
+      if (isCarefulUturn && crossCheckLane && !this._isLaneSafeForMerge(crossCheckLane, crossCheckS, v.spec.length + 8.5, laneMap)) {
         v.lotDwellTimer = 0.35;
         return;
       }
 
+      if (access.type === 'spbu' && !v._spbuCounted) {
+        v._spbuCounted = true;
+        this.stats.spbuRefuels = (this.stats.spbuRefuels || 0) + 1;
+      }
+
       const endPose = sampleLUT(lane.lut, mergeS);
-      // Exit smoothly: for 1-way SPBU drive-through, glide straight forward out the exit gate; for bays, perpendicular out!
+      // Exit smoothly: same-direction glides straight out; careful U-turn curves wider & slower across to opposite lane!
       const outAng = access.parkAngleOut;
       const outDx = Math.cos(outAng);
       const outDy = Math.sin(outAng);
       const chord = dist(v.x, v.y, endPose.x, endPose.y);
-      const hStart = access.oneWayDriveThrough
-        ? Math.max(4.0, Math.min(9.5, chord * 0.46))
-        : Math.max(2.6, Math.min(7.2, chord * 0.48));
-      const hEnd = access.oneWayDriveThrough
-        ? Math.max(4.2, Math.min(9.5, chord * 0.46))
-        : Math.max(2.8, Math.min(8.2, chord * 0.48));
+      const hStart = isCarefulUturn
+        ? Math.max(3.8, Math.min(7.5, chord * 0.38))
+        : access.oneWayDriveThrough
+          ? Math.max(4.0, Math.min(9.5, chord * 0.46))
+          : Math.max(2.6, Math.min(7.2, chord * 0.48));
+      const hEnd = isCarefulUturn
+        ? Math.max(4.5, Math.min(9.0, chord * 0.42))
+        : access.oneWayDriveThrough
+          ? Math.max(4.2, Math.min(9.5, chord * 0.46))
+          : Math.max(2.8, Math.min(8.2, chord * 0.48));
       const lut = this._buildBezierLUT(
         { x: v.x, y: v.y },
         { x: v.x + outDx * hStart, y: v.y + outDy * hStart },
         { x: endPose.x - Math.cos(endPose.angle) * hEnd, y: endPose.y - Math.sin(endPose.angle) * hEnd },
         { x: endPose.x, y: endPose.y },
-        access.oneWayDriveThrough ? 22 : 18
+        isCarefulUturn ? 26 : access.oneWayDriveThrough ? 22 : 18
       );
       this._releaseLotSlot(v);
       v.lane = lane;
@@ -2096,8 +2162,10 @@ export class TrafficSimulation {
       v.lotLut = lut;
       v.lotS = 0;
       v.lotDisappear = false;
+      v.lotWantsUturn = undefined;
+      v._spbuCounted = false;
       v.lotExitS = mergeS;
-      v.signal = 'right';
+      v.signal = isCarefulUturn ? 'right' : 'left';
       return;
     }
 

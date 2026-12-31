@@ -819,17 +819,29 @@ function computeCityEconomy() {
   let commCount = 0;
   let indCount = 0;
   let tollGateCount = 0;
+  let spbuBaseIncome = 0;
+  let spbuBaseRestock = 0;
   let serviceMaint = 0;
   if (zoneManager.zones) {
     for (const z of zoneManager.zones.values()) {
       if (z.type === 'commercial') commCount += Math.max(1, z.level || 1);
       else if (z.type === 'industrial') indCount += Math.max(1, z.level || 1);
       else if (z.type === 'tollgate') tollGateCount += 1;
-      else if (isServiceType(z.type)) {
+      else if (z.type === 'spbu_pertamina' || z.type === 'spbu_shell' || z.type === 'spbu_vivo') {
+        // Pemasukan penjualan BBM & pengeluaran stok ulang tangki BBM
+        const isShell = z.type === 'spbu_shell';
+        spbuBaseIncome += isShell ? 2950000 : 2650000;
+        spbuBaseRestock += isShell ? 1320000 : 1150000;
+        serviceMaint += SERVICE_MAINT_COST[z.type] ?? 400000;
+      } else if (isServiceType(z.type)) {
         serviceMaint += SERVICE_MAINT_COST[z.type] ?? 500000;
       }
     }
   }
+
+  const recentRefuels = Math.min(40, sim && sim.stats ? (sim.stats.spbuRefuels || 0) : 0);
+  const spbuIncome = spbuBaseIncome > 0 ? Math.round(spbuBaseIncome + recentRefuels * 140000) : 0;
+  const spbuRestockCost = spbuBaseRestock > 0 ? Math.round(spbuBaseRestock + recentRefuels * 62000) : 0;
 
   const taxIncome = Math.round((pop * 65000 + commCount * 2800000 + indCount * 3500000) * moodFactor);
   // Dana perimbangan awal ala SimCity 4 / TheoTown agar kota kecil tidak langsung minus
@@ -855,17 +867,19 @@ function computeCityEconomy() {
   const tollIncome = uiState.hasStartedBuilding
     ? Math.round(tollGateCount * 1500000 + tollLen * 22000)
     : 0;
-  const totalServiceMaint = uiState.hasStartedBuilding ? Math.round(serviceMaint) : 0;
-  const totalIncome = taxIncome + earlyGrant + tollIncome;
+  const totalServiceMaint = uiState.hasStartedBuilding ? Math.round(serviceMaint + spbuRestockCost) : 0;
+  const totalIncome = taxIncome + earlyGrant + tollIncome + spbuIncome;
   const rawNet = totalIncome - roadMaint - totalServiceMaint;
   const netIncome = uiState.hasStartedBuilding ? rawNet : Math.max(0, rawNet);
 
   uiState.incomeTax = taxIncome;
-  uiState.incomeOther = earlyGrant + tollIncome;
+  uiState.incomeOther = earlyGrant + tollIncome + spbuIncome;
+  uiState.incomeSpbu = spbuIncome;
+  uiState.costSpbuRestock = spbuRestockCost;
   uiState.maintenanceRoad = roadMaint;
   uiState.maintenanceService = totalServiceMaint;
   uiState.netIncome = netIncome;
-  return { taxIncome, tollIncome, earlyGrant, roadMaint, serviceMaint: totalServiceMaint, netIncome };
+  return { taxIncome, tollIncome, spbuIncome, spbuRestockCost, earlyGrant, roadMaint, serviceMaint: totalServiceMaint, netIncome };
 }
 
 function updateEconomyHUD() {
@@ -918,11 +932,16 @@ function updateRciStatsModal() {
   setTxt('rci-modal-i-count', `${iTotal} unit`);
   setTxt('rci-modal-i-meta', `Lv1: ${counts.industrial[0]} · Lv2: ${counts.industrial[1]} · Lv3: ${counts.industrial[2]}`);
 
-  const totalMaint = (uiState.maintenanceRoad || 0) + (uiState.maintenanceService || 0);
+  const spbuIn = uiState.incomeSpbu || 0;
+  const spbuOut = uiState.costSpbuRestock || 0;
+  const otherExSpbu = Math.max(0, (uiState.incomeOther || 0) - spbuIn);
+  const maintExSpbu = Math.max(0, (uiState.maintenanceRoad || 0) + (uiState.maintenanceService || 0) - spbuOut);
   setTxt('rci-modal-budget', formatRupiah(uiState.budget));
   setTxt('rci-modal-tax', `+${formatRupiah(uiState.incomeTax || 0)}`);
-  setTxt('rci-modal-other', `+${formatRupiah(uiState.incomeOther || 0)}`);
-  setTxt('rci-modal-maint', `-${formatRupiah(totalMaint)}`);
+  setTxt('rci-modal-other', `+${formatRupiah(otherExSpbu)}`);
+  setTxt('rci-modal-spbu-in', `+${formatRupiah(spbuIn)}`);
+  setTxt('rci-modal-spbu-out', `-${formatRupiah(spbuOut)}`);
+  setTxt('rci-modal-maint', `-${formatRupiah(maintExSpbu)}`);
   const netEl = document.getElementById('rci-modal-net');
   if (netEl) {
     const net = uiState.netIncome || 0;
@@ -4378,6 +4397,7 @@ function loop(now) {
             uiState.econTimer -= 5.0;
             computeCityEconomy();
             uiState.budget += uiState.netIncome;
+            if (sim && sim.stats) sim.stats.spbuRefuels = 0;
             updateEconomyHUD();
           }
         }

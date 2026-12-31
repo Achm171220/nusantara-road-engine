@@ -2677,6 +2677,111 @@ export class GameRenderer {
         // Side spectator benches
         ctx.fillStyle = '#0ea5e9';
         ctx.fillRect(-cw * 0.25, -hd + 1.0, cw * 0.5, 1.0);
+
+        // Animated citizens playing Futsal/Football & flying Indonesian Kites (Layang-Layang)
+        if (showDetail) {
+          const t = simTime || 0;
+          const seed = (zone.seed || 0.3) * 10;
+          // 1. Moving soccer ball + 3v3 players
+          const bx = Math.sin(t * 1.15 + seed) * (cw * 0.32) + Math.cos(t * 2.1 + seed) * 1.1;
+          const by = Math.cos(t * 0.92 + seed * 1.3) * (ch * 0.28);
+          const teamCols = ['#ef4444', '#2563eb'];
+          for (let p = 0; p < 6; p++) {
+            const team = p < 3 ? 0 : 1;
+            const homeX = (team === 0 ? -1 : 1) * (cw * 0.14 + (p % 3) * (cw * 0.08));
+            const homeY = ((p % 3) - 1) * (ch * 0.24);
+            const chase = p % 3 === 1 ? 0.58 : 0.28;
+            const px = homeX + (bx - homeX) * chase + Math.sin(t * 2.6 + p * 2.1 + seed) * 0.85;
+            const py = homeY + (by - homeY) * chase + Math.cos(t * 2.3 + p * 1.7 + seed) * 0.75;
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+            ctx.beginPath();
+            ctx.ellipse(px + 0.22, py + 0.26, 0.62, 0.45, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = teamCols[team];
+            ctx.beginPath();
+            ctx.arc(px, py, 0.58, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(px - 0.06, py - 0.08, 0.32, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // Soccer ball
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+          ctx.beginPath();
+          ctx.arc(bx + 0.18, by + 0.2, 0.36, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(bx, by, 0.36, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.arc(bx + 0.08, by - 0.05, 0.13, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 2. Citizens flying colorful Indonesian kites (Layang-Layang) near field corners
+          const kiteSpecs = [
+            { x: -hw + 2.4, y: hd - 2.3, col1: '#ef4444', col2: '#ffffff', ph: 0.4 },
+            { x: hw - 2.6, y: hd - 2.2, col1: '#facc15', col2: '#0ea5e9', ph: 2.3 },
+          ];
+          for (let ki = 0; ki < kiteSpecs.length; ki++) {
+            const ks = kiteSpecs[ki];
+            const swayX = Math.sin(t * 1.9 + ks.ph + seed) * 1.35;
+            const swayY = Math.cos(t * 1.5 + ks.ph + seed) * 0.85;
+            const kx = ks.x + 2.2 + swayX;
+            const ky = ks.y - 3.6 + swayY;
+            // Person holding kite string
+            ctx.fillStyle = ki === 0 ? '#f97316' : '#06b6d4';
+            ctx.beginPath();
+            ctx.arc(ks.x, ks.y, 0.56, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(ks.x, ks.y - 0.08, 0.30, 0, Math.PI * 2);
+            ctx.fill();
+            // Taut kite string
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+            ctx.lineWidth = 0.22;
+            ctx.beginPath();
+            ctx.moveTo(ks.x, ks.y);
+            ctx.quadraticCurveTo((ks.x + kx) * 0.5 - 0.5, (ks.y + ky) * 0.5 + 0.6, kx, ky);
+            ctx.stroke();
+            // Kite shadow on grass
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+            ctx.beginPath();
+            ctx.ellipse(kx + 1.4, ky + 2.2, 0.7, 0.45, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            // Fluttering ribbon tail
+            ctx.strokeStyle = ks.col1;
+            ctx.lineWidth = 0.28;
+            ctx.beginPath();
+            ctx.moveTo(kx, ky + 0.8);
+            ctx.quadraticCurveTo(kx + Math.sin(t * 5.2 + ki) * 0.7, ky + 1.7, kx - 0.3 + Math.cos(t * 4.6 + ki) * 0.8, ky + 2.6);
+            ctx.stroke();
+            // Diamond Indonesian kite (Layang-layang wajik)
+            ctx.save();
+            ctx.translate(kx, ky);
+            ctx.rotate(Math.sin(t * 2.4 + ks.ph) * 0.28);
+            ctx.fillStyle = ks.col1;
+            ctx.beginPath();
+            ctx.moveTo(0, -1.05);
+            ctx.lineTo(0.82, 0);
+            ctx.lineTo(0, 1.05);
+            ctx.lineTo(-0.82, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = ks.col2;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(0.82, 0);
+            ctx.lineTo(0, 1.05);
+            ctx.lineTo(-0.82, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+        }
       } else if (zone.type === 'sports_large') {
         // LAPANGAN OLAHRAGA BESAR: Stadion Mini dengan lintasan lari terakota, lapangan sepak bola bergaris & tribun!
         ctx.fillStyle = '#cbd5e1';
@@ -2726,6 +2831,141 @@ export class GameRenderer {
           ctx.beginPath();
           ctx.arc(fx, fy, 1.0, 0, Math.PI * 2);
           ctx.fill();
+        }
+
+        // Animated 5v5 Football match + track joggers + kite-flying citizens at stadium corners!
+        if (showDetail) {
+          const t = simTime || 0;
+          const seed = (zone.seed || 0.7) * 10;
+          const bx = Math.sin(t * 1.05 + seed) * (pw * 0.36) + Math.cos(t * 1.9 + seed) * 1.4;
+          const by = Math.cos(t * 0.85 + seed * 1.2) * (ph * 0.30);
+
+          // 1. Goalkeepers (2)
+          for (const gSide of [-1, 1]) {
+            const gx = gSide * (pw * 0.5 - 1.5);
+            const gy = Math.max(-pbH * 0.32, Math.min(pbH * 0.32, by * 0.65));
+            ctx.fillStyle = gSide === -1 ? '#f59e0b' : '#10b981';
+            ctx.beginPath();
+            ctx.arc(gx, gy, 0.6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(gx, gy - 0.08, 0.32, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // 2. Outfield football players (4v4: Merah vs Biru)
+          const formations = [
+            [-0.28, -0.22], [-0.26, 0.22], [-0.10, -0.10], [-0.08, 0.14],
+            [0.28, -0.22], [0.26, 0.22], [0.10, 0.10], [0.08, -0.14],
+          ];
+          for (let p = 0; p < formations.length; p++) {
+            const team = p < 4 ? 0 : 1;
+            const homeX = formations[p][0] * pw;
+            const homeY = formations[p][1] * ph;
+            const chase = p % 4 >= 2 ? 0.55 : 0.24;
+            const px = homeX + (bx - homeX) * chase + Math.sin(t * 2.5 + p * 1.8 + seed) * 1.1;
+            const py = homeY + (by - homeY) * chase + Math.cos(t * 2.2 + p * 1.5 + seed) * 0.9;
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+            ctx.beginPath();
+            ctx.ellipse(px + 0.24, py + 0.28, 0.65, 0.48, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = team === 0 ? '#ef4444' : '#2563eb';
+            ctx.beginPath();
+            ctx.arc(px, py, 0.62, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(px - 0.06, py - 0.08, 0.34, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Soccer ball
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+          ctx.beginPath();
+          ctx.arc(bx + 0.2, by + 0.22, 0.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(bx, by, 0.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.arc(bx + 0.08, by - 0.06, 0.14, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 3. Joggers on terracotta running track
+          for (let j = 0; j < 2; j++) {
+            const angJ = t * (0.55 + j * 0.14) + j * Math.PI + seed;
+            const jx = Math.cos(angJ) * (trW * 0.45);
+            const jy = Math.sin(angJ) * (trH * 0.43);
+            ctx.fillStyle = j === 0 ? '#facc15' : '#ec4899';
+            ctx.beginPath();
+            ctx.arc(jx, jy, 0.56, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(jx, jy - 0.06, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // 4. Residents flying Indonesian kites (Layang-Layang) at the grassy outer corners
+          const largeKites = [
+            { x: -hw + 4.4, y: hd - 3.6, col1: '#ef4444', col2: '#ffffff', ph: 0.7 },
+            { x: hw - 4.4, y: hd - 3.6, col1: '#38bdf8', col2: '#facc15', ph: 2.1 },
+            { x: hw - 4.6, y: -hd + 3.6, col1: '#a855f7', col2: '#fde047', ph: 3.9 },
+          ];
+          for (let ki = 0; ki < largeKites.length; ki++) {
+            const ks = largeKites[ki];
+            const swayX = Math.sin(t * 1.8 + ks.ph + seed) * 1.5;
+            const swayY = Math.cos(t * 1.4 + ks.ph + seed) * 0.95;
+            const kx = ks.x + (ks.x < 0 ? 2.4 : -2.4) + swayX;
+            const ky = ks.y - 4.2 + swayY;
+            ctx.fillStyle = ki === 0 ? '#f97316' : ki === 1 ? '#14b8a6' : '#eab308';
+            ctx.beginPath();
+            ctx.arc(ks.x, ks.y, 0.58, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(ks.x, ks.y - 0.08, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.70)';
+            ctx.lineWidth = 0.24;
+            ctx.beginPath();
+            ctx.moveTo(ks.x, ks.y);
+            ctx.quadraticCurveTo((ks.x + kx) * 0.5, (ks.y + ky) * 0.5 + 0.7, kx, ky);
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+            ctx.beginPath();
+            ctx.ellipse(kx + 1.6, ky + 2.5, 0.78, 0.48, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = ks.col1;
+            ctx.lineWidth = 0.3;
+            ctx.beginPath();
+            ctx.moveTo(kx, ky + 0.9);
+            ctx.quadraticCurveTo(kx + Math.sin(t * 5.0 + ki) * 0.8, ky + 1.9, kx - 0.3 + Math.cos(t * 4.4 + ki) * 0.9, ky + 2.9);
+            ctx.stroke();
+            ctx.save();
+            ctx.translate(kx, ky);
+            ctx.rotate(Math.sin(t * 2.2 + ks.ph) * 0.26);
+            ctx.fillStyle = ks.col1;
+            ctx.beginPath();
+            ctx.moveTo(0, -1.18);
+            ctx.lineTo(0.92, 0);
+            ctx.lineTo(0, 1.18);
+            ctx.lineTo(-0.92, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = ks.col2;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(0.92, 0);
+            ctx.lineTo(0, 1.18);
+            ctx.lineTo(-0.92, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
         }
       } else if (zone.type === 'spbu_pertamina' || zone.type === 'spbu_shell' || zone.type === 'spbu_vivo') {
         // POM BENSIN (SPBU) 3 BRAND INDONESIA: PERTAMINA, SHELL, VIVO — Alur 1 Arah Masuk (+X) -> Isi BBM -> Keluar (-X)
