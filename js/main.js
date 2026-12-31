@@ -3739,13 +3739,20 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       const snappedEndElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
       const endElev = isAutoUnderpassMode && snappedEndElev >= 0 ? 0 : snappedEndElev;
 
+      let effectiveCtrl = midCtrl;
+      let bypassedObstacleName = null;
       if (!isAutoUnderpassMode && (startElev >= 0 || endElev >= 0)) {
         const rSpec = computeRoadGeometrySpec(uiState.buildConfig);
         const checkHW = (rSpec.pavedW || 6) * 0.5 + (uiState.parallelMode ? (rSpec.totalW || 10) * 0.65 : 0);
-        const roadObs = zoneManager.findObstacleOnRoad(uiState.buildStart, midCtrl, snap, checkHW);
-        if (roadObs) {
-          showToast(`⚠ Jalan tidak dapat melewati/menimpa ${roadObs.name}!`, 1900);
-          return;
+        const bypass = zoneManager.computeRoadBypassSuggestion(uiState.buildStart, midCtrl, snap, checkHW, currentTerrain);
+        if (bypass.blocked) {
+          if (bypass.hasBypass && bypass.bypassCtrl) {
+            effectiveCtrl = bypass.bypassCtrl;
+            bypassedObstacleName = bypass.obstacle ? bypass.obstacle.name : 'Bangunan';
+          } else {
+            showToast(`⚠ Jalan tidak dapat melewati/menimpa ${bypass.obstacle ? bypass.obstacle.name : 'Bangunan'}!`, 1900);
+            return;
+          }
         }
       }
 
@@ -3762,9 +3769,12 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       }
 
       if (uiState.parallelMode) {
-        commitParallelPair(uiState.buildStart, midCtrl, snap, startElev, endElev);
+        commitParallelPair(uiState.buildStart, effectiveCtrl, snap, startElev, endElev);
         uiState.buildConfig.elevation = endElev;
         syncDockElevation();
+        if (bypassedObstacleName) {
+          showToast(`↪ Jalan paralel otomatis berbelok mengikuti bentuk ${bypassedObstacleName}!`, 2100);
+        }
         if (connectedToExisting) {
           finishRoadChain();
         } else {
@@ -3774,14 +3784,23 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         return;
       }
       roadGraph.pushHistory();
-      const straightLen = dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y);
+      const straightLen = bypassedObstacleName
+        ? quadLength(uiState.buildStart, effectiveCtrl, snap)
+        : dist(uiState.buildStart.x, uiState.buildStart.y, snap.x, snap.y);
       if (!trySpendRoadBuild(straightLen, uiState.buildConfig.type)) return;
       const n0 = resolveSnapNode(uiState.buildStart.snap, startElev);
       const n1 = resolveSnapNode(snap, endElev);
       if (n0 && n1 && n0.id !== n1.id) {
-        const added = roadGraph.insertSegmentWithIntersections(n0.id, n1.id, { ...uiState.buildConfig });
+        const added = roadGraph.insertSegmentWithIntersections(
+          n0.id,
+          n1.id,
+          { ...uiState.buildConfig },
+          bypassedObstacleName ? effectiveCtrl : null
+        );
         rebuildLaneGraph();
-        if (n0.elevation !== n1.elevation) {
+        if (bypassedObstacleName) {
+          showToast(`↪ Jalan otomatis berbelok mengikuti bentuk ${bypassedObstacleName}!`, 2100);
+        } else if (n0.elevation !== n1.elevation) {
           showToast(`Ramp miring Lv ${n0.elevation > 0 ? '+' : ''}${n0.elevation} → ${n1.elevation > 0 ? '+' : ''}${n1.elevation} terbentuk!`);
         } else if (added.length > 1) {
           showToast(`+${added.length - 1} persimpangan terbentuk otomatis`);
@@ -3836,14 +3855,25 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         const snappedEndElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
         const endElev = isAutoUnderpassMode && snappedEndElev >= 0 ? 0 : snappedEndElev;
 
+        let effectiveCurveCtrl = uiState.curveCtrl;
+        let curveBypassName = null;
         if (!isAutoUnderpassMode && (startElev >= 0 || endElev >= 0)) {
           const rSpec = computeRoadGeometrySpec(uiState.buildConfig);
           const checkHW = (rSpec.pavedW || 6) * 0.5 + (uiState.parallelMode ? (rSpec.totalW || 10) * 0.65 : 0);
-          const roadObs = zoneManager.findObstacleOnRoad(uiState.buildStart, uiState.curveCtrl, snap, checkHW);
-          if (roadObs) {
-            showToast(`⚠ Jalan lengkung tidak dapat melewati/menimpa ${roadObs.name}!`, 1900);
-            return;
+          const bypass = zoneManager.computeRoadBypassSuggestion(uiState.buildStart, uiState.curveCtrl, snap, checkHW, currentTerrain);
+          if (bypass.blocked) {
+            if (bypass.hasBypass && bypass.bypassCtrl) {
+              effectiveCurveCtrl = bypass.bypassCtrl;
+              curveBypassName = bypass.obstacle ? bypass.obstacle.name : 'Bangunan';
+            } else {
+              showToast(`⚠ Jalan lengkung tidak dapat melewati/menimpa ${bypass.obstacle ? bypass.obstacle.name : 'Bangunan'}!`, 1900);
+              return;
+            }
           }
+        }
+        uiState.curveCtrl = effectiveCurveCtrl;
+        if (curveBypassName) {
+          showToast(`↪ Jalan lengkung otomatis berbelok mengikuti bentuk ${curveBypassName}!`, 2100);
         }
 
         // Auto 0 -> -1 -> 0 Curved Underpass!

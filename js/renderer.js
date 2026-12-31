@@ -2104,6 +2104,76 @@ export class GameRenderer {
           ctx.fillRect(-13.8, -5.6, 27.6, 1.1);
         }
       }
+
+      // Children flying colorful Indonesian kites (Layang-Layang) in residential yards during Pagi & Sore only!
+      const resSeed = zone.seed || 0.3;
+      if (showDetail && this._timeOfDay !== 'night' && (resSeed % 1) < 0.58) {
+        const t = simTime || 0;
+        const kiteCount = lvl >= 2 && (resSeed % 1) < 0.28 ? 2 : 1;
+        const resColors = [
+          ['#ef4444', '#ffffff'],
+          ['#facc15', '#0ea5e9'],
+          ['#f97316', '#fef08a'],
+          ['#22c55e', '#ffffff'],
+        ];
+        for (let ki = 0; ki < kiteCount; ki++) {
+          const px = ki === 0 ? (hw - 2.6) : (-hw + 2.8);
+          const py = -hd + 2.4;
+          const ph = resSeed * 12 + ki * 2.7;
+          const colPair = resColors[(Math.floor(resSeed * 17) + ki) % resColors.length];
+          const kx = px + (ki === 0 ? -1.4 : 1.5) + Math.sin(t * 1.9 + ph) * 1.25;
+          const ky = py - 3.4 + Math.cos(t * 1.5 + ph) * 0.78;
+          // Child standing in yard
+          ctx.fillStyle = ki === 0 ? '#3b82f6' : '#f43f5e';
+          ctx.beginPath();
+          ctx.arc(px, py, 0.48, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath();
+          ctx.arc(px, py - 0.06, 0.26, 0, Math.PI * 2);
+          ctx.fill();
+          // Taut curved kite string
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+          ctx.lineWidth = 0.2;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.quadraticCurveTo((px + kx) * 0.5 - 0.35, (py + ky) * 0.5 + 0.5, kx, ky);
+          ctx.stroke();
+          // Soft kite shadow on ground
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
+          ctx.beginPath();
+          ctx.ellipse(kx + 1.2, ky + 1.9, 0.6, 0.38, 0.3, 0, Math.PI * 2);
+          ctx.fill();
+          // Fluttering ribbon tail
+          ctx.strokeStyle = colPair[0];
+          ctx.lineWidth = 0.24;
+          ctx.beginPath();
+          ctx.moveTo(kx, ky + 0.7);
+          ctx.quadraticCurveTo(kx + Math.sin(t * 5.0 + ph) * 0.65, ky + 1.5, kx - 0.25 + Math.cos(t * 4.5 + ph) * 0.7, ky + 2.3);
+          ctx.stroke();
+          // Diamond kite (Layang-layang wajik)
+          ctx.save();
+          ctx.translate(kx, ky);
+          ctx.rotate(Math.sin(t * 2.3 + ph) * 0.28);
+          ctx.fillStyle = colPair[0];
+          ctx.beginPath();
+          ctx.moveTo(0, -0.95);
+          ctx.lineTo(0.74, 0);
+          ctx.lineTo(0, 0.95);
+          ctx.lineTo(-0.74, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = colPair[1];
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0.74, 0);
+          ctx.lineTo(0, 0.95);
+          ctx.lineTo(-0.74, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
     } else if (zone.type === 'commercial') {
       if (lvl <= 1) {
         // LEVEL 1 — MINIMARKET INDONESIA (Alfamart / Indomaret) (18×16m)
@@ -2678,8 +2748,8 @@ export class GameRenderer {
         ctx.fillStyle = '#0ea5e9';
         ctx.fillRect(-cw * 0.25, -hd + 1.0, cw * 0.5, 1.0);
 
-        // Animated citizens playing Futsal/Football & flying Indonesian Kites (Layang-Layang)
-        if (showDetail) {
+        // Animated citizens playing Futsal/Football & flying Indonesian Kites (Pagi & Sore only!)
+        if (showDetail && this._timeOfDay !== 'night') {
           const t = simTime || 0;
           const seed = (zone.seed || 0.3) * 10;
           // 1. Moving soccer ball + 3v3 players
@@ -2833,8 +2903,8 @@ export class GameRenderer {
           ctx.fill();
         }
 
-        // Animated 5v5 Football match + track joggers + kite-flying citizens at stadium corners!
-        if (showDetail) {
+        // Animated 5v5 Football match + track joggers + kite-flying citizens (Pagi & Sore only!)
+        if (showDetail && this._timeOfDay !== 'night') {
           const t = simTime || 0;
           const seed = (zone.seed || 0.7) * 10;
           const bx = Math.sin(t * 1.05 + seed) * (pw * 0.36) + Math.cos(t * 1.9 + seed) * 1.4;
@@ -11251,8 +11321,6 @@ export class GameRenderer {
         ctx.stroke();
       }
 
-      const roadInBounds = isCurveInBoundary(buildStart, ctrl, end, terrain, 14);
-      ctx.lineCap = 'round';
       const previewStartElev = buildStart.elevation ?? (buildConfig.type === 'underpass' || (buildConfig.elevation || 0) < 0 ? 0 : (buildConfig.elevation || 0));
       const previewEndSnapElev =
         snapPoint && snapPoint.node
@@ -11266,6 +11334,55 @@ export class GameRenderer {
         previewStartElev === 0 &&
         previewEndSnapElev >= 0 &&
         quadLength(buildStart, ctrl, end) >= 42;
+
+      // Gridless & Asymmetric Obstacle Detection + Bypass Recommendation Preview!
+      let bypassInfo = null;
+      if (zoneManager && !isAutoUnderpassPreview && (previewStartElev >= 0 || previewEndSnapElev >= 0)) {
+        const checkHW = (spec.pavedW || 6) * 0.5 + (uiState.parallelMode ? (spec.totalW || 10) * 0.65 : 0);
+        bypassInfo = zoneManager.computeRoadBypassSuggestion(buildStart, ctrl, end, checkHW, terrain);
+      }
+      const activeCtrl = bypassInfo && bypassInfo.hasBypass && bypassInfo.bypassCtrl ? bypassInfo.bypassCtrl : ctrl;
+      const isBlockedNoBypass = Boolean(bypassInfo && bypassInfo.blocked && !bypassInfo.hasBypass);
+      const roadInBounds = isCurveInBoundary(buildStart, activeCtrl, end, terrain, 14);
+      const previewValid = roadInBounds && !isBlockedNoBypass;
+      ctx.lineCap = 'round';
+
+      if (bypassInfo && bypassInfo.blocked && bypassInfo.obstacle) {
+        const obs = bypassInfo.obstacle;
+        ctx.save();
+        if (obs.polygon && obs.polygon.length >= 3) {
+          ctx.beginPath();
+          ctx.moveTo(obs.polygon[0].x, obs.polygon[0].y);
+          for (let oi = 1; oi < obs.polygon.length; oi++) ctx.lineTo(obs.polygon[oi].x, obs.polygon[oi].y);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.88)';
+          ctx.lineWidth = 1.8 * invScale;
+          ctx.setLineDash([5 / camera.zoom, 3 / camera.zoom]);
+          ctx.stroke();
+        } else if (obs.cx !== undefined) {
+          ctx.beginPath();
+          ctx.arc(obs.cx, obs.cy, (obs.radius || 9) + 1.2, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.88)';
+          ctx.lineWidth = 1.8 * invScale;
+          ctx.setLineDash([5 / camera.zoom, 3 / camera.zoom]);
+          ctx.stroke();
+        }
+        if (bypassInfo.hasBypass) {
+          ctx.beginPath();
+          ctx.moveTo(buildStart.x, buildStart.y);
+          ctx.quadraticCurveTo(ctrl.x, ctrl.y, end.x, end.y);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.52)';
+          ctx.lineWidth = 2.0 * invScale;
+          ctx.setLineDash([5 / camera.zoom, 4 / camera.zoom]);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
 
       if (isAutoUnderpassPreview) {
         const totalL = quadLength(buildStart, ctrl, end);
@@ -11329,9 +11446,9 @@ export class GameRenderer {
         const singleCfg = { ...buildConfig, direction: 'forward', median: false };
         const singleSpec = computeRoadGeometrySpec(singleCfg);
         const halfGap = singleSpec.totalW * 0.5 + 2.2;
-        const t0 = quadTangent(buildStart, ctrl, end, 0);
-        const tM = quadTangent(buildStart, ctrl, end, 0.5);
-        const t1 = quadTangent(buildStart, ctrl, end, 1);
+        const t0 = quadTangent(buildStart, activeCtrl, end, 0);
+        const tM = quadTangent(buildStart, activeCtrl, end, 0.5);
+        const t1 = quadTangent(buildStart, activeCtrl, end, 1);
         const n0 = { x: -t0.y, y: t0.x };
         const nM = { x: -tM.y, y: tM.x };
         const n1 = { x: -t1.y, y: t1.x };
@@ -11339,40 +11456,55 @@ export class GameRenderer {
           ctx.beginPath();
           ctx.moveTo(buildStart.x + n0.x * side * halfGap, buildStart.y + n0.y * side * halfGap);
           ctx.quadraticCurveTo(
-            ctrl.x + nM.x * side * halfGap,
-            ctrl.y + nM.y * side * halfGap,
+            activeCtrl.x + nM.x * side * halfGap,
+            activeCtrl.y + nM.y * side * halfGap,
             end.x + n1.x * side * halfGap,
             end.y + n1.y * side * halfGap
           );
-          ctx.strokeStyle = roadInBounds ? 'rgba(29, 107, 76, 0.32)' : 'rgba(229, 72, 77, 0.45)';
+          ctx.strokeStyle = previewValid ? 'rgba(29, 107, 76, 0.34)' : 'rgba(229, 72, 77, 0.45)';
           ctx.lineWidth = singleSpec.totalW + 2;
           ctx.stroke();
-          ctx.strokeStyle = roadInBounds ? 'rgba(65, 74, 80, 0.85)' : 'rgba(201, 51, 56, 0.65)';
+          ctx.strokeStyle = previewValid ? 'rgba(65, 74, 80, 0.85)' : 'rgba(201, 51, 56, 0.65)';
           ctx.lineWidth = singleSpec.pavedW;
           ctx.stroke();
-          ctx.strokeStyle = roadInBounds ? '#32d988' : '#ffd2d4';
+          ctx.strokeStyle = previewValid ? '#32d988' : '#ffd2d4';
           ctx.lineWidth = 0.65;
           ctx.setLineDash([4, 4]);
           ctx.stroke();
           ctx.setLineDash([]);
         }
       } else {
+        const isBypassRec = Boolean(bypassInfo && bypassInfo.hasBypass);
         ctx.beginPath();
         ctx.moveTo(buildStart.x, buildStart.y);
-        ctx.quadraticCurveTo(ctrl.x, ctrl.y, end.x, end.y);
-        ctx.strokeStyle = roadInBounds ? 'rgba(29, 107, 76, 0.35)' : 'rgba(229, 72, 77, 0.45)';
-        ctx.lineWidth = spec.totalW + 2.5;
+        ctx.quadraticCurveTo(activeCtrl.x, activeCtrl.y, end.x, end.y);
+        ctx.strokeStyle = !previewValid
+          ? 'rgba(229, 72, 77, 0.45)'
+          : isBypassRec
+            ? 'rgba(16, 185, 129, 0.42)'
+            : 'rgba(29, 107, 76, 0.35)';
+        ctx.lineWidth = spec.totalW + (isBypassRec ? 3.4 : 2.5);
         ctx.stroke();
 
-        ctx.strokeStyle = roadInBounds ? 'rgba(65, 74, 80, 0.88)' : 'rgba(201, 51, 56, 0.65)';
+        ctx.strokeStyle = previewValid ? 'rgba(65, 74, 80, 0.88)' : 'rgba(201, 51, 56, 0.65)';
         ctx.lineWidth = spec.pavedW;
         ctx.stroke();
 
-        ctx.strokeStyle = roadInBounds ? '#f5c451' : '#ffd2d4';
-        ctx.lineWidth = 0.65;
+        ctx.strokeStyle = !previewValid ? '#ffd2d4' : isBypassRec ? '#34d399' : '#f5c451';
+        ctx.lineWidth = isBypassRec ? 0.95 : 0.65;
         ctx.setLineDash([4, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        if (isBypassRec && bypassInfo.apexPt) {
+          ctx.fillStyle = '#10b981';
+          ctx.beginPath();
+          ctx.arc(bypassInfo.apexPt.x, bypassInfo.apexPt.y, 3.6 * invScale, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.1 * invScale;
+          ctx.stroke();
+        }
       }
 
       // Live elevation-aware auto-intersection crossing preview indicators!
@@ -11393,7 +11525,7 @@ export class GameRenderer {
         const o0 = roadGraph.nodes.get(other.n0);
         const o1 = roadGraph.nodes.get(other.n1);
         if (!o0 || !o1) continue;
-        const hits = findQuadIntersections(buildStart, ctrl, end, o0, other.ctrl, o1, 20);
+        const hits = findQuadIntersections(buildStart, activeCtrl, end, o0, other.ctrl, o1, 20);
         for (const h of hits) {
           const eNew = startElev + (endElev - startElev) * h.tA;
           const eOth = oEl.e0 + (oEl.e1 - oEl.e0) * h.tB;
@@ -11421,25 +11553,29 @@ export class GameRenderer {
 
       const endTag = !roadInBounds
         ? '⚠ DI LUAR WILAYAH'
-        : snapPoint && snapPoint.label
-          ? snapPoint.label
-          : snapPoint && snapPoint.type !== 'free'
-            ? (endElev !== startElev ? `RAMP (${endElev > 0 ? '+' : ''}${endElev})` : 'SAMBUNG')
-            : (endElev !== 0 ? `AKHIR (${endElev > 0 ? '+' : ''}${endElev})` : 'AKHIR');
-      const endPinColor = !roadInBounds ? '#c93338' : '#2c6fb8';
+        : isBlockedNoBypass
+          ? `⚠ TERHALANG ${bypassInfo.obstacle.name}`
+          : bypassInfo && bypassInfo.hasBypass
+            ? '↪ BELOK OTOMATIS ✓'
+            : snapPoint && snapPoint.label
+              ? snapPoint.label
+              : snapPoint && snapPoint.type !== 'free'
+                ? (endElev !== startElev ? `RAMP (${endElev > 0 ? '+' : ''}${endElev})` : 'SAMBUNG')
+                : (endElev !== 0 ? `AKHIR (${endElev > 0 ? '+' : ''}${endElev})` : 'AKHIR');
+      const endPinColor = !previewValid ? '#c93338' : (bypassInfo && bypassInfo.hasBypass ? '#059669' : '#2c6fb8');
       if (tool === 'curve' && curveStage === 1) {
         drawPinLabel(end.x, end.y, !roadInBounds ? '⚠ DI LUAR WILAYAH' : 'KONTROL', !roadInBounds ? '#c93338' : '#c78c18');
       } else if (tool === 'curve' && curveStage === 2) {
-        drawPinLabel(ctrl.x, ctrl.y, 'KONTROL', '#c78c18');
+        drawPinLabel(activeCtrl.x, activeCtrl.y, 'KONTROL', '#c78c18');
         drawPinLabel(end.x, end.y, endTag, endPinColor);
       } else {
         drawPinLabel(end.x, end.y, endTag, endPinColor);
       }
 
       // Distance, angle, parallel & live elevation/slope gradient tooltip in world space
-      const len = Math.max(1, Math.round(dist(buildStart.x, buildStart.y, end.x, end.y)));
+      const len = Math.max(1, Math.round(quadLength(buildStart, activeCtrl, end)));
       const angDeg = Math.round((Math.atan2(end.y - buildStart.y, end.x - buildStart.x) * 180) / Math.PI);
-      const mid = quadPoint(buildStart, ctrl, end, 0.5);
+      const mid = quadPoint(buildStart, activeCtrl, end, 0.5);
       const dElev = endElev - startElev;
       const gradePct = dElev !== 0 ? ((Math.abs(dElev) * 5.5) / len) * 100 : 0;
       const isSteep = gradePct > 14;
@@ -11453,10 +11589,20 @@ export class GameRenderer {
       const parInfo = uiState.parallelMode ? ' · PARALEL ×2' : '';
       ctx.font = `600 ${Math.max(10, 12 / camera.zoom)}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = isSteep ? 'rgba(166, 46, 36, 0.92)' : 'rgba(18, 36, 28, 0.88)';
+      ctx.fillStyle = !previewValid
+        ? 'rgba(185, 28, 28, 0.92)'
+        : bypassInfo && bypassInfo.hasBypass
+          ? 'rgba(5, 122, 85, 0.92)'
+          : isSteep
+            ? 'rgba(166, 46, 36, 0.92)'
+            : 'rgba(18, 36, 28, 0.88)';
       const xInfo = previewHits.length > 0 ? ` · +${previewHits.length} simpang` : '';
       const angInfo = snappedAngleDeg !== null && snappedAngleDeg !== undefined ? ` · ${snappedAngleDeg}° ✓` : ` · ${angDeg}°`;
-      const label = `${len} m${angInfo}${elevInfo}${parInfo}${xInfo}`;
+      const label = bypassInfo && bypassInfo.hasBypass
+        ? `↪ Rekomendasi Belok · Hindari ${bypassInfo.obstacle.name} (${len} m)`
+        : isBlockedNoBypass
+          ? `⚠ Terhalang ${bypassInfo.obstacle.name}`
+          : `${len} m${angInfo}${elevInfo}${parInfo}${xInfo}`;
       const tw = ctx.measureText(label).width + 14;
       const th = Math.max(14, 18 / camera.zoom);
       ctx.fillRect(mid.x - tw * 0.5, mid.y - th - 6 / camera.zoom, tw, th);

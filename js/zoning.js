@@ -7,7 +7,7 @@
 // 5. Smart Placement: clipped strictly to zone polygon & region boundary, zero water/road/building overlap,
 //    never interferes with elevated flyovers (+1/+2) or underpasses (-1/-2)
 
-import { isPointInBoundary, isPointInWater } from './osm.js';
+import { isPointInBoundary, isCurveInBoundary, isPointInWater } from './osm.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
 import { dist, quadPoint, quadTangent, quadNormal, closestPointOnQuad, clamp, pointInPolygon } from './geometry.js';
 
@@ -3356,7 +3356,7 @@ export class ZoneManager {
 
   /**
    * Check whether a world point (with optional clearance pad) overlaps any existing building/zone or landmark/monument.
-   * Returns { kind: 'landmark'|'zone', name } or null.
+   * Returns { kind: 'landmark'|'zone', name, cx, cy, radius, polygon, width, depth, angle } or null.
    */
   findObstacleAtPoint(wx, wy, pad = 1.2) {
     // 1. Check Indonesian Landmarks / Monuments
@@ -3368,7 +3368,15 @@ export class ZoneManager {
         const dy = wy - lm.y;
         if (dx * dx + dy * dy <= r * r) {
           const spec = LANDMARK_TYPES[lm.kind];
-          return { kind: 'landmark', name: spec ? spec.name : 'Monumen' };
+          return {
+            kind: 'landmark',
+            name: spec ? spec.name : 'Monumen',
+            cx: lm.x,
+            cy: lm.y,
+            radius: lm.radius || 8,
+            polygon: null,
+            landmark: lm,
+          };
         }
       }
     }
@@ -3379,7 +3387,17 @@ export class ZoneManager {
       if (z.polygon && z.polygon.length >= 3 && pointInPolygon(wx, wy, z.polygon)) {
         const srv = SERVICE_TYPES[z.type];
         const zt = ZONE_TYPES[z.type];
-        return { kind: 'zone', name: z.buildingName || (srv ? srv.name : zt ? zt.name : 'Bangunan') };
+        return {
+          kind: 'zone',
+          name: z.buildingName || (srv ? srv.name : zt ? zt.name : 'Bangunan'),
+          cx: z.center ? z.center.x : z.bounds ? z.bounds.cx : wx,
+          cy: z.center ? z.center.y : z.bounds ? z.bounds.cy : wy,
+          width: z.width || 16,
+          depth: z.depth || 16,
+          angle: z.angle || 0,
+          polygon: z.polygon,
+          zone: z,
+        };
       }
       if (z.width && z.depth && z.center) {
         const dx = wx - z.center.x;
@@ -3394,7 +3412,17 @@ export class ZoneManager {
         if (Math.abs(lx) <= hw && Math.abs(ly) <= hd) {
           const srv = SERVICE_TYPES[z.type];
           const zt = ZONE_TYPES[z.type];
-          return { kind: 'zone', name: z.buildingName || (srv ? srv.name : zt ? zt.name : 'Bangunan') };
+          return {
+            kind: 'zone',
+            name: z.buildingName || (srv ? srv.name : zt ? zt.name : 'Bangunan'),
+            cx: z.center.x,
+            cy: z.center.y,
+            width: z.width,
+            depth: z.depth,
+            angle: z.angle || 0,
+            polygon: z.polygon || null,
+            zone: z,
+          };
         }
       }
     }
@@ -3421,6 +3449,88 @@ export class ZoneManager {
       if (hit) return hit;
     }
     return null;
+  }
+
+  /**
+   * Gridless & Asymmetric Road Bypass Recommendation:
+   * When a planned road (p0 -> ctrl -> p1) hits an existing building or monument, compute a smooth
+   * asymmetric curved detour (quadratic Bezier control point) that follows the building's true contour!
+   */
+  computeRoadBypassSuggestion(p0, ctrl, p1, halfWidth = 3.5, terrain = null) {
+    const obstacle = this.findObstacleOnRoad(p0, ctrl, p1, halfWidth);
+    if (!obstacle) return { blocked: false, obstacle: null, hasBypass: false, bypassCtrl: null };
+
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const chord = Math.hypot(dx, dy);
+    if (chord < 10) return { blocked: true, obstacle, hasBypass: false, bypassCtrl: null };
+
+    const tx = dx / chord;
+    const ty = dy / chord;
+    const nx = -ty;
+    const ny = tx;
+    const midX = (p0.x + p1.x) * 0.5;
+    const midY = (p0.y + p1.y) * 0.5;
+
+    // Project obstacle's true asymmetric footprint (all polygon corners or monument radius) onto road normal
+    let maxPos = 0;
+    let maxNeg = 0;
+    let avgAlong = 0.5;
+    if (obstacle.polygon && obstacle.polygon.length >= 3) {
+      let sumAlong = 0;
+      for (let i = 0; i < obstacle.polygon.length; i++) {
+        const pt = obstacle.polygon[i];
+        const rx = pt.x - p0.x;
+        const ry = pt.y - p0.y;
+        const perp = rx * nx + ry * ny;
+        const along = (rx * tx + ry * ty) / chord;
+        sumAlong += along;
+        if (perp > maxPos) maxPos = perp;
+        if (perp < maxNeg) maxNeg = perp;
+      }
+      avgAlong = clamp(sumAlong / obstacle.polygon.length, 0.22, 0.78);
+    } else {
+      const rx = obstacle.cx - p0.x;
+      const ry = obstacle.cy - p0.y;
+      const cPerp = rx * nx + ry * ny;
+      const rad = obstacle.radius || Math.hypot(obstacle.width || 16, obstacle.depth || 16) * 0.5;
+      maxPos = Math.max(0, cPerp + rad);
+      maxNeg = Math.min(0, cPerp - rad);
+      avgAlong = clamp((rx * tx + ry * ty) / chord, 0.22, 0.78);
+    }
+
+    // Prefer the side requiring the smaller asymmetric deflection around the building's real shape
+    const padClear = Math.max(3.2, halfWidth * 0.9 + 2.4);
+    const sides = Math.abs(maxPos) <= Math.abs(maxNeg)
+      ? [{ side: 1, baseExt: maxPos }, { side: -1, baseExt: Math.abs(maxNeg) }]
+      : [{ side: -1, baseExt: Math.abs(maxNeg) }, { side: 1, baseExt: maxPos }];
+
+    for (const extra of [0, 5.5, 12.0, 20.0]) {
+      for (const sObj of sides) {
+        const apexPerp = (sObj.baseExt + padClear + extra) * sObj.side;
+        // Place apex asymmetrically aligned with the building's position along p0 -> p1!
+        const apexX = p0.x + tx * (chord * avgAlong) + nx * apexPerp;
+        const apexY = p0.y + ty * (chord * avgAlong) + ny * apexPerp;
+        // Solve quadratic Bezier control point so curve at t=0.5 passes through (apexX, apexY)
+        const candCtrl = {
+          x: 2 * apexX - midX,
+          y: 2 * apexY - midY,
+        };
+        if (terrain && !isCurveInBoundary(p0, candCtrl, p1, terrain, 14)) continue;
+        if (!this.findObstacleOnRoad(p0, candCtrl, p1, halfWidth)) {
+          return {
+            blocked: true,
+            obstacle,
+            hasBypass: true,
+            bypassCtrl: candCtrl,
+            apexPt: { x: apexX, y: apexY },
+            side: sObj.side,
+          };
+        }
+      }
+    }
+
+    return { blocked: true, obstacle, hasBypass: false, bypassCtrl: null };
   }
 
   /**
