@@ -4350,87 +4350,90 @@ let statsTimer = 0;
 let econHudTick = 0;
 
 function loop(now) {
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
-  lastTime = now;
-
-  camera.update(dt);
-
-  if (isInGame) {
-    accumulator += dt;
-    let steps = 0;
-    while (accumulator >= FIXED_DT && steps < 4) {
-      sim.step(FIXED_DT);
-      if (sim.simSpeed > 0) {
-        zoneManager.update(FIXED_DT * sim.simSpeed, roadGraph, sim);
-        uiState.econTimer += FIXED_DT * sim.simSpeed;
-        if (uiState.autoDayNight) {
-          // 1 full 24h day-night cycle takes 180s at 1x speed (speeds up cleanly at 2x / 3x)
-          uiState.clockHour = (uiState.clockHour + (FIXED_DT * sim.simSpeed * 24) / 180) % 24;
-          const h = uiState.clockHour;
-          if (h >= 19.0 || h < 5.2) uiState.timeOfDay = 'night';
-          else if ((h >= 16.8 && h < 19.0) || (h >= 5.2 && h < 6.8)) uiState.timeOfDay = 'dusk';
-          else uiState.timeOfDay = 'day';
-          if (window.__syncTimeOfDayButtonUI) window.__syncTimeOfDayButtonUI();
-        }
-        if (uiState.econTimer >= 5.0) {
-          uiState.econTimer -= 5.0;
-          computeCityEconomy();
-          uiState.budget += uiState.netIncome;
-          updateEconomyHUD();
-        }
-      }
-      accumulator -= FIXED_DT;
-      steps++;
-    }
-    renderer.render({ camera, terrain: currentTerrain, roadGraph, sim, zoneManager, uiState, dpr });
-
-    // Update UI readouts gently
-    fpsFrames++;
-    fpsTimer += dt;
-    statsTimer += dt;
-    if (fpsTimer >= 0.5) {
-      el.statFps.textContent = `${Math.round(fpsFrames / fpsTimer)} fps`;
-      fpsFrames = 0;
-      fpsTimer = 0;
-    }
-    if (statsTimer >= 0.25) {
-      el.statVehicles.textContent = sim.stats.count;
-      el.statSpeed.textContent = `${sim.stats.avgSpeedKmh} km/j`;
-      el.statCongestion.textContent = `${sim.stats.congestionPct}%`;
-      if (el.statPopulation) el.statPopulation.textContent = zoneManager.stats.population;
-      if (el.statHappiness) {
-        const h = zoneManager.stats.happiness ?? 100;
-        el.statHappiness.textContent = `${h}%`;
-        el.statHappiness.style.color = h >= 75 ? '#34d399' : h >= 52 ? '#fbbf24' : '#f87171';
-      }
-      const mssPop = document.getElementById('mss-pop');
-      if (mssPop) mssPop.textContent = zoneManager.stats.population;
-      const mssHappy = document.getElementById('mss-happy');
-      if (mssHappy) mssHappy.textContent = `${zoneManager.stats.happiness ?? 100}%`;
-      const mssVeh = document.getElementById('mss-veh');
-      if (mssVeh) mssVeh.textContent = sim.stats.count;
-      const mssCong = document.getElementById('mss-cong');
-      if (mssCong) mssCong.textContent = `${sim.stats.congestionPct}%`;
-      econHudTick = (econHudTick + 1) % 3;
-      if (econHudTick === 0) {
-        computeCityEconomy();
-        updateEconomyHUD();
-        const rciModal = document.getElementById('rci-stats-modal');
-        if (rciModal && !rciModal.classList.contains('hidden')) {
-          updateRciStatsModal();
-        }
-      }
-      const d = zoneManager.stats.demand;
-      if (el.rciBarR) el.rciBarR.style.height = `${Math.round(Math.max(12, Math.min(100, (d.R + 1) * 50)))}%`;
-      if (el.rciBarC) el.rciBarC.style.height = `${Math.round(Math.max(12, Math.min(100, (d.C + 1) * 50)))}%`;
-      if (el.rciBarI) el.rciBarI.style.height = `${Math.round(Math.max(12, Math.min(100, (d.I + 1) * 50)))}%`;
-      el.statRoadLen.textContent = `${(roadGraph.getTotalRoadLengthMeters() / 1000).toFixed(2)} km`;
-      el.zoomReadout.textContent = `${Math.round(camera.zoom * 100)}%`;
-      statsTimer = 0;
-    }
-  }
-
   requestAnimationFrame(loop);
+  try {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    camera.update(dt);
+
+    if (isInGame) {
+      accumulator += dt;
+      let steps = 0;
+      while (accumulator >= FIXED_DT && steps < 4) {
+        sim.step(FIXED_DT);
+        if (sim.simSpeed > 0) {
+          zoneManager.update(FIXED_DT * sim.simSpeed, roadGraph, sim);
+          uiState.econTimer += FIXED_DT * sim.simSpeed;
+          if (uiState.autoDayNight) {
+            // 1 full 24h day-night cycle takes 180s at 1x speed (speeds up cleanly at 2x / 3x)
+            uiState.clockHour = (uiState.clockHour + (FIXED_DT * sim.simSpeed * 24) / 180) % 24;
+            const h = uiState.clockHour;
+            if (h >= 19.0 || h < 5.2) uiState.timeOfDay = 'night';
+            else if ((h >= 16.8 && h < 19.0) || (h >= 5.2 && h < 6.8)) uiState.timeOfDay = 'dusk';
+            else uiState.timeOfDay = 'day';
+            if (window.__syncTimeOfDayButtonUI) window.__syncTimeOfDayButtonUI();
+          }
+          if (uiState.econTimer >= 5.0) {
+            uiState.econTimer -= 5.0;
+            computeCityEconomy();
+            uiState.budget += uiState.netIncome;
+            updateEconomyHUD();
+          }
+        }
+        accumulator -= FIXED_DT;
+        steps++;
+      }
+      renderer.render({ camera, terrain: currentTerrain, roadGraph, sim, zoneManager, uiState, dpr });
+
+      // Update UI readouts gently
+      fpsFrames++;
+      fpsTimer += dt;
+      statsTimer += dt;
+      if (fpsTimer >= 0.5) {
+        el.statFps.textContent = `${Math.round(fpsFrames / fpsTimer)} fps`;
+        fpsFrames = 0;
+        fpsTimer = 0;
+      }
+      if (statsTimer >= 0.25) {
+        el.statVehicles.textContent = sim.stats.count;
+        el.statSpeed.textContent = `${sim.stats.avgSpeedKmh} km/j`;
+        el.statCongestion.textContent = `${sim.stats.congestionPct}%`;
+        if (el.statPopulation) el.statPopulation.textContent = zoneManager.stats.population;
+        if (el.statHappiness) {
+          const h = zoneManager.stats.happiness ?? 100;
+          el.statHappiness.textContent = `${h}%`;
+          el.statHappiness.style.color = h >= 75 ? '#34d399' : h >= 52 ? '#fbbf24' : '#f87171';
+        }
+        const mssPop = document.getElementById('mss-pop');
+        if (mssPop) mssPop.textContent = zoneManager.stats.population;
+        const mssHappy = document.getElementById('mss-happy');
+        if (mssHappy) mssHappy.textContent = `${zoneManager.stats.happiness ?? 100}%`;
+        const mssVeh = document.getElementById('mss-veh');
+        if (mssVeh) mssVeh.textContent = sim.stats.count;
+        const mssCong = document.getElementById('mss-cong');
+        if (mssCong) mssCong.textContent = `${sim.stats.congestionPct}%`;
+        econHudTick = (econHudTick + 1) % 3;
+        if (econHudTick === 0) {
+          computeCityEconomy();
+          updateEconomyHUD();
+          const rciModal = document.getElementById('rci-stats-modal');
+          if (rciModal && !rciModal.classList.contains('hidden')) {
+            updateRciStatsModal();
+          }
+        }
+        const d = zoneManager.stats.demand;
+        if (el.rciBarR) el.rciBarR.style.height = `${Math.round(Math.max(12, Math.min(100, (d.R + 1) * 50)))}%`;
+        if (el.rciBarC) el.rciBarC.style.height = `${Math.round(Math.max(12, Math.min(100, (d.C + 1) * 50)))}%`;
+        if (el.rciBarI) el.rciBarI.style.height = `${Math.round(Math.max(12, Math.min(100, (d.I + 1) * 50)))}%`;
+        el.statRoadLen.textContent = `${(roadGraph.getTotalRoadLengthMeters() / 1000).toFixed(2)} km`;
+        el.zoomReadout.textContent = `${Math.round(camera.zoom * 100)}%`;
+        statsTimer = 0;
+      }
+    }
+  } catch (err) {
+    console.error('Frame loop error recovered:', err);
+  }
 }
 
 // ==================== Smooth Intro Parallax & Modern Splash Loader ====================

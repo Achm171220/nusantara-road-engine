@@ -2915,7 +2915,7 @@ export class GameRenderer {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(-0.65, -0.42, 1.3, 0.84);
         if (isLit) {
-          ctx.fillStyle = isNight ? 'rgba(254, 240, 138, 0.30)' : 'rgba(254, 240, 138, 0.16)';
+          ctx.fillStyle = this._timeOfDay === 'night' ? 'rgba(254, 240, 138, 0.30)' : 'rgba(254, 240, 138, 0.16)';
           ctx.beginPath();
           ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
           ctx.fill();
