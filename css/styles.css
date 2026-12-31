@@ -3459,6 +3459,19 @@ select:focus {
   -webkit-backdrop-filter: blur(5px);
 }
 
+/* Sidebar Time-of-Day Dynamic Mode Accent */
+.mcr-time-btn.tod-day {
+  color: #d97706;
+}
+.mcr-time-btn.tod-dusk {
+  color: #ea580c;
+  background: rgba(251, 146, 60, 0.14);
+}
+.mcr-time-btn.tod-night {
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.14);
+}
+
 
 
 

@@ -3242,4 +3242,99 @@ export class ZoneManager {
       }
     }
   }
+
+  /**
+   * Check whether a world point (with optional clearance pad) overlaps any existing building/zone or landmark/monument.
+   * Returns { kind: 'landmark'|'zone', name } or null.
+   */
+  findObstacleAtPoint(wx, wy, pad = 1.2) {
+    // 1. Check Indonesian Landmarks / Monuments
+    if (Array.isArray(this.landmarks)) {
+      for (let i = 0; i < this.landmarks.length; i++) {
+        const lm = this.landmarks[i];
+        const r = (lm.radius || 8) + pad;
+        const dx = wx - lm.x;
+        const dy = wy - lm.y;
+        if (dx * dx + dy * dy <= r * r) {
+          const spec = LANDMARK_TYPES[lm.kind];
+          return { kind: 'landmark', name: spec ? spec.name : 'Monumen' };
+        }
+      }
+    }
+
+    // 2. Check existing Buildings / Services / Parks / Zones
+    for (const z of this.zones.values()) {
+      if (!z) continue;
+      if (z.polygon && z.polygon.length >= 3 && pointInPolygon(wx, wy, z.polygon)) {
+        const srv = SERVICE_TYPES[z.type];
+        const zt = ZONE_TYPES[z.type];
+        return { kind: 'zone', name: z.buildingName || (srv ? srv.name : zt ? zt.name : 'Bangunan') };
+      }
+      if (z.width && z.depth && z.center) {
+        const dx = wx - z.center.x;
+        const dy = wy - z.center.y;
+        const hw = z.width * 0.5 + pad;
+        const hd = z.depth * 0.5 + pad;
+        if (dx * dx + dy * dy > (hw + hd) * (hw + hd)) continue;
+        const cos = Math.cos(-(z.angle || 0));
+        const sin = Math.sin(-(z.angle || 0));
+        const lx = dx * cos - dy * sin;
+        const ly = dx * sin + dy * cos;
+        if (Math.abs(lx) <= hw && Math.abs(ly) <= hd) {
+          const srv = SERVICE_TYPES[z.type];
+          const zt = ZONE_TYPES[z.type];
+          return { kind: 'zone', name: z.buildingName || (srv ? srv.name : zt ? zt.name : 'Bangunan') };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Check whether a quadratic road curve (p0 -> ctrl -> p1) with road halfWidth overlaps any existing building or monument.
+   */
+  findObstacleOnRoad(p0, ctrl, p1, halfWidth = 3.5) {
+    if (!p0 || !p1) return null;
+    const c = ctrl || { x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5 };
+    const approxLen = Math.hypot(c.x - p0.x, c.y - p0.y) + Math.hypot(p1.x - c.x, p1.y - c.y);
+    const steps = Math.max(8, Math.ceil(approxLen / 3.5));
+    // Slight inset (0.45 * halfWidth) so valid roadside buildings right next to an existing road never false-positive,
+    // while any road cutting across a building or monument is strictly blocked!
+    const checkPad = Math.max(1.0, halfWidth * 0.45);
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const mt = 1 - t;
+      const x = mt * mt * p0.x + 2 * mt * t * c.x + t * t * p1.x;
+      const y = mt * mt * p0.y + 2 * mt * t * c.y + t * t * p1.y;
+      const hit = this.findObstacleAtPoint(x, y, checkPad);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /**
+   * Check whether a circular footprint (e.g., Roundabout) overlaps any existing building or monument.
+   */
+  findObstacleInCircle(cx, cy, radius) {
+    if (Array.isArray(this.landmarks)) {
+      for (let i = 0; i < this.landmarks.length; i++) {
+        const lm = this.landmarks[i];
+        const d = Math.hypot(cx - lm.x, cy - lm.y);
+        if (d < radius + (lm.radius || 8) - 1) {
+          const spec = LANDMARK_TYPES[lm.kind];
+          return { kind: 'landmark', name: spec ? spec.name : 'Monumen' };
+        }
+      }
+    }
+    for (const z of this.zones.values()) {
+      if (!z || !z.center) continue;
+      const zRad = z.width && z.depth ? Math.hypot(z.width, z.depth) * 0.42 : 10;
+      if (Math.hypot(cx - z.center.x, cy - z.center.y) < radius + zRad) {
+        const srv = SERVICE_TYPES[z.type];
+        const zt = ZONE_TYPES[z.type];
+        return { kind: 'zone', name: z.buildingName || (srv ? srv.name : zt ? zt.name : 'Bangunan') };
+      }
+    }
+    return null;
+  }
 }

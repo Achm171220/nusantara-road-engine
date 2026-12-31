@@ -2166,15 +2166,39 @@ function initGameUI() {
       showToast(uiState.showHeatmap ? 'Peta Panas Kepadatan aktif (Hijau → Merah)' : 'Peta Panas Kepadatan nonaktif');
     });
   }
+  const TOD_ICONS = {
+    day: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="3.6" fill="currentColor" fill-opacity="0.16"/><path d="M10 2.4v2M10 15.6v2M2.4 10h2M15.6 10h2M4.6 4.6l1.4 1.4M14 14l1.4 1.4M15.4 4.6L14 6M6 14l-1.4 1.4"/></svg>',
+    dusk: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 14.2h15"/><path d="M5.5 14.2a4.5 4.5 0 019 0" fill="currentColor" fill-opacity="0.18"/><path d="M10 4.2v2.2M4.8 7.6l1.4 1.4M15.2 7.6l-1.4 1.4"/><path d="M5 16.8h10" stroke-opacity="0.6"/></svg>',
+    night: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.8 11.9A6.2 6.2 0 018.1 4.2a6.4 6.4 0 107.7 7.7z" fill="currentColor" fill-opacity="0.18"/><circle cx="14.5" cy="5.2" r="0.9" fill="currentColor" stroke="none"/><circle cx="16.4" cy="7.6" r="0.65" fill="currentColor" stroke="none"/></svg>',
+  };
+  let lastRenderedTodKey = '';
+  const syncTimeOfDayButtonUI = () => {
+    if (!el.btnTimeOfDay) return;
+    const tod = uiState.timeOfDay || 'day';
+    const modeKey = `${tod}_${uiState.autoDayNight ? 'auto' : 'lock'}`;
+    if (modeKey === lastRenderedTodKey) return;
+    lastRenderedTodKey = modeKey;
+    el.btnTimeOfDay.innerHTML = TOD_ICONS[tod] || TOD_ICONS.day;
+    el.btnTimeOfDay.dataset.tod = tod;
+    el.btnTimeOfDay.classList.toggle('tod-day', tod === 'day');
+    el.btnTimeOfDay.classList.toggle('tod-dusk', tod === 'dusk');
+    el.btnTimeOfDay.classList.toggle('tod-night', tod === 'night');
+    const labels = { day: 'Pagi / Siang', dusk: 'Sore / Senja', night: 'Malam' };
+    const modeTxt = uiState.autoDayNight ? `Otomatis · ${labels[tod]}` : `${labels[tod]} (Terkunci)`;
+    el.btnTimeOfDay.title = `Waktu: ${modeTxt} (T)`;
+    el.btnTimeOfDay.dataset.tip = `Waktu: ${modeTxt}`;
+  };
+  window.__syncTimeOfDayButtonUI = syncTimeOfDayButtonUI;
+
   if (el.btnTimeOfDay) {
     const todOrder = ['auto', 'day', 'dusk', 'night'];
     const todMeta = {
-      auto: { label: 'Otomatis (Pagi → Malam)', active: true },
-      day: { label: 'Siang Cerah (Terkunci)', active: false },
-      dusk: { label: 'Sore / Senja (Terkunci)', active: true },
-      night: { label: 'Malam (Terkunci)', active: true },
+      auto: { label: 'Otomatis (Pagi → Sore → Malam)' },
+      day: { label: 'Pagi / Siang Cerah (Terkunci)' },
+      dusk: { label: 'Sore / Senja (Terkunci)' },
+      night: { label: 'Malam (Terkunci)' },
     };
-    el.btnTimeOfDay.classList.toggle('active', Boolean(uiState.autoDayNight));
+    syncTimeOfDayButtonUI();
     el.btnTimeOfDay.addEventListener('click', () => {
       const curMode = uiState.autoDayNight ? 'auto' : (uiState.timeOfDay || 'day');
       const idx = todOrder.indexOf(curMode);
@@ -2186,7 +2210,7 @@ function initGameUI() {
         uiState.timeOfDay = next;
         uiState.clockHour = next === 'night' ? 22.0 : next === 'dusk' ? 17.6 : 10.0;
       }
-      el.btnTimeOfDay.classList.toggle('active', todMeta[next].active);
+      syncTimeOfDayButtonUI();
       showToast(`Waktu: ${todMeta[next].label}`, 1700);
     });
   }
@@ -3341,6 +3365,11 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       showToast('⚠ Bundaran harus berada di dalam batas peta wilayah!', 1800);
       return;
     }
+    const rbObstacle = zoneManager.findObstacleInCircle(cx, cy, Math.max(rbSpec.rx, rbSpec.ry) + rbSpec.halfP);
+    if (rbObstacle) {
+      showToast(`⚠ Tidak dapat membangun bundaran menimpa ${rbObstacle.name}!`, 1900);
+      return;
+    }
     roadGraph.addRoundabout(cx, cy, rbOpts);
     rebuildLaneGraph();
     showToast(
@@ -3664,6 +3693,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       }
       const snappedElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
       const startElev = isAutoUnderpassMode && snappedElev >= 0 ? 0 : snappedElev;
+      if (startElev >= 0) {
+        const startObs = zoneManager.findObstacleAtPoint(snap.x, snap.y, 1.2);
+        if (startObs) {
+          showToast(`⚠ Jalan tidak dapat dibangun menimpa ${startObs.name}!`, 1900);
+          return;
+        }
+      }
       uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
       updateBuildHint();
     } else {
@@ -3680,6 +3716,16 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       const startElev = uiState.buildStart.elevation ?? (isAutoUnderpassMode ? 0 : elev);
       const snappedEndElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
       const endElev = isAutoUnderpassMode && snappedEndElev >= 0 ? 0 : snappedEndElev;
+
+      if (!isAutoUnderpassMode && (startElev >= 0 || endElev >= 0)) {
+        const rSpec = computeRoadGeometrySpec(uiState.buildConfig);
+        const checkHW = (rSpec.pavedW || 6) * 0.5 + (uiState.parallelMode ? (rSpec.totalW || 10) * 0.65 : 0);
+        const roadObs = zoneManager.findObstacleOnRoad(uiState.buildStart, midCtrl, snap, checkHW);
+        if (roadObs) {
+          showToast(`⚠ Jalan tidak dapat melewati/menimpa ${roadObs.name}!`, 1900);
+          return;
+        }
+      }
 
       // Auto 0 -> -1 -> 0 Underpass (surface entrance -> buried tunnel -> surface exit)!
       if (
@@ -3740,6 +3786,13 @@ function handleWorldClick(wx, wy, shiftKey = false) {
       }
       const snappedElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
       const startElev = isAutoUnderpassMode && snappedElev >= 0 ? 0 : snappedElev;
+      if (startElev >= 0) {
+        const startObs = zoneManager.findObstacleAtPoint(snap.x, snap.y, 1.2);
+        if (startObs) {
+          showToast(`⚠ Jalan tidak dapat dibangun menimpa ${startObs.name}!`, 1900);
+          return;
+        }
+      }
       uiState.buildStart = { x: snap.x, y: snap.y, snap, elevation: startElev };
       uiState.curveCtrl = null;
       uiState.curveStage = 1;
@@ -3760,6 +3813,16 @@ function handleWorldClick(wx, wy, shiftKey = false) {
         const startElev = uiState.buildStart.elevation ?? (isAutoUnderpassMode ? 0 : elev);
         const snappedEndElev = getSnapElevation(snap, isAutoUnderpassMode ? 0 : elev);
         const endElev = isAutoUnderpassMode && snappedEndElev >= 0 ? 0 : snappedEndElev;
+
+        if (!isAutoUnderpassMode && (startElev >= 0 || endElev >= 0)) {
+          const rSpec = computeRoadGeometrySpec(uiState.buildConfig);
+          const checkHW = (rSpec.pavedW || 6) * 0.5 + (uiState.parallelMode ? (rSpec.totalW || 10) * 0.65 : 0);
+          const roadObs = zoneManager.findObstacleOnRoad(uiState.buildStart, uiState.curveCtrl, snap, checkHW);
+          if (roadObs) {
+            showToast(`⚠ Jalan lengkung tidak dapat melewati/menimpa ${roadObs.name}!`, 1900);
+            return;
+          }
+        }
 
         // Auto 0 -> -1 -> 0 Curved Underpass!
         if (
@@ -4304,6 +4367,7 @@ function loop(now) {
           if (h >= 19.0 || h < 5.2) uiState.timeOfDay = 'night';
           else if ((h >= 16.8 && h < 19.0) || (h >= 5.2 && h < 6.8)) uiState.timeOfDay = 'dusk';
           else uiState.timeOfDay = 'day';
+          if (window.__syncTimeOfDayButtonUI) window.__syncTimeOfDayButtonUI();
         }
         if (uiState.econTimer >= 5.0) {
           uiState.econTimer -= 5.0;
