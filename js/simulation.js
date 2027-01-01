@@ -72,9 +72,9 @@ export class TrafficSimulation {
         id: `rail_${i}`,
         name: rw.name || 'Rel KRL',
         lut,
-        // Stagger initial train arrival (5s..12s) so players see periodic KRL trains naturally!
-        nextTrainTimer: 5 + (i * 4) % 8,
-        nextDir: i % 2 === 0 ? 1 : -1,
+        // Independent opposing-direction timers so 2-way trains run simultaneously & pass each other naturally!
+        nextTrainTimerPos: 4 + (i * 3) % 7,
+        nextTrainTimerNeg: 11 + (i * 5) % 9,
       });
     }
     this.rebuildRailCrossings();
@@ -167,26 +167,28 @@ export class TrafficSimulation {
   _updateTrainsAndCrossings(dt) {
     if (this.railTracks.length === 0) return;
 
-    // 1. Periodic KRL Commuter Line spawning (every ~28..40s per track)
+    // 1. Periodic Dual-Track KRL Commuter Line spawning (independent +1 and -1 opposing lanes!)
     for (let i = 0; i < this.railTracks.length; i++) {
       const tr = this.railTracks[i];
-      const hasActive = this.trains.some((t) => t.trackIdx === i);
-      if (!hasActive) {
-        tr.nextTrainTimer -= dt;
-        if (tr.nextTrainTimer <= 0) {
-          const dir = tr.nextDir;
-          tr.nextDir *= -1;
-          tr.nextTrainTimer = 28 + Math.random() * 14;
-          this.trains.push({
-            id: this._nextTrainId++,
-            trackIdx: i,
-            s: dir === 1 ? -10 : tr.lut.length + 10,
-            dir,
-            speed: 19.5, // ~70 km/h KRL Commuter Line cruising speed
-            carCount: 4,
-            carLen: 15.0,
-            carGap: 1.2,
-          });
+      for (const dir of [1, -1]) {
+        const timerKey = dir === 1 ? 'nextTrainTimerPos' : 'nextTrainTimerNeg';
+        const hasActiveDir = this.trains.some((t) => t.trackIdx === i && t.dir === dir);
+        if (!hasActiveDir) {
+          tr[timerKey] = (tr[timerKey] ?? 12) - dt;
+          if (tr[timerKey] <= 0) {
+            tr[timerKey] = 24 + Math.random() * 14;
+            this.trains.push({
+              id: this._nextTrainId++,
+              trackIdx: i,
+              s: dir === 1 ? -10 : tr.lut.length + 10,
+              dir,
+              trackOffset: dir === 1 ? -1.95 : 1.95, // Indonesian left-hand double-track offset
+              speed: 19.2 + Math.random() * 1.6, // ~70 km/h KRL cruising speed
+              carCount: 5,
+              carLen: 9.2, // Shorter, sleeker articulated KRL carriages
+              carGap: 0.55,
+            });
+          }
         }
       }
     }

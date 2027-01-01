@@ -4806,54 +4806,76 @@ export class GameRenderer {
       // 0b. River bridges where track crosses waterways (deck + water shadow)
       this._drawRailRiverBridges(ctx, terrain, pts, sc);
 
-      // 1. Thin grey-brown gravel ballast bed (with subtle SE shadow)
+      // 1. Double-track gravel ballast bed (with subtle SE shadow)
       ctx.save();
-      ctx.translate(0.55 * sc, 0.75 * sc);
+      ctx.translate(0.65 * sc, 0.85 * sc);
       traceTrack();
       ctx.strokeStyle = 'rgba(34, 42, 32, 0.18)';
-      ctx.lineWidth = 4.6 * sc;
+      ctx.lineWidth = 8.4 * sc;
       ctx.stroke();
       ctx.restore();
 
       traceTrack();
       ctx.strokeStyle = '#8b8274';
-      ctx.lineWidth = 4.2 * sc;
+      ctx.lineWidth = 7.9 * sc;
       ctx.stroke();
       traceTrack();
       ctx.strokeStyle = '#a39a8b';
-      ctx.lineWidth = 3.2 * sc;
+      ctx.lineWidth = 6.7 * sc;
       ctx.stroke();
 
-      // 2. Closely spaced dark wooden/concrete sleepers (bantalan rel)
-      traceTrack();
-      ctx.strokeStyle = '#473f38';
-      ctx.lineWidth = 2.75 * sc;
-      ctx.setLineDash([0.65 * sc, 1.15 * sc]);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      // Precompute smooth unit normals per vertex so both parallel tracks curve cleanly
+      const normals = new Array(pts.length);
+      for (let i = 0; i < pts.length; i++) {
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(pts.length - 1, i + 1)];
+        const dx = next.x - prev.x;
+        const dy = next.y - prev.y;
+        const len = Math.hypot(dx, dy) || 1;
+        normals[i] = { x: -dy / len, y: dx / len };
+      }
 
-      // 3. Two thin parallel dark metallic steel rails
-      const railGap = 0.85 * sc;
-      for (const side of [-1, 1]) {
+      const traceOffsetTrack = (offset) => {
         ctx.beginPath();
         for (let i = 0; i < pts.length; i++) {
-          const prev = pts[Math.max(0, i - 1)];
-          const next = pts[Math.min(pts.length - 1, i + 1)];
-          const dx = next.x - prev.x;
-          const dy = next.y - prev.y;
-          const len = Math.hypot(dx, dy) || 1;
-          const nx = (-dy / len) * railGap * side;
-          const ny = (dx / len) * railGap * side;
-          if (i === 0) ctx.moveTo(pts[i].x + nx, pts[i].y + ny);
-          else ctx.lineTo(pts[i].x + nx, pts[i].y + ny);
+          const px = pts[i].x + normals[i].x * offset;
+          const py = pts[i].y + normals[i].y * offset;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
         }
-        ctx.strokeStyle = '#252b31';
-        ctx.lineWidth = 0.52 * sc;
+      };
+
+      // Subtle darker center ballast divider between the 2 opposing tracks
+      traceTrack();
+      ctx.strokeStyle = 'rgba(78, 72, 62, 0.34)';
+      ctx.lineWidth = 0.75 * sc;
+      ctx.stroke();
+
+      // 2 & 3. Render both parallel tracks (left & right opposing lanes): sleepers + twin steel rails each
+      const trackSep = 1.95 * sc;
+      const railGap = 0.78 * sc;
+      for (const trackSide of [-1, 1]) {
+        const centerOff = trackSide * trackSep;
+
+        // Concrete/wooden sleepers (bantalan rel)
+        traceOffsetTrack(centerOff);
+        ctx.strokeStyle = '#473f38';
+        ctx.lineWidth = 2.45 * sc;
+        ctx.setLineDash([0.6 * sc, 1.15 * sc]);
         ctx.stroke();
-        if (zoom >= 0.45) {
-          ctx.strokeStyle = '#8b959e';
-          ctx.lineWidth = 0.18 * sc;
+        ctx.setLineDash([]);
+
+        // Two thin parallel dark metallic steel rails
+        for (const side of [-1, 1]) {
+          traceOffsetTrack(centerOff + side * railGap);
+          ctx.strokeStyle = '#252b31';
+          ctx.lineWidth = 0.46 * sc;
           ctx.stroke();
+          if (zoom >= 0.45) {
+            ctx.strokeStyle = '#8b959e';
+            ctx.lineWidth = 0.16 * sc;
+            ctx.stroke();
+          }
         }
       }
     }
@@ -4889,8 +4911,8 @@ export class GameRenderer {
         continue;
       }
       const { halfP, halfC, sinA, k } = this._getRailCrossingSkew(rc);
-      const deckHalfX = 2.65 / sinA;
-      const stopOffX = 5.4 / sinA;
+      const deckHalfX = 3.95 / sinA;
+      const stopOffX = 6.65 / sinA;
 
       ctx.save();
       ctx.translate(rc.x, rc.y);
@@ -5204,76 +5226,213 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // 2. Iconic Indonesian KRL Commuter Line Merah-Putih (4-Car Articulated Train)
+    // 2. Iconic Indonesian KRL Commuter Line Merah-Putih (Dual-Track, Shorter Articulated Cars, Liquid-Motion Spline Curving!)
     if (sim.trains && sim.trains.length > 0) {
+      const zoom = camera ? camera.zoom : 1;
+      const sc = Math.min(1.45, Math.max(1.0, 0.42 / Math.max(0.25, zoom)));
+
+      const sampleRailOffsetPose = (lut, sVal, offset) => {
+        const clamped = Math.max(0, Math.min(lut.length, sVal));
+        const p = sampleLUT(lut, clamped);
+        const nx = -Math.sin(p.angle);
+        const ny = Math.cos(p.angle);
+        return {
+          x: p.x + nx * offset,
+          y: p.y + ny * offset,
+          angle: p.angle,
+          nx,
+          ny,
+        };
+      };
+
+      const traceLiquidRibbon = (samples, halfW, dxOff = 0, dyOff = 0) => {
+        ctx.beginPath();
+        for (let k = 0; k < samples.length; k++) {
+          const sp = samples[k];
+          const px = sp.x + sp.nx * halfW + dxOff;
+          const py = sp.y + sp.ny * halfW + dyOff;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        for (let k = samples.length - 1; k >= 0; k--) {
+          const sp = samples[k];
+          const px = sp.x - sp.nx * halfW + dxOff;
+          const py = sp.y - sp.ny * halfW + dyOff;
+          ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      };
+
       ctx.save();
       for (const train of sim.trains) {
         const track = sim.railTracks[train.trackIdx];
         if (!track || !track.lut) continue;
         const stepS = train.carLen + train.carGap;
+        const laneOff = (train.trackOffset !== undefined ? train.trackOffset : (train.dir === 1 ? -1.95 : 1.95)) * sc;
+        const W = 2.78;
+        const hw = W * 0.5;
+        const carSamplesList = [];
+
+        // Pre-sample 7 spline points per car (front -> rear) for silky liquid-motion bending on every curve!
         for (let c = 0; c < train.carCount; c++) {
-          const carS = train.s - train.dir * (c * stepS + train.carLen * 0.5);
-          if (carS < -8 || carS > track.lut.length + 8) continue;
-          const pose = sampleLUT(track.lut, Math.max(0, Math.min(track.lut.length, carS)));
-          if (pose.x < bounds.minX - pad || pose.x > bounds.maxX + pad || pose.y < bounds.minY - pad || pose.y > bounds.maxY + pad) {
+          const frontS = train.s - train.dir * (c * stepS);
+          const rearS = frontS - train.dir * train.carLen;
+          const midS = (frontS + rearS) * 0.5;
+          if (midS < -10 || midS > track.lut.length + 10) {
+            carSamplesList.push(null);
             continue;
           }
-          const heading = train.dir === 1 ? pose.angle : pose.angle + Math.PI;
+          const midPose = sampleRailOffsetPose(track.lut, midS, laneOff);
+          if (midPose.x < bounds.minX - pad || midPose.x > bounds.maxX + pad || midPose.y < bounds.minY - pad || midPose.y > bounds.maxY + pad) {
+            carSamplesList.push(null);
+            continue;
+          }
+          const segs = 6;
+          const samples = [];
+          for (let k = 0; k <= segs; k++) {
+            const frac = k / segs;
+            const sPt = frontS + (rearS - frontS) * frac;
+            const sp = sampleRailOffsetPose(track.lut, sPt, laneOff);
+            // Smoothly align normal consistently with travel direction
+            const headAng = train.dir === 1 ? sp.angle : sp.angle + Math.PI;
+            samples.push({
+              x: sp.x,
+              y: sp.y,
+              angle: headAng,
+              nx: -Math.sin(headAng),
+              ny: Math.cos(headAng),
+            });
+          }
+          carSamplesList.push(samples);
+        }
+
+        // 2a. Flexible Articulated Gangway Bellows (sambungan akordeon fleksibel antar gerbong)
+        for (let c = 0; c < train.carCount - 1; c++) {
+          const sA = carSamplesList[c];
+          const sB = carSamplesList[c + 1];
+          if (!sA || !sB) continue;
+          const rearA = sA[sA.length - 1];
+          const frontB = sB[0];
+          const midG = {
+            x: (rearA.x + frontB.x) * 0.5,
+            y: (rearA.y + frontB.y) * 0.5,
+            nx: (rearA.nx + frontB.nx) * 0.5,
+            ny: (rearA.ny + frontB.ny) * 0.5,
+          };
+          const gLen = Math.hypot(midG.nx, midG.ny) || 1;
+          midG.nx /= gLen;
+          midG.ny /= gLen;
+          traceLiquidRibbon([rearA, midG, frontB], hw * 0.78);
+          ctx.fillStyle = '#334155';
+          ctx.fill();
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = 0.25;
+          ctx.stroke();
+        }
+
+        // 2b. Liquid-Motion Curved Carriages
+        for (let c = 0; c < train.carCount; c++) {
+          const samples = carSamplesList[c];
+          if (!samples) continue;
           const isHead = c === 0;
           const isTail = c === train.carCount - 1;
-          const L = train.carLen;
-          const W = 3.1;
+          const headPt = samples[0];
+          const midPt = samples[3];
+          const tailPt = samples[samples.length - 1];
 
-          ctx.save();
-          ctx.translate(pose.x, pose.y);
-          ctx.rotate(heading);
-
-          // Headlight beam on lead car
-          if (isHead && (isLit || true)) {
+          // Lead car headlight cone
+          if (isHead) {
+            ctx.save();
+            ctx.translate(headPt.x, headPt.y);
+            ctx.rotate(headPt.angle);
             ctx.fillStyle = isLit ? 'rgba(255, 250, 210, 0.42)' : 'rgba(255, 250, 210, 0.16)';
             ctx.beginPath();
-            ctx.moveTo(L * 0.5, -W * 0.3);
-            ctx.lineTo(L * 0.5 + (isLit ? 18 : 9), -W * 1.15);
-            ctx.lineTo(L * 0.5 + (isLit ? 18 : 9), W * 1.15);
-            ctx.lineTo(L * 0.5, W * 0.3);
+            ctx.moveTo(0, -hw * 0.55);
+            ctx.lineTo(isLit ? 16 : 8, -hw * 1.9);
+            ctx.lineTo(isLit ? 16 : 8, hw * 1.9);
+            ctx.lineTo(0, hw * 0.55);
             ctx.closePath();
             ctx.fill();
+            ctx.restore();
           }
 
-          // Train ground shadow
-          ctx.fillStyle = 'rgba(10, 18, 22, 0.34)';
-          this._roundRect(ctx, -L * 0.5 + 0.6, -W * 0.5 + 0.8, L, W, 0.65);
+          // Soft curved ground shadow
+          traceLiquidRibbon(samples, hw, 0.55, 0.72);
+          ctx.fillStyle = 'rgba(10, 18, 22, 0.30)';
           ctx.fill();
 
-          // Metallic silver-white KRL body
+          // Curved metallic silver-white KRL body
+          traceLiquidRibbon(samples, hw);
           ctx.fillStyle = '#e2e8f0';
-          this._roundRect(ctx, -L * 0.5, -W * 0.5, L, W, 0.65);
           ctx.fill();
+          ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
+          ctx.lineWidth = 0.22;
+          ctx.stroke();
 
-          // Signature KAI Commuter Crimson-Red side stripes!
-          ctx.fillStyle = '#dc2626';
-          ctx.fillRect(-L * 0.48, -W * 0.5, L * 0.96, 0.52);
-          ctx.fillRect(-L * 0.48, W * 0.5 - 0.52, L * 0.96, 0.52);
-
-          // Yellow-red safety front cab on lead & tail cars
-          if (isHead) {
-            ctx.fillStyle = '#dc2626';
-            this._roundRect(ctx, L * 0.32, -W * 0.48, L * 0.18, W * 0.96, 0.45);
-            ctx.fill();
-            ctx.fillStyle = '#facc15';
-            ctx.fillRect(L * 0.42, -W * 0.36, 0.55, W * 0.72);
-            ctx.fillStyle = '#1e293b';
-            ctx.fillRect(L * 0.31, -W * 0.36, 0.85, W * 0.72);
-          } else if (isTail) {
-            ctx.fillStyle = '#dc2626';
-            this._roundRect(ctx, -L * 0.5, -W * 0.48, L * 0.16, W * 0.96, 0.45);
-            ctx.fill();
+          // Signature KAI Commuter Crimson-Red curved side stripes along both edges
+          for (const side of [-1, 1]) {
+            ctx.beginPath();
+            for (let k = 0; k < samples.length; k++) {
+              const sp = samples[k];
+              const px = sp.x + sp.nx * side * (hw - 0.24);
+              const py = sp.y + sp.ny * side * (hw - 0.24);
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.strokeStyle = '#dc2626';
+            ctx.lineWidth = 0.46;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.stroke();
           }
 
-          // Rooftop AC units
+          // Rounded aerodynamic nose & dark windshield on lead car
+          if (isHead) {
+            ctx.save();
+            ctx.translate(headPt.x, headPt.y);
+            ctx.rotate(headPt.angle);
+            ctx.fillStyle = '#dc2626';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 1.25, hw, 0, -Math.PI * 0.5, Math.PI * 0.5);
+            ctx.lineTo(-1.35, hw);
+            ctx.lineTo(-1.35, -hw);
+            ctx.closePath();
+            ctx.fill();
+            // Yellow safety brow + dark cab windshield
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(0.2, -hw * 0.72, 0.55, W * 0.72);
+            ctx.fillStyle = '#0f172a';
+            this._roundRect(ctx, -1.1, -hw * 0.72, 0.95, W * 0.72, 0.25);
+            ctx.fill();
+            ctx.restore();
+          } else if (isTail) {
+            ctx.save();
+            ctx.translate(tailPt.x, tailPt.y);
+            ctx.rotate(tailPt.angle + Math.PI);
+            ctx.fillStyle = '#dc2626';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 1.05, hw, 0, -Math.PI * 0.5, Math.PI * 0.5);
+            ctx.lineTo(-1.05, hw);
+            ctx.lineTo(-1.05, -hw);
+            ctx.closePath();
+            ctx.fill();
+            // Tail red brake marker lights
+            ctx.fillStyle = '#fca5a5';
+            ctx.fillRect(0.35, -hw * 0.6, 0.3, 0.45);
+            ctx.fillRect(0.35, hw * 0.6 - 0.45, 0.3, 0.45);
+            ctx.restore();
+          }
+
+          // Compact rooftop AC unit following the local curve tangent
+          ctx.save();
+          ctx.translate(midPt.x, midPt.y);
+          ctx.rotate(midPt.angle);
           ctx.fillStyle = '#94a3b8';
-          ctx.fillRect(-L * 0.25, -W * 0.24, 3.2, W * 0.48);
-          ctx.fillRect(L * 0.06, -W * 0.24, 3.2, W * 0.48);
+          this._roundRect(ctx, -1.85, -hw * 0.46, 3.7, W * 0.46, 0.3);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(51, 65, 85, 0.4)';
+          ctx.lineWidth = 0.16;
+          ctx.stroke();
           ctx.restore();
         }
       }
