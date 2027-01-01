@@ -194,27 +194,10 @@ export class GameRenderer {
       c.clip();
     }
 
-    // 2. Base natural muted grass ground inside the boundary
+    // 2-4. Wide open natural grassland meadow (no hills, contours, or land patches; preserves rivers, situ & railways!)
     c.fillStyle = TERRAIN_COLORS.grassBase;
     c.fillRect(-terrain.half, -terrain.half, terrain.size, terrain.size);
-
-    // 3. Unified continuous heightfield terrain (combines real DEM + procedural hills + gentle grass variation)
-    //    Single top-left directional hillshade, soft elevation terraces & natural lowland->olive->peak palette
-    this._drawHeightfieldHills(c, terrain);
-
-    // 3b. Optional clean topographic contour lines from DEM (without blocky rect cells)
-    if (this.showContours && terrain.dem && terrain.dem.max - terrain.dem.min > 6) {
-      this._drawDemTerrain(c, terrain);
-    }
-
-    // 4. Clean plain green grass canvas (all persawahan/oval land blobs removed; pure grassland + hills + rivers + trees)
-
-    // Beaches / Coastal sand
-    for (const poly of terrain.beaches || []) {
-      this._traceSmoothPoly(c, poly);
-      c.fillStyle = TERRAIN_COLORS.coastSand;
-      c.fill();
-    }
+    this._drawOpenGrasslandMeadow(c, terrain);
 
     // 5. Rivers, Canals & Streams (continuous smooth splines with realistic rocky/gravel banks & region-adapted palette)
     const rNameLow = (terrain.regionName || '').toLowerCase();
@@ -505,6 +488,56 @@ export class GameRenderer {
     const v01 = hf.H[row1 + ix];
     const v11 = hf.H[row1 + ix + 1];
     return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  }
+
+  /**
+   * Wide Open Natural Grassland Meadow:
+   * Renders a clean, expansive, softly textured green grass field across the entire playable region
+   * (no hills, no elevation mounds, no noise speckles) so railways, rivers, situ, roads & city buildings stand out crisply.
+   */
+  _drawOpenGrasslandMeadow(c, terrain) {
+    const N = 256;
+    const size = terrain.size;
+    const half = terrain.half;
+    const cell = size / N;
+    this._heightfield = null;
+
+    const off = document.createElement('canvas');
+    off.width = N;
+    off.height = N;
+    const oc = off.getContext('2d');
+    const img = oc.createImageData(N, N);
+    const px = img.data;
+
+    // Fresh natural muted meadow palette (#9ab47a base with gentle sunlit/shaded grass patches)
+    const baseR = 154;
+    const baseG = 180;
+    const baseB = 122;
+
+    for (let j = 0; j < N; j++) {
+      const wy = j * cell - half;
+      const row = j * N;
+      for (let i = 0; i < N; i++) {
+        const wx = i * cell - half;
+        const macro = (fbmNoise2D(wx / 320, wy / 320, 29) - 0.5) * 0.068;
+        const mid = (fbmNoise2D(wx / 115, wy / 115, 43) - 0.5) * 0.036;
+        const micro = (fbmNoise2D(wx / 42, wy / 42, 71) - 0.5) * 0.018;
+        const lum = 1 + macro + mid + micro;
+
+        const idx = (row + i) * 4;
+        px[idx]     = Math.max(0, Math.min(255, baseR * lum));
+        px[idx + 1] = Math.max(0, Math.min(255, baseG * (lum + 0.006)));
+        px[idx + 2] = Math.max(0, Math.min(255, baseB * lum));
+        px[idx + 3] = 255;
+      }
+    }
+
+    oc.putImageData(img, 0, 0);
+    c.save();
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(off, -half, -half, size, size);
+    c.restore();
   }
 
   /**

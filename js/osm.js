@@ -1324,53 +1324,12 @@ function inferBiome(region) {
 }
 
 function populateElevationAndTrees(terrain, region) {
-  const seed = Math.abs(Math.floor(terrain.lat * 10000 + terrain.lon * 1000)) + 77;
-  const rng = createRNG(seed);
-  const { size } = terrain;
   if (!terrain.orchards) terrain.orchards = [];
   if (!terrain.wetlands) terrain.wetlands = [];
-
-  // Smooth organic multi-tier hill ridge contours strictly inside region boundary
+  // Wide open grassland terrain: no default hills or scattered trees; railways, rivers & situ remain 100% intact
   terrain.hills = [];
-  const hasRealDemRelief = terrain.dem && terrain.dem.max - terrain.dem.min > 12;
-  if (!hasRealDemRelief) {
-    const hillCount = 6 + Math.floor(rng() * 3);
-    for (let i = 0; i < hillCount; i++) {
-      const cx = (rng() - 0.5) * size * 0.82;
-      const cy = (rng() - 0.5) * size * 0.82;
-      if (!isPointInBoundary(cx, cy, terrain) || isPointInWater(cx, cy, terrain)) continue;
-      const rx = 145 + rng() * 210;
-      const ry = 115 + rng() * 175;
-      const levels = 3 + Math.floor(rng() * 2);
-      const angle = rng() * Math.PI;
-      const lobes = 10;
-      const lobeScales = [];
-      for (let k = 0; k < lobes; k++) lobeScales.push(0.84 + rng() * 0.32);
-
-      const rings = [];
-      const cosA = Math.cos(angle);
-      const sinA = Math.sin(angle);
-      for (let lvl = 0; lvl < levels; lvl++) {
-        const frac = 1 - lvl / (levels + 0.35);
-        const pts = [];
-        for (let k = 0; k < lobes; k++) {
-          const a = (k / lobes) * Math.PI * 2;
-          const lx = Math.cos(a) * rx * frac * lobeScales[k];
-          const ly = Math.sin(a) * ry * frac * lobeScales[k];
-          pts.push({
-            x: cx + lx * cosA - ly * sinA,
-            y: cy + lx * sinA + ly * cosA,
-          });
-        }
-        rings.push(smoothPolygon(pts, 1));
-      }
-      terrain.hills.push({ cx, cy, rx, ry, levels, angle, rings });
-    }
-  }
-
-  // Generate clustered tropical forest groves & green belts strictly INSIDE the region boundary
-  // Uses noise-guided Poisson-disc spacing: dense on hills/forests/parks/edges, open on flat buildable land
   terrain.trees = [];
+  return;
   const targetTrees = Math.min(1150, Math.floor(size * 0.34));
   const treeSeed = Math.floor(rng() * 9973) + 7;
   const cellSize = 14;
