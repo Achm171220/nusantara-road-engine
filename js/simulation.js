@@ -7,7 +7,6 @@ import { VEHICLE_TYPES } from './constants.js';
 import { sampleLUT, buildCurveLUT, cubicPoint, angleDiff, clamp, lerp, SpatialHashGrid, quadPoint, quadTangent, dist } from './geometry.js';
 import { computeRoadGeometrySpec } from './roadGraph.js';
 import { getLotAccessSpec } from './zoning.js';
-import { sampleTerrainElevation } from './osm.js';
 
 const MAX_VEHICLES_CAP = 180;
 
@@ -888,21 +887,6 @@ export class TrafficSimulation {
         spec.maxSpeed * v.desiredCruiseFactor,
         curvLimit
       );
-
-      // O(1) Topographic Slope Physics: heavy vehicles & cars gently slow on uphill climbs (tanjakan)
-      if (this.terrain && this.terrain.heightfield && (v.elevation || 0) === 0 && !isEmergency) {
-        const tEl = sampleTerrainElevation(v.x, v.y, this.terrain);
-        if (!tEl.isTunnelRidge && tEl.slope > 0.03) {
-          const alongGrade = tEl.gx * Math.cos(v.angle) + tEl.gy * Math.sin(v.angle);
-          if (alongGrade > 0.025) {
-            const drag = spec.heavy ? Math.min(0.28, alongGrade * 2.1) : Math.min(0.14, alongGrade * 1.1);
-            desiredSpeed *= (1 - drag);
-          } else if (alongGrade < -0.06 && spec.heavy) {
-            // Heavy trucks brake carefully on steep descents (turunan curam)
-            desiredSpeed *= 0.90;
-          }
-        }
-      }
 
       // Emergency Yielding: Regular vehicles smoothly pull over to the outer LEFT kerb & ease speed
       // whenever an Ambulance or Damkar approaches from behind (or passes in contraflow)!
