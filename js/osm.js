@@ -1324,12 +1324,14 @@ function inferBiome(region) {
 }
 
 function populateElevationAndTrees(terrain, region) {
+  const seed = Math.abs(Math.floor(terrain.lat * 10000 + terrain.lon * 1000)) + 77;
+  const rng = createRNG(seed);
+  const { size } = terrain;
   if (!terrain.orchards) terrain.orchards = [];
   if (!terrain.wetlands) terrain.wetlands = [];
-  // Wide open grassland terrain: no default hills or scattered trees; railways, rivers & situ remain 100% intact
+  // Keep hills empty so rectangular persawahan/perkebunan/sawit patchwork stays crisp & flat
   terrain.hills = [];
   terrain.trees = [];
-  return;
   const targetTrees = Math.min(1150, Math.floor(size * 0.34));
   const treeSeed = Math.floor(rng() * 9973) + 7;
   const cellSize = 14;

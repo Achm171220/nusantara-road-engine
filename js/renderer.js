@@ -194,10 +194,10 @@ export class GameRenderer {
       c.clip();
     }
 
-    // 2-4. Wide open natural grassland meadow (no hills, contours, or land patches; preserves rivers, situ & railways!)
+    // 2-4. Classic Nusantara Agrarian Patchwork (neat rectangular rice paddies, oil palm plantations, orchards & dryland fields)
     c.fillStyle = TERRAIN_COLORS.grassBase;
     c.fillRect(-terrain.half, -terrain.half, terrain.size, terrain.size);
-    this._drawOpenGrasslandMeadow(c, terrain);
+    this._drawNusantaraAgrarianPatchwork(c, terrain);
 
     // 5. Rivers, Canals & Streams (continuous smooth splines with realistic rocky/gravel banks & region-adapted palette)
     const rNameLow = (terrain.regionName || '').toLowerCase();
@@ -488,6 +488,214 @@ export class GameRenderer {
     const v01 = hf.H[row1 + ix];
     const v11 = hf.H[row1 + ix + 1];
     return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  }
+
+  /**
+   * Classic Nusantara Agrarian Patchwork (Peta Lawas / Topografi):
+   * Recursive BSP subdivision into neat, non-overlapping rectangular parcels of varied sizes & muted natural colors:
+   * - Sawah Padi (5 seasonal shades: flooded, young green, lush, golden harvest, harvested straw + pematang lines)
+   * - Perkebunan Sawit (Oil Palm blocks with neat geometric palm-star canopy rows)
+   * - Perkebunan / Kebun Rakyat (Orchards & tea/coffee hedgerows)
+   * - Tegalan / Ladang (Muted meadow & tilled dryland plots)
+   * Pre-rendered ONCE into terrainCache -> 60 FPS!
+   */
+  _drawNusantaraAgrarianPatchwork(c, terrain) {
+    const size = terrain.size;
+    const half = terrain.half;
+    this._heightfield = null;
+
+    // Deterministic PRNG seeded by region coordinates
+    let s = Math.abs(Math.floor((terrain.lat || -6.2) * 10000 + (terrain.lon || 106.8) * 1000)) + 1337;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+
+    // 1. Recursive BSP subdivision into neat non-overlapping rectangular parcels of varied sizes
+    const parcels = [];
+    const splitRect = (x, y, w, h, depth) => {
+      const minDim = Math.min(w, h);
+      const maxDim = Math.max(w, h);
+      // Varied parcel sizes: stop early occasionally for large sawit/plantation estates, subdivide deeper for small sawah
+      if (depth >= 7 || maxDim < 88 || (depth >= 4 && maxDim < 230 && rand() < 0.24)) {
+        parcels.push({ x, y, w, h, depth });
+        return;
+      }
+      const splitVert = w > h * 1.18 ? true : h > w * 1.18 ? false : rand() < 0.5;
+      const ratio = 0.34 + rand() * 0.32; // clean 34%..66% split
+      if (splitVert) {
+        const w1 = w * ratio;
+        splitRect(x, y, w1, h, depth + 1);
+        splitRect(x + w1, y, w - w1, h, depth + 1);
+      } else {
+        const h1 = h * ratio;
+        splitRect(x, y, w, h1, depth + 1);
+        splitRect(x, y + h1, w, h - h1, depth + 1);
+      }
+    };
+
+    // Start with a 2x2 macro grid slightly larger than terrain so rotated/tilted regions are fully covered
+    const pad = 40;
+    const full = size + pad * 2;
+    splitRect(-half - pad, -half - pad, full * 0.5, full * 0.5, 0);
+    splitRect(-half - pad + full * 0.5, -half - pad, full * 0.5, full * 0.5, 0);
+    splitRect(-half - pad, -half - pad + full * 0.5, full * 0.5, full * 0.5, 0);
+    splitRect(-half - pad + full * 0.5, -half - pad + full * 0.5, full * 0.5, full * 0.5, 0);
+
+    // Classic vintage-map muted natural palettes (high contrast for asphalt roads & vehicles!)
+    const sawahColors = [
+      '#a6bc80', // Sawah muda / baru tanam (hijau muda lembut)
+      '#8fae67', // Sawah subur (hijau padi)
+      '#9cb873', // Sawah segar (hijau zaitun cerah)
+      '#c6be78', // Sawah menguning siap panen (kuning padi lawas)
+      '#b5aa7c', // Sawah pasca panen / jerami hangat
+    ];
+    const sawitBg = ['#6d8751', '#769158', '#667f4c'];
+    const kebunBg = ['#7c985e', '#86a267', '#748f58'];
+    const ladangBg = ['#98b076', '#a49b74', '#8ea66d'];
+
+    c.save();
+    // Base earthen irrigation dike color (pematang sawah)
+    c.fillStyle = '#8b8364';
+    c.fillRect(-half, -half, size, size);
+
+    for (let i = 0; i < parcels.length; i++) {
+      const p = parcels[i];
+      const gap = 1.9; // Crisp earthen pematang dike separating every rectangular parcel
+      const rx = p.x + gap * 0.5;
+      const ry = p.y + gap * 0.5;
+      const rw = Math.max(4, p.w - gap);
+      const rh = Math.max(4, p.h - gap);
+      const area = rw * rh;
+
+      // Classify parcel by size + deterministic noise for realistic clustering
+      const clusterN = fbmNoise2D((rx + rw * 0.5) / 520, (ry + rh * 0.5) / 520, 17);
+      const rPick = rand();
+      let kind = 'sawah';
+      if (area > 22000 && (clusterN > 0.54 || rPick < 0.42)) {
+        kind = 'sawit'; // Larger rectangular estates -> Perkebunan Sawit
+      } else if (clusterN < 0.36 && rPick < 0.55) {
+        kind = 'kebun'; // Perkebunan / Kebun Rakyat
+      } else if (rPick > 0.84) {
+        kind = 'ladang'; // Tegalan / Ladang
+      } else if (rPick > 0.68 && area > 12000) {
+        kind = 'sawit';
+      }
+
+      if (kind === 'sawah') {
+        const colIdx = Math.floor(rand() * sawahColors.length);
+        c.fillStyle = sawahColors[colIdx];
+        c.fillRect(rx, ry, rw, rh);
+
+        // Subtle inner pematang sub-plots (petak kecil dalam 1 blok sawah)
+        const horiz = rw >= rh;
+        const subCount = Math.max(2, Math.min(6, Math.floor((horiz ? rh : rw) / 22)));
+        c.strokeStyle = 'rgba(118, 110, 78, 0.42)';
+        c.lineWidth = 1.05;
+        c.beginPath();
+        for (let k = 1; k < subCount; k++) {
+          if (horiz) {
+            const yy = ry + (rh * k) / subCount;
+            c.moveTo(rx + 1, yy);
+            c.lineTo(rx + rw - 1, yy);
+          } else {
+            const xx = rx + (rw * k) / subCount;
+            c.moveTo(xx, ry + 1);
+            c.lineTo(xx, ry + rh - 1);
+          }
+        }
+        c.stroke();
+
+        // Fine paddy furrow texture lines
+        c.strokeStyle = colIdx === 3 ? 'rgba(235, 226, 152, 0.22)' : 'rgba(255, 255, 255, 0.12)';
+        c.lineWidth = 0.7;
+        const step = 6.5;
+        c.beginPath();
+        if (horiz) {
+          for (let yy = ry + 3.5; yy < ry + rh - 2; yy += step) {
+            c.moveTo(rx + 2, yy);
+            c.lineTo(rx + rw - 2, yy);
+          }
+        } else {
+          for (let xx = rx + 3.5; xx < rx + rw - 2; xx += step) {
+            c.moveTo(xx, ry + 2);
+            c.lineTo(xx, ry + rh - 2);
+          }
+        }
+        c.stroke();
+      } else if (kind === 'sawit') {
+        // Perkebunan Sawit: rich olive-green soil + neat staggered rows of top-down palm canopies
+        c.fillStyle = sawitBg[Math.floor(rand() * sawitBg.length)];
+        c.fillRect(rx, ry, rw, rh);
+
+        const spacing = 12.5;
+        c.fillStyle = '#476636';
+        const rowH = spacing * 0.88;
+        let rowIdx = 0;
+        for (let yy = ry + 6.5; yy < ry + rh - 5; yy += rowH) {
+          const xShift = (rowIdx % 2) * (spacing * 0.5);
+          for (let xx = rx + 6.5 + xShift; xx < rx + rw - 5; xx += spacing) {
+            // Soft shadow
+            c.fillStyle = 'rgba(24, 42, 20, 0.22)';
+            c.beginPath();
+            c.arc(xx + 1.0, yy + 1.1, 3.6, 0, Math.PI * 2);
+            c.fill();
+            // Oil palm crown
+            c.fillStyle = '#4a6b38';
+            c.beginPath();
+            c.arc(xx, yy, 3.4, 0, Math.PI * 2);
+            c.fill();
+            // Sunlit center frond highlight
+            c.fillStyle = '#688c4f';
+            c.beginPath();
+            c.arc(xx - 0.7, yy - 0.7, 1.45, 0, Math.PI * 2);
+            c.fill();
+          }
+          rowIdx++;
+        }
+      } else if (kind === 'kebun') {
+        // Perkebunan Teh / Kopi / Kebun Rakyat: tidy parallel plantation hedgerows
+        c.fillStyle = kebunBg[Math.floor(rand() * kebunBg.length)];
+        c.fillRect(rx, ry, rw, rh);
+
+        const horiz = rand() < 0.5;
+        c.strokeStyle = 'rgba(66, 98, 48, 0.42)';
+        c.lineWidth = 2.6;
+        c.lineCap = 'round';
+        c.beginPath();
+        if (horiz) {
+          for (let yy = ry + 5; yy < ry + rh - 4; yy += 8.2) {
+            c.moveTo(rx + 3.5, yy);
+            c.lineTo(rx + rw - 3.5, yy);
+          }
+        } else {
+          for (let xx = rx + 5; xx < rx + rw - 4; xx += 8.2) {
+            c.moveTo(xx, ry + 3.5);
+            c.lineTo(xx, ry + rh - 3.5);
+          }
+        }
+        c.stroke();
+      } else {
+        // Tegalan / Ladang kering: muted grass or tilled warm soil with subtle furrows
+        c.fillStyle = ladangBg[Math.floor(rand() * ladangBg.length)];
+        c.fillRect(rx, ry, rw, rh);
+        c.strokeStyle = 'rgba(84, 78, 56, 0.16)';
+        c.lineWidth = 0.9;
+        c.beginPath();
+        for (let yy = ry + 5; yy < ry + rh - 3; yy += 7.5) {
+          c.moveTo(rx + 2, yy);
+          c.lineTo(rx + rw - 2, yy);
+        }
+        c.stroke();
+      }
+
+      // Crisp subtle border bevel along parcel edge (vintage topographic map feel)
+      c.strokeStyle = 'rgba(72, 68, 48, 0.24)';
+      c.lineWidth = 0.85;
+      c.strokeRect(rx + 0.4, ry + 0.4, rw - 0.8, rh - 0.8);
+    }
+
+    c.restore();
   }
 
   /**
