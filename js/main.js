@@ -9,6 +9,19 @@ import { TrafficSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
 import { loadRegionTerrain, searchLocations, isPointInBoundary, isCurveInBoundary, isCircleInBoundary, isPointInWater } from './osm.js';
 import { hasSavedGame, saveGame, loadGame, clearSavedGame } from './storage.js';
+import {
+  getSupabaseClient,
+  onAuthChange,
+  getCurrentUser,
+  getUserDisplayName,
+  signUpWithEmail,
+  signInWithEmail,
+  signOutCloud,
+  saveCloudMap,
+  loadCloudMap,
+  getCloudMapMeta,
+  deleteCloudMap,
+} from './supabase.js';
 import { dist, quadTangent, splitQuad, quadLength } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad, buildInterchangePreset } from './slipRoads.js';
 import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, FREE_NATURE_TYPES, LANDMARK_TYPES, ROAD_DECOR_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
@@ -776,22 +789,24 @@ function initRegionUI() {
     });
   }
   if (el.btnResetSave) {
-    el.btnResetSave.addEventListener('click', () => {
-      if (!hasSavedGame()) {
-        showToast('Tidak ada data simpanan lokal.');
+    el.btnResetSave.addEventListener('click', async () => {
+      const signedIn = Boolean(getCurrentUser());
+      if (!hasSavedGame() && !signedIn) {
+        showToast('Tidak ada data simpanan.');
         return;
       }
-      if (window.confirm('Hapus data simpanan peta & jalan lokal?')) {
+      if (window.confirm(signedIn ? 'Hapus data simpanan peta lokal & Cloud?' : 'Hapus data simpanan peta & jalan lokal?')) {
         clearSavedGame();
+        if (signedIn) await deleteCloudMap();
         refreshLoadGameButton();
-        showToast('Simpanan lokal dihapus.');
+        showToast(signedIn ? 'Simpanan lokal & Cloud dihapus.' : 'Simpanan lokal dihapus.');
       }
     });
   }
 
   el.btnLoadRegion.addEventListener('click', () => enterGameWithRegion(selectedRegion));
   el.btnContinueSaved.addEventListener('click', () => {
-    if (!hasSavedGame()) {
+    if (!hasSavedGame() && !getCurrentUser()) {
       showToast('Belum ada simpanan permainan. Pilih New Game untuk mulai.');
       return;
     }
@@ -1292,16 +1307,28 @@ function setPropsOpen(open) {
 }
 
 async function restoreSavedGame() {
-  const data = loadGame();
+  let data = null;
+  let sourceLabel = 'lokal';
+  if (getCurrentUser()) {
+    showToast('Mengunduh simpanan peta dari Cloud...', 1400);
+    const cloudData = await loadCloudMap();
+    if (cloudData && cloudData.region) {
+      data = cloudData;
+      sourceLabel = 'Supabase Cloud';
+    }
+  }
+  if (!data) {
+    data = loadGame();
+  }
   if (!data || !data.region) {
-    showToast('Tidak ada simpanan yang valid.');
+    showToast('Belum ada simpanan peta yang tersedia.');
     return;
   }
   await enterGameWithRegion(data.region, data.roadGraph, data.camera, data.zones || null, {
     budget: data.budget,
     trafficLevelPct: data.trafficLevelPct,
   });
-  showToast('Simpanan jaringan jalan & zona berhasil dimuat.');
+  showToast(`Simpanan peta berhasil dimuat (${sourceLabel}).`);
 }
 
 // ==================== Toolbar & Properties Panel ====================
@@ -1583,10 +1610,10 @@ function initGameUI() {
     }
   });
 
-  el.btnSave.addEventListener('click', () => {
+  el.btnSave.addEventListener('click', async () => {
     el.moreMenuPop.classList.add('hidden');
     if (!currentTerrain) return;
-    const res = saveGame({
+    const payload = {
       region: {
         name: currentTerrain.regionName,
         lat: currentTerrain.lat,
@@ -1601,14 +1628,35 @@ function initGameUI() {
       timeOfDay: uiState.timeOfDay,
       autoDayNight: uiState.autoDayNight,
       clockHour: uiState.clockHour,
-    });
+    };
+    const res = saveGame(payload);
+    const nowStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+    if (getCurrentUser()) {
+      showToast('Menyimpan peta ke Supabase Cloud...', 1400);
+      const cloudRes = await saveCloudMap(payload);
+      if (cloudRes.ok) {
+        if (el.btnContinueSaved) {
+          el.btnContinueSaved.classList.remove('hidden');
+          el.btnContinueSaved.disabled = false;
+        }
+        if (el.loadGameMeta) {
+          el.loadGameMeta.textContent = `Cloud: ${currentTerrain.regionName || 'Wilayah'} · ${nowStr}`;
+        }
+        showToast(`Tersimpan ke Cloud & Lokal (${cloudRes.sizeKB} KB)`);
+      } else {
+        showToast(res.ok ? `Tersimpan lokal (Cloud gagal: ${cloudRes.error || 'cek tabel user_maps'})` : 'Gagal menyimpan peta');
+      }
+      return;
+    }
+
     if (res.ok) {
       el.btnContinueSaved.classList.remove('hidden');
+      el.btnContinueSaved.disabled = false;
       if (el.loadGameMeta) {
-        const nowStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-        el.loadGameMeta.textContent = `Terbaru: ${currentTerrain.regionName || 'Wilayah'} · ${nowStr}`;
+        el.loadGameMeta.textContent = `Lokal: ${currentTerrain.regionName || 'Wilayah'} · ${nowStr}`;
       }
-      showToast(`Tersimpan (data lama diperbarui · ${res.sizeKB} KB)`);
+      showToast(`Tersimpan lokal (${res.sizeKB} KB · Masuk akun untuk simpan Cloud)`);
     } else {
       showToast('Gagal menyimpan');
     }
@@ -4649,25 +4697,181 @@ function setStartView(view) {
   }
 }
 
-function refreshLoadGameButton() {
+async function refreshLoadGameButton() {
   if (!el.btnContinueSaved) return;
-  const saved = hasSavedGame() ? loadGame() : null;
-  if (saved && saved.region) {
+  const localSaved = hasSavedGame() ? loadGame() : null;
+  const user = getCurrentUser();
+
+  if (user) {
+    const cloudMeta = await getCloudMapMeta();
+    if (cloudMeta && cloudMeta.region_name) {
+      el.btnContinueSaved.disabled = false;
+      if (el.loadGameMeta) {
+        const ts = cloudMeta.updated_at
+          ? new Date(cloudMeta.updated_at).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+          : '';
+        el.loadGameMeta.textContent = ts
+          ? `Cloud: ${cloudMeta.region_name} · ${ts}`
+          : `Cloud: ${cloudMeta.region_name}`;
+      }
+      return;
+    }
+  }
+
+  if (localSaved && localSaved.region) {
     el.btnContinueSaved.disabled = false;
     if (el.loadGameMeta) {
-      const ts = saved.savedAt
-        ? new Date(saved.savedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+      const ts = localSaved.savedAt
+        ? new Date(localSaved.savedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
         : '';
       el.loadGameMeta.textContent = ts
-        ? `Terbaru: ${saved.region.name || 'Wilayah'} · ${ts}`
-        : `Terbaru: ${saved.region.name || 'Wilayah Tersimpan'}`;
+        ? `Lokal: ${localSaved.region.name || 'Wilayah'} · ${ts}`
+        : `Lokal: ${localSaved.region.name || 'Wilayah Tersimpan'}`;
     }
   } else {
     el.btnContinueSaved.disabled = true;
     if (el.loadGameMeta) {
-      el.loadGameMeta.textContent = 'Belum ada simpanan';
+      el.loadGameMeta.textContent = user ? 'Belum ada simpanan Cloud' : 'Belum ada simpanan';
     }
   }
+}
+
+function initCloudAuthUI() {
+  const authModal = document.getElementById('auth-modal');
+  const btnClose = document.getElementById('btn-close-auth-modal');
+  const btnMenuAuth = document.getElementById('btn-cloud-auth-menu');
+  const btnHudAuth = document.getElementById('btn-cloud-auth-hud');
+  const hudCloudLabel = document.getElementById('hud-cloud-label');
+  const accDot = document.getElementById('cloud-acc-dot');
+  const accTitle = document.getElementById('cloud-acc-title');
+  const accSub = document.getElementById('cloud-acc-sub');
+
+  const signedInView = document.getElementById('auth-signed-in-view');
+  const profileName = document.getElementById('auth-profile-name');
+  const profileEmail = document.getElementById('auth-profile-email');
+  const btnLogout = document.getElementById('btn-auth-logout');
+
+  const authForm = document.getElementById('auth-form');
+  const tabLogin = document.getElementById('tab-auth-login');
+  const tabRegister = document.getElementById('tab-auth-register');
+  const nameGroup = document.getElementById('auth-name-group');
+  const nameInput = document.getElementById('auth-name-input');
+  const emailInput = document.getElementById('auth-email-input');
+  const passInput = document.getElementById('auth-pass-input');
+  const feedback = document.getElementById('auth-feedback');
+  const btnSubmit = document.getElementById('btn-auth-submit');
+
+  if (!authModal || !authForm) return;
+  let authMode = 'login';
+
+  const setFeedback = (msg, isOk = false) => {
+    if (!feedback) return;
+    if (!msg) {
+      feedback.classList.add('hidden');
+      feedback.textContent = '';
+      return;
+    }
+    feedback.textContent = msg;
+    feedback.classList.remove('hidden', 'err', 'ok');
+    feedback.classList.add(isOk ? 'ok' : 'err');
+  };
+
+  const setAuthMode = (mode) => {
+    authMode = mode === 'register' ? 'register' : 'login';
+    if (tabLogin) tabLogin.classList.toggle('active', authMode === 'login');
+    if (tabRegister) tabRegister.classList.toggle('active', authMode === 'register');
+    if (nameGroup) nameGroup.classList.toggle('hidden', authMode !== 'register');
+    if (passInput) passInput.autocomplete = authMode === 'register' ? 'new-password' : 'current-password';
+    if (btnSubmit) btnSubmit.textContent = authMode === 'register' ? 'Daftar Akun Cloud' : 'Masuk ke Cloud';
+    setFeedback('');
+  };
+
+  const syncAuthViews = (user) => {
+    const signedIn = Boolean(user);
+    const dispName = getUserDisplayName(user);
+    if (accDot) {
+      accDot.classList.toggle('online', signedIn);
+      accDot.classList.toggle('offline', !signedIn);
+    }
+    if (accTitle) accTitle.textContent = signedIn ? `${dispName} · Cloud Aktif` : 'Simpan Cloud (Tamu)';
+    if (accSub) accSub.textContent = signedIn ? (user.email || 'Tersinkronisasi ke Supabase') : 'Masuk agar peta tersimpan online di semua perangkat';
+    if (btnMenuAuth) btnMenuAuth.textContent = signedIn ? 'Akun' : 'Masuk';
+    if (hudCloudLabel) hudCloudLabel.textContent = signedIn ? `Akun: ${dispName}` : 'Masuk Akun Cloud';
+
+    if (signedInView) signedInView.classList.toggle('hidden', !signedIn);
+    if (authForm) authForm.classList.toggle('hidden', signedIn);
+    if (signedIn) {
+      if (profileName) profileName.textContent = dispName;
+      if (profileEmail) profileEmail.textContent = user.email || '';
+    }
+    refreshLoadGameButton();
+  };
+
+  const openModal = () => {
+    setFeedback('');
+    syncAuthViews(getCurrentUser());
+    authModal.classList.remove('hidden');
+  };
+  const closeModal = () => authModal.classList.add('hidden');
+
+  if (btnMenuAuth) btnMenuAuth.addEventListener('click', openModal);
+  if (btnHudAuth) {
+    btnHudAuth.addEventListener('click', () => {
+      if (el.moreMenuPop) el.moreMenuPop.classList.add('hidden');
+      openModal();
+    });
+  }
+  if (btnClose) btnClose.addEventListener('click', closeModal);
+  authModal.addEventListener('click', (e) => {
+    if (e.target === authModal) closeModal();
+  });
+
+  if (tabLogin) tabLogin.addEventListener('click', () => setAuthMode('login'));
+  if (tabRegister) tabRegister.addEventListener('click', () => setAuthMode('register'));
+
+  authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = (emailInput ? emailInput.value : '').trim();
+    const pass = passInput ? passInput.value : '';
+    const dName = nameInput ? nameInput.value.trim() : '';
+    if (!email || pass.length < 6) {
+      setFeedback('Masukkan email valid & password minimal 6 karakter.');
+      return;
+    }
+    if (btnSubmit) btnSubmit.disabled = true;
+    setFeedback('');
+    const res = authMode === 'register'
+      ? await signUpWithEmail(email, pass, dName)
+      : await signInWithEmail(email, pass);
+    if (btnSubmit) btnSubmit.disabled = false;
+
+    if (!res.ok) {
+      setFeedback(res.error || 'Gagal masuk. Coba lagi.');
+      return;
+    }
+    if (res.needsConfirm) {
+      setFeedback('Pendaftaran berhasil! Cek inbox email untuk verifikasi, lalu masuk.', true);
+      setAuthMode('login');
+      return;
+    }
+    if (passInput) passInput.value = '';
+    closeModal();
+    showToast(`Selamat datang, ${getUserDisplayName()}! Cloud Save aktif.`);
+  });
+
+  if (btnLogout) {
+    btnLogout.addEventListener('click', async () => {
+      btnLogout.disabled = true;
+      await signOutCloud();
+      btnLogout.disabled = false;
+      closeModal();
+      showToast('Berhasil keluar dari akun Cloud.');
+    });
+  }
+
+  onAuthChange(syncAuthViews);
+  // Kick off Supabase session restore asynchronously in background (never blocks game boot!)
+  getSupabaseClient();
 }
 
 function syncSettingsControls() {
@@ -4729,6 +4933,7 @@ function runBootSplash() {
 resize();
 initRegionUI();
 initGameUI();
+initCloudAuthUI();
 initInput();
 // Ensure every roadGraph mutation (straight/curve/parallel/slip/underpass/roundabout) records a unified full-city Undo snapshot
 const _origRoadPushUndo = roadGraph.pushUndo ? roadGraph.pushUndo.bind(roadGraph) : null;

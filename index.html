@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261231j" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20261231j" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261231k" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20261231k" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261231j" />
+  <link rel="stylesheet" href="css/styles.css?v=20261231k" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -150,6 +150,18 @@
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
               <span>Panduan</span>
             </button>
+          </div>
+
+          <!-- Compact Supabase Cloud Account Bar -->
+          <div id="cloud-account-bar" class="cloud-account-bar">
+            <div class="cloud-acc-info">
+              <span id="cloud-acc-dot" class="cloud-acc-dot offline"></span>
+              <div class="cloud-acc-text">
+                <strong id="cloud-acc-title">Simpan Cloud (Tamu)</strong>
+                <small id="cloud-acc-sub">Masuk agar peta tersimpan online di semua perangkat</small>
+              </div>
+            </div>
+            <button id="btn-cloud-auth-menu" class="cloud-acc-btn" type="button">Masuk</button>
           </div>
         </div>
 
@@ -457,6 +469,10 @@
         <div class="mss-item"><span>Macet</span><strong id="mss-cong">0%</strong></div>
       </div>
       <div class="menu-sep mss-sep"></div>
+      <button id="btn-cloud-auth-hud" class="menu-row-btn cloud-row" type="button">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 15.5h9a3.5 3.5 0 00.5-6.95A4.8 4.8 0 005.6 7.4a3.2 3.2 0 00-.1 8.1z"/></svg>
+        <span id="hud-cloud-label">Masuk Akun Cloud</span>
+      </button>
       <button id="btn-save" class="menu-row-btn" type="button">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 3h10l3 3v11H4V3z"/><path d="M7 3v5h6V3M7 17v-5h6v5"/></svg>
         Simpan Peta
@@ -1229,6 +1245,57 @@
     </div>
   </div>
 
+  <!-- Supabase Cloud Auth Modal (Masuk / Daftar) -->
+  <div id="auth-modal" class="rci-modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="rci-modal-card auth-modal-card">
+      <div class="rci-modal-header">
+        <div>
+          <h3 id="auth-modal-title">Akun Cloud BaJa</h3>
+          <span class="rci-modal-sub">Simpan &amp; lanjutkan peta JSON dari perangkat mana saja</span>
+        </div>
+        <button id="btn-close-auth-modal" class="icon-btn xs" type="button" aria-label="Tutup">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+
+      <div id="auth-signed-in-view" class="auth-signed-in hidden">
+        <div class="auth-profile-box">
+          <span class="cloud-acc-dot online"></span>
+          <div>
+            <strong id="auth-profile-name">Wali Kota</strong>
+            <small id="auth-profile-email">user@email.com</small>
+          </div>
+        </div>
+        <p class="auth-note">Setiap klik <b>Simpan Peta</b> otomatis tersimpan ke Supabase Cloud &amp; backup lokal.</p>
+        <button id="btn-auth-logout" class="btn auth-logout-btn" type="button">Keluar dari Akun</button>
+      </div>
+
+      <form id="auth-form" class="auth-form" autocomplete="on">
+        <div class="auth-tabs" role="tablist">
+          <button id="tab-auth-login" class="auth-tab active" type="button" data-authmode="login">Masuk</button>
+          <button id="tab-auth-register" class="auth-tab" type="button" data-authmode="register">Daftar Baru</button>
+        </div>
+
+        <div id="auth-name-group" class="auth-field hidden">
+          <label for="auth-name-input">Nama Wali Kota</label>
+          <input id="auth-name-input" type="text" placeholder="Contoh: Budi Santoso" autocomplete="name" />
+        </div>
+        <div class="auth-field">
+          <label for="auth-email-input">Email</label>
+          <input id="auth-email-input" type="email" required placeholder="nama@email.com" autocomplete="email" />
+        </div>
+        <div class="auth-field">
+          <label for="auth-pass-input">Password</label>
+          <input id="auth-pass-input" type="password" required minlength="6" placeholder="Minimal 6 karakter" autocomplete="current-password" />
+        </div>
+
+        <div id="auth-feedback" class="auth-feedback hidden" role="alert"></div>
+
+        <button id="btn-auth-submit" class="btn btn-primary auth-submit-btn" type="submit">Masuk ke Cloud</button>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast / Hint Message -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
@@ -1238,6 +1305,6 @@
   <!-- Shared Floating Tooltip (never clipped by capsule overflow) -->
   <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
 
-  <script type="module" src="js/main.js?v=20261231j"></script>
+  <script type="module" src="js/main.js?v=20261231k"></script>
 </body>
 </html>
