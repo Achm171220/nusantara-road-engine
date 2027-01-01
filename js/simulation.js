@@ -2154,14 +2154,26 @@ export class TrafficSimulation {
         const purchaseAmt = Math.round((baseAmt * brandMult) / 5000) * 5000;
         this.stats.spbuEarnedBuffer = (this.stats.spbuEarnedBuffer || 0) + purchaseAmt;
         const rbVal = Math.round(purchaseAmt / 1000);
-        const popLabel = rbVal >= 1000 ? `+Rp ${(rbVal / 1000).toFixed(1)} jt` : `+Rp ${rbVal} rb`;
+        const popLabel = rbVal >= 1000 ? `+Rp ${(rbVal / 1000).toFixed(1).replace('.', ',')}jt` : `+Rp ${rbVal}rb`;
         if (this.spbuPopups && this.spbuPopups.length < 28) {
+          // Place cleanly beside the SPBU building (right/exit side of canopy, clear of road & vehicles)
+          const b = zone.bounds;
+          const sideX = b ? b.maxX + 3.5 : (access.exitPt ? access.exitPt.x + 5 : v.x);
+          const sideY = b ? b.cy - 2.0 : (access.exitPt ? access.exitPt.y : v.y);
+          // Slight vertical stagger if another popup just spawned at this same SPBU
+          let stackOffset = 0;
+          for (let k = 0; k < this.spbuPopups.length; k++) {
+            const ep = this.spbuPopups[k];
+            if (ep.age < 0.45 && Math.hypot(ep.x - sideX, ep.y - sideY) < 10) {
+              stackOffset += 5.5;
+            }
+          }
           this.spbuPopups.push({
-            x: access.exitPt ? access.exitPt.x : v.x,
-            y: access.exitPt ? access.exitPt.y : v.y,
+            x: sideX,
+            y: sideY - stackOffset,
             text: popLabel,
             age: 0,
-            duration: 1.65,
+            duration: 1.35,
           });
         }
       }

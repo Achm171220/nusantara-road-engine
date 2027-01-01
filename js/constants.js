@@ -429,16 +429,16 @@ export const VEHICLE_TYPES = {
 };
 
 export const REGION_PRESETS = [
-  { id: 'jakarta', name: 'Jakarta Selatan', osmQuery: 'Kota Administrasi Jakarta Selatan, Indonesia', lat: -6.2615, lon: 106.8106, biome: 'urban_river', size: 3600 },
-  { id: 'ubud', name: 'Ubud, Bali', osmQuery: 'Kecamatan Ubud, Gianyar, Bali, Indonesia', lat: -8.5069, lon: 115.2625, biome: 'highland_rice', size: 3200 },
-  { id: 'bandung', name: 'Bandung, Jawa Barat', osmQuery: 'Kota Bandung, Jawa Barat, Indonesia', lat: -6.9175, lon: 107.6191, biome: 'basin_river', size: 3600 },
-  { id: 'yogyakarta', name: 'Yogyakarta', osmQuery: 'Kota Yogyakarta, Daerah Istimewa Yogyakarta, Indonesia', lat: -7.7956, lon: 110.3695, biome: 'volcanic_plain', size: 3200 },
-  { id: 'toba', name: 'Danau Toba, Sumut', osmQuery: 'Kabupaten Samosir, Sumatera Utara, Indonesia', lat: 2.6145, lon: 98.7862, biome: 'lake_coast', size: 3800 },
-  { id: 'semarang', name: 'Semarang, Jateng', osmQuery: 'Kota Semarang, Jawa Tengah, Indonesia', lat: -6.9932, lon: 110.4203, biome: 'coastal_hills', size: 3600 },
-  { id: 'surabaya', name: 'Surabaya, Jatim', osmQuery: 'Kota Surabaya, Jawa Timur, Indonesia', lat: -7.2575, lon: 112.7521, biome: 'delta_coast', size: 3600 },
-  { id: 'makassar', name: 'Makassar, Sulsel', osmQuery: 'Kota Makassar, Sulawesi Selatan, Indonesia', lat: -5.1477, lon: 119.4327, biome: 'coastal_plain', size: 3600 },
-  { id: 'labuanbajo', name: 'Labuan Bajo, NTT', osmQuery: 'Komodo, Manggarai Barat, Nusa Tenggara Timur, Indonesia', lat: -8.4964, lon: 119.8877, biome: 'coastal_islands', size: 3400 },
-  { id: 'bukittinggi', name: 'Bukittinggi, Sumbar', osmQuery: 'Kota Bukittinggi, Sumatera Barat, Indonesia', lat: -0.3056, lon: 100.3692, biome: 'canyon_hills', size: 3200 },
+  { id: 'jakarta', name: 'Kota Jakarta Selatan', osmQuery: 'Kota Administrasi Jakarta Selatan, Indonesia', lat: -6.2615, lon: 106.8106, biome: 'urban_river', size: 3600 },
+  { id: 'gianyar', name: 'Kab. Gianyar, Bali', osmQuery: 'Kabupaten Gianyar, Bali, Indonesia', lat: -8.5441, lon: 115.3255, biome: 'highland_rice', size: 3400 },
+  { id: 'bandung', name: 'Kota Bandung, Jabar', osmQuery: 'Kota Bandung, Jawa Barat, Indonesia', lat: -6.9175, lon: 107.6191, biome: 'basin_river', size: 3600 },
+  { id: 'yogyakarta', name: 'Kota Yogyakarta', osmQuery: 'Kota Yogyakarta, Daerah Istimewa Yogyakarta, Indonesia', lat: -7.7956, lon: 110.3695, biome: 'volcanic_plain', size: 3200 },
+  { id: 'toba', name: 'Kab. Samosir, Sumut', osmQuery: 'Kabupaten Samosir, Sumatera Utara, Indonesia', lat: 2.6145, lon: 98.7862, biome: 'lake_coast', size: 3800 },
+  { id: 'semarang', name: 'Kota Semarang, Jateng', osmQuery: 'Kota Semarang, Jawa Tengah, Indonesia', lat: -6.9932, lon: 110.4203, biome: 'coastal_hills', size: 3600 },
+  { id: 'surabaya', name: 'Kota Surabaya, Jatim', osmQuery: 'Kota Surabaya, Jawa Timur, Indonesia', lat: -7.2575, lon: 112.7521, biome: 'delta_coast', size: 3600 },
+  { id: 'makassar', name: 'Kota Makassar, Sulsel', osmQuery: 'Kota Makassar, Sulawesi Selatan, Indonesia', lat: -5.1477, lon: 119.4327, biome: 'coastal_plain', size: 3600 },
+  { id: 'manggaraibarat', name: 'Kab. Manggarai Barat, NTT', osmQuery: 'Kabupaten Manggarai Barat, Nusa Tenggara Timur, Indonesia', lat: -8.5220, lon: 119.9500, biome: 'coastal_islands', size: 3600 },
+  { id: 'bukittinggi', name: 'Kota Bukittinggi, Sumbar', osmQuery: 'Kota Bukittinggi, Sumatera Barat, Indonesia', lat: -0.3056, lon: 100.3692, biome: 'canyon_hills', size: 3200 },
 ];
 
 export const TERRAIN_COLORS = {

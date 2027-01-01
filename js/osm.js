@@ -133,7 +133,7 @@ export async function searchLocations(query) {
   const trimmed = query.trim();
   if (!trimmed) return [];
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=id&polygon_geojson=1&polygon_threshold=0.0005&q=${encodeURIComponent(trimmed)}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=15&countrycodes=id&addressdetails=1&extratags=1&polygon_geojson=1&polygon_threshold=0.0005&q=${encodeURIComponent(trimmed)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6500);
     const res = await fetch(url, {
@@ -143,15 +143,58 @@ export async function searchLocations(query) {
     clearTimeout(timer);
     if (!res.ok) return [];
     const data = await res.json();
-    return data.map((item) => ({
-      name: item.display_name.split(',').slice(0, 2).join(', '),
-      fullName: item.display_name,
-      osmQuery: item.display_name,
-      lat: parseFloat(item.lat),
-      lon: parseFloat(item.lon),
-      geojson: item.geojson && (item.geojson.type === 'Polygon' || item.geojson.type === 'MultiPolygon') ? item.geojson : null,
-      boundingbox: item.boundingbox || null,
-    }));
+
+    const subRegionTypes = new Set([
+      'suburb', 'quarter', 'neighbourhood', 'village', 'hamlet',
+      'subdistrict', 'district', 'city_district', 'town', 'isolated_dwelling',
+      'road', 'residential', 'commercial', 'industrial',
+    ]);
+    const allowedAddrTypes = new Set(['city', 'municipality', 'regency', 'county']);
+    const cityRegencyPrefixRe = /^(kota(\s+administrasi)?|kotamadya|kabupaten|kab\.)\s+/i;
+    const subRegionPrefixRe = /^(kecamatan|kec\.|kelurahan|kel\.|desa|kampung|gampong|nagari|pekon|kalurahan)\s+/i;
+
+    const seen = new Set();
+    const filtered = [];
+    for (const item of data) {
+      const parts = (item.display_name || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const primary = parts[0] || '';
+      if (!primary || subRegionPrefixRe.test(primary)) continue;
+
+      const addrType = (item.addresstype || item.type || '').toLowerCase();
+      const adminLevel = item.extratags && item.extratags.admin_level ? String(item.extratags.admin_level) : '';
+      const hasCityPrefix = cityRegencyPrefixRe.test(primary);
+
+      // Reject fine-grained sub-regions (kecamatan/kelurahan/desa) unless explicitly a Kota/Kabupaten
+      if (subRegionTypes.has(addrType) && !hasCityPrefix) continue;
+
+      const isAdminCityOrRegency =
+        allowedAddrTypes.has(addrType) ||
+        adminLevel === '5' ||
+        adminLevel === '6' ||
+        ((item.class === 'boundary' || item.type === 'administrative') && hasCityPrefix);
+
+      if (!isAdminCityOrRegency) continue;
+
+      const province = (item.address && item.address.state) || parts[1] || '';
+      const cleanName = province && province.toLowerCase() !== primary.toLowerCase()
+        ? `${primary}, ${province}`
+        : primary;
+      const dedupeKey = cleanName.toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      filtered.push({
+        name: cleanName,
+        fullName: item.display_name,
+        osmQuery: item.display_name,
+        lat: parseFloat(item.lat),
+        lon: parseFloat(item.lon),
+        geojson: item.geojson && (item.geojson.type === 'Polygon' || item.geojson.type === 'MultiPolygon') ? item.geojson : null,
+        boundingbox: item.boundingbox || null,
+      });
+      if (filtered.length >= 6) break;
+    }
+    return filtered;
   } catch {
     return [];
   }

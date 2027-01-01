@@ -6148,45 +6148,44 @@ export class GameRenderer {
     const list = sim && sim.spbuPopups;
     if (!list || list.length === 0) return;
     const zoom = camera && camera.zoom ? camera.zoom : 1;
-    const invZ = 1 / Math.max(0.45, Math.min(2.4, zoom));
+    const invZ = 1 / Math.max(0.55, Math.min(2.6, zoom));
 
     ctx.save();
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      const t = Math.max(0, Math.min(1, p.age / (p.duration || 1.65)));
-      const rise = (1 - Math.pow(1 - t, 2.2)) * (13 * invZ);
-      const alpha = t < 0.14 ? (t / 0.14) : (t > 0.65 ? Math.max(0, (1 - t) / 0.35) : 1);
+      const t = Math.max(0, Math.min(1, p.age / (p.duration || 1.35)));
+      const rise = (1 - Math.pow(1 - t, 2.2)) * (6.5 * invZ);
+      const alpha = t < 0.16 ? (t / 0.16) : (t > 0.68 ? Math.max(0, (1 - t) / 0.32) : 1);
       if (alpha <= 0.02) continue;
 
       const x = p.x;
-      const y = p.y - 4 * invZ - rise;
-      const fontSize = Math.max(7.2, 9.6 * invZ);
-      ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
-      const text = p.text || '+Rp 50 rb';
+      const y = p.y - rise;
+      const fontSize = Math.max(6.2, 7.8 * invZ);
+      ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+      const text = p.text || '+Rp 50rb';
       const padX = 5.2 * invZ;
-      const pillW = ctx.measureText(text).width + padX * 2 + 5.5 * invZ;
-      const pillH = 14 * invZ;
+      const pillW = ctx.measureText(text).width + padX * 2;
+      const pillH = 11.2 * invZ;
 
       ctx.globalAlpha = alpha;
-      // Clean soft shadow + compact emerald toast pill
-      ctx.fillStyle = 'rgba(6, 78, 59, 0.90)';
+      // Soft subtle shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
+      this._roundRect(ctx, x - pillW * 0.5, y - pillH * 0.5 + 1.0 * invZ, pillW, pillH, pillH * 0.5);
+      ctx.fill();
+
+      // Clean soft white-mint pill with delicate emerald border
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
       this._roundRect(ctx, x - pillW * 0.5, y - pillH * 0.5, pillW, pillH, pillH * 0.5);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(110, 231, 183, 0.85)';
-      ctx.lineWidth = Math.max(0.6, 0.9 * invZ);
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.48)';
+      ctx.lineWidth = Math.max(0.55, 0.75 * invZ);
       ctx.stroke();
 
-      // Tiny bright green dot accent
-      ctx.fillStyle = '#34d399';
-      ctx.beginPath();
-      ctx.arc(x - pillW * 0.5 + padX + 1.8 * invZ, y, 2.1 * invZ, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Amount text
-      ctx.fillStyle = '#ecfdf5';
-      ctx.textAlign = 'left';
+      // Clean emerald income text
+      ctx.fillStyle = '#047857';
+      ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, x - pillW * 0.5 + padX + 5.4 * invZ, y + 0.35 * invZ);
+      ctx.fillText(text, x, y + 0.25 * invZ);
     }
     ctx.restore();
   }
