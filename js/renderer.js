@@ -20,7 +20,7 @@ import {
   computeRoundaboutOuterArcIntervals,
 } from './roundaboutGeometry.js';
 import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary, fbmNoise2D } from './osm.js';
-import { ZONE_TYPES, SERVICE_TYPES, LANDMARK_TYPES, ROAD_DECOR_TYPES, isServiceType, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
+import { ZONE_TYPES, SERVICE_TYPES, LANDMARK_TYPES, ROAD_DECOR_TYPES, TERRAIN_BRUSH_TYPES, isServiceType, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
 
 export class GameRenderer {
   constructor(canvas) {
@@ -28,6 +28,10 @@ export class GameRenderer {
     this.ctx = canvas.getContext('2d');
     this.terrainCache = null;
     this.terrainCacheMeta = null;
+    this._terrainPaintCache = null;
+    this._terrainPaintCacheKey = null;
+    this._sawahParcels = [];
+    this.sawahCuts = [];
     this.showContours = true;
     this.asphaltPattern = null;
     this._interactionKey = null;
@@ -503,6 +507,7 @@ export class GameRenderer {
     const size = terrain.size;
     const half = terrain.half;
     this._heightfield = null;
+    this._sawahParcels = [];
 
     // Deterministic PRNG seeded by region coordinates
     let s = Math.abs(Math.floor((terrain.lat || -6.2) * 10000 + (terrain.lon || 106.8) * 1000)) + 1337;
@@ -584,6 +589,7 @@ export class GameRenderer {
 
       if (kind === 'sawah') {
         const colIdx = Math.floor(rand() * sawahColors.length);
+        this._sawahParcels.push({ rx, ry, rw, rh, colIdx });
         c.fillStyle = sawahColors[colIdx];
         c.fillRect(rx, ry, rw, rh);
 
@@ -696,6 +702,192 @@ export class GameRenderer {
     }
 
     c.restore();
+  }
+
+  /**
+   * TheoTown-style "Medan" Terrain Painter (Offscreen Cached -> 60 FPS!):
+   * Renders player-painted terrain surfaces (Rumput, Beton, Pasir, Air, Tanah Merah, Tanah Kuning, Kerikil, Lumpur, Conblock)
+   * with rich subtle material textures & soft organic feathering, rebuilt ONLY when terrainPaintVersion changes.
+   */
+  _drawPaintedTerrain(ctx, terrain, zoneManager, simTime = 0) {
+    const patches = zoneManager && zoneManager.terrainPatches;
+    if (!patches || patches.length === 0 || !terrain) return;
+
+    const key = `${terrain.lat}_${terrain.lon}_${terrain.size}_${zoneManager.terrainPaintVersion || 0}_${patches.length}`;
+    if (!this._terrainPaintCache || this._terrainPaintCacheKey !== key) {
+      const res = 1024;
+      const off = this._terrainPaintCache || document.createElement('canvas');
+      if (off.width !== res || off.height !== res) {
+        off.width = res;
+        off.height = res;
+      }
+      const oc = off.getContext('2d');
+      oc.clearRect(0, 0, res, res);
+      oc.save();
+      const sc = res / terrain.size;
+      oc.scale(sc, sc);
+      oc.translate(terrain.half, terrain.half);
+
+      for (let i = 0; i < patches.length; i++) {
+        const p = patches[i];
+        const spec = TERRAIN_BRUSH_TYPES[p.kind];
+        if (!spec) continue;
+        const r = p.r || 26;
+
+        oc.save();
+        if (p.kind === 'water') {
+          // Sandy/earthen pond bank outer rim -> shallow turquoise -> deep blue water
+          oc.fillStyle = '#cbb98d';
+          oc.beginPath();
+          oc.arc(p.x, p.y, r + 2.4, 0, Math.PI * 2);
+          oc.fill();
+          oc.fillStyle = '#5eb0c7';
+          oc.beginPath();
+          oc.arc(p.x, p.y, r, 0, Math.PI * 2);
+          oc.fill();
+          oc.fillStyle = '#3c8eb0';
+          oc.beginPath();
+          oc.arc(p.x, p.y, Math.max(2, r - 3.2), 0, Math.PI * 2);
+          oc.fill();
+        } else if (p.kind === 'concrete' || p.kind === 'paving_yard') {
+          // Crisp urban concrete / conblock surface clipped cleanly to brush circle
+          oc.beginPath();
+          oc.arc(p.x, p.y, r, 0, Math.PI * 2);
+          oc.clip();
+          oc.fillStyle = spec.color;
+          oc.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+          const gridStep = p.kind === 'concrete' ? 9.0 : 4.2;
+          oc.strokeStyle = p.kind === 'concrete' ? 'rgba(71, 85, 105, 0.22)' : 'rgba(68, 64, 58, 0.24)';
+          oc.lineWidth = p.kind === 'concrete' ? 0.65 : 0.45;
+          const x0 = Math.floor((p.x - r) / gridStep) * gridStep;
+          const y0 = Math.floor((p.y - r) / gridStep) * gridStep;
+          oc.beginPath();
+          for (let gx = x0; gx <= p.x + r; gx += gridStep) {
+            oc.moveTo(gx, p.y - r);
+            oc.lineTo(gx, p.y + r);
+          }
+          for (let gy = y0; gy <= p.y + r; gy += gridStep) {
+            oc.moveTo(p.x - r, gy);
+            oc.lineTo(p.x + r, gy);
+          }
+          oc.stroke();
+        } else {
+          // Organic soft-edged terrain surface (grass, sand, red_soil, yellow_soil, gravel, mud)
+          const grad = oc.createRadialGradient(p.x, p.y, r * 0.68, p.x, p.y, r);
+          grad.addColorStop(0, spec.color);
+          grad.addColorStop(0.86, spec.color);
+          grad.addColorStop(1, spec.color + '00');
+          oc.fillStyle = grad;
+          oc.beginPath();
+          oc.arc(p.x, p.y, r, 0, Math.PI * 2);
+          oc.fill();
+
+          // Subtle deterministic grain speckles for tactile natural feel
+          oc.fillStyle = spec.accent;
+          oc.globalAlpha = p.kind === 'gravel' ? 0.34 : 0.22;
+          const dots = Math.min(22, Math.max(8, Math.floor(r * 0.55)));
+          for (let k = 0; k < dots; k++) {
+            const h1 = Math.sin(p.x * 12.9898 + p.y * 78.233 + k * 37.719) * 43758.5453;
+            const h2 = Math.sin(p.x * 39.346 + p.y * 11.135 + k * 63.17) * 43758.5453;
+            const a = (h1 - Math.floor(h1)) * Math.PI * 2;
+            const d = Math.sqrt(h2 - Math.floor(h2)) * r * 0.78;
+            const sr = p.kind === 'gravel' ? 1.4 : 2.1;
+            oc.beginPath();
+            oc.arc(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, sr, 0, Math.PI * 2);
+            oc.fill();
+          }
+        }
+        oc.restore();
+      }
+
+      oc.restore();
+      this._terrainPaintCache = off;
+      this._terrainPaintCacheKey = key;
+    }
+
+    if (this._terrainPaintCache) {
+      ctx.drawImage(this._terrainPaintCache, -terrain.half, -terrain.half, terrain.size, terrain.size);
+    }
+
+    // Gentle animated water ripples on player-painted water patches
+    const bnds = this._activeBounds;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(224, 248, 255, 0.36)';
+    ctx.lineWidth = 0.75;
+    for (let i = 0; i < patches.length; i++) {
+      const p = patches[i];
+      if (p.kind !== 'water') continue;
+      if (bnds && (p.x + p.r < bnds.minX || p.x - p.r > bnds.maxX || p.y + p.r < bnds.minY || p.y - p.r > bnds.maxY)) continue;
+      const wave = ((simTime * 0.55 + i * 0.37) % 1);
+      const wr = Math.max(2, (p.r - 4) * (0.25 + wave * 0.65));
+      ctx.globalAlpha = (1 - wave) * 0.5;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, wr, wr * 0.68, 0.25, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Automatic Sawah Re-Bordering:
+   * Whenever a player builds a road across rectangular rice paddies, rebuilds crisp earthen pematang
+   * dike borders precisely hugging both left & right edges of the road so the split sawah looks newly shaped!
+   */
+  _drawSawahRoadBorders(ctx) {
+    if (!this.sawahCuts || this.sawahCuts.length === 0) return;
+    const bnds = this._activeBounds;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (let i = 0; i < this.sawahCuts.length; i++) {
+      const cut = this.sawahCuts[i];
+      if (bnds && cut.bounds && (cut.bounds.maxX < bnds.minX || cut.bounds.minX > bnds.maxX || cut.bounds.maxY < bnds.minY || cut.bounds.minY > bnds.maxY)) {
+        continue;
+      }
+      const { seg, n0, n1, spec, tA, tB, approxLen } = cut;
+      const steps = Math.max(6, Math.ceil(((tB - tA) * approxLen) / 5.5));
+      const dikeOff = spec.totalW * 0.5 + 1.45;
+      const innerRimOff = spec.totalW * 0.5 + 2.65;
+
+      for (const side of [-1, 1]) {
+        // 1. Rebuilt earthen pematang dike (tanggul pematang sawah baru mengikuti kontur tepi jalan)
+        ctx.beginPath();
+        for (let k = 0; k <= steps; k++) {
+          const t = tA + ((tB - tA) * k) / steps;
+          const p = quadPoint(n0, seg.ctrl, n1, t);
+          const n = quadNormal(n0, seg.ctrl, n1, t);
+          const x = p.x + n.x * side * dikeOff;
+          const y = p.y + n.y * side * dikeOff;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = '#8b8364';
+        ctx.lineWidth = 2.35;
+        ctx.stroke();
+
+        // 2. Subtle sunlit grassy crown on top of the rebuilt pematang dike
+        ctx.strokeStyle = 'rgba(132, 152, 92, 0.72)';
+        ctx.lineWidth = 0.95;
+        ctx.stroke();
+
+        // 3. Crisp inner paddy-water bevel edge facing the cut rice field
+        ctx.beginPath();
+        for (let k = 0; k <= steps; k++) {
+          const t = tA + ((tB - tA) * k) / steps;
+          const p = quadPoint(n0, seg.ctrl, n1, t);
+          const n = quadNormal(n0, seg.ctrl, n1, t);
+          const x = p.x + n.x * side * innerRimOff;
+          const y = p.y + n.y * side * innerRimOff;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = 'rgba(72, 68, 48, 0.36)';
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   /**
@@ -1124,6 +1316,10 @@ export class GameRenderer {
     }
 
     if (terrain) {
+      // Player-painted Medan terrain surfaces (Beton, Rumput, Pasir, Air, Tanah Merah/Kuning, etc.)
+      if (zoneManager) {
+        this._drawPaintedTerrain(ctx, terrain, zoneManager, sim ? sim.time : 0);
+      }
       // Subtle animated river flow ripples & highlights
       this._drawWaterAnimations(ctx, terrain, camera, sim ? sim.time : 0);
     }
@@ -1150,8 +1346,9 @@ export class GameRenderer {
       }
     }
 
-    // LAYER 8: Player Roads, Road Bridges, Buildings & Vehicles
+    // LAYER 8: Player Roads, Rebuilt Sawah Road Borders, Road Bridges, Buildings & Vehicles
     if (terrain) {
+      this._drawSawahRoadBorders(ctx);
       this._drawHillEmbankments(ctx);
       this._drawBridgeShadows(ctx);
       this._drawRoadsideBuildings(ctx, camera);
@@ -1496,10 +1693,21 @@ export class GameRenderer {
     }
     this.clearedTreeSet = nextCleared;
 
-    // 2. Detect river / situ bridge spans & hillside embankments along every road
+    // 2. Detect river / situ bridge spans, hillside embankments & sawah re-bordering cuts along every road
     this.bridgeSpans = [];
     this.hillEmbankments = [];
+    this.sawahCuts = [];
     this.roadsidePlots = [];
+
+    const isPointInSawah = (px, py) => {
+      const list = this._sawahParcels;
+      if (!list || list.length === 0) return false;
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        if (px >= s.rx && px <= s.rx + s.rw && py >= s.ry && py <= s.ry + s.rh) return true;
+      }
+      return false;
+    };
 
     const isPointNearAnyRoad = (px, py, ignoreSegId, extraMargin = 4) => {
       for (let j = 0; j < segSamples.length; j++) {
@@ -1583,6 +1791,36 @@ export class GameRenderer {
             const hEnd = k / steps;
             if ((hEnd - hStart) * approxLen >= 12) {
               this.hillEmbankments.push({ seg, n0, n1, spec, tA: hStart, tB: hEnd, approxLen });
+            }
+          }
+        }
+      }
+
+      // 2c. Sawah Re-Bordering spans (when a ground road cuts across rectangular rice paddies, rebuilds pematang borders!)
+      if (elev === 0 && this._sawahParcels && this._sawahParcels.length > 0 && !seg.isRoundabout) {
+        let inSawah = false;
+        let sStart = 0;
+        for (let k = 0; k <= steps; k++) {
+          const p = pts[k];
+          const hitSawah = !isPointInWater(p.x, p.y, terrain) && isPointInSawah(p.x, p.y);
+          if (hitSawah && !inSawah) {
+            inSawah = true;
+            sStart = k / steps;
+          } else if ((!hitSawah || k === steps) && inSawah) {
+            inSawah = false;
+            const sEnd = k / steps;
+            if ((sEnd - sStart) * approxLen >= 6) {
+              const pA = quadPoint(n0, seg.ctrl, n1, sStart);
+              const pM = quadPoint(n0, seg.ctrl, n1, (sStart + sEnd) * 0.5);
+              const pB = quadPoint(n0, seg.ctrl, n1, sEnd);
+              const margin = (spec.totalW || 10) + 10;
+              const bounds = {
+                minX: Math.min(pA.x, pM.x, pB.x) - margin,
+                maxX: Math.max(pA.x, pM.x, pB.x) + margin,
+                minY: Math.min(pA.y, pM.y, pB.y) - margin,
+                maxY: Math.max(pA.y, pM.y, pB.y) + margin,
+              };
+              this.sawahCuts.push({ seg, n0, n1, spec, tA: sStart, tB: sEnd, approxLen, bounds });
             }
           }
         }
@@ -11238,6 +11476,43 @@ export class GameRenderer {
       ctx.fillText(text, x, ly + h * 0.72);
       ctx.restore();
     };
+
+    // TheoTown-style "Medan" Terrain Painter live brush preview (drag or click to paint)
+    if (tool === 'terrain' && pointerWorld) {
+      const tKind = uiState.terrainBrush || 'grass';
+      const r = uiState.terrainBrushRadius || 28;
+      const inB = !terrain || isPointInBoundary(pointerWorld.x, pointerWorld.y, terrain);
+      const isErase = tKind === 'erase';
+      const spec = TERRAIN_BRUSH_TYPES[tKind];
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pointerWorld.x, pointerWorld.y, r, 0, Math.PI * 2);
+      if (isErase) {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+        ctx.strokeStyle = '#ef4444';
+      } else if (!inB) {
+        ctx.fillStyle = 'rgba(220, 38, 38, 0.20)';
+        ctx.strokeStyle = '#dc2626';
+      } else {
+        ctx.fillStyle = (spec ? spec.color : '#9ab47a') + '66';
+        ctx.strokeStyle = '#ffffff';
+      }
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.4, 2.0 * invScale);
+      ctx.setLineDash([4.5 * invScale, 3.2 * invScale]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const lbl = !inB
+        ? '⚠ DI LUAR WILAYAH'
+        : isErase
+          ? `RESET LAHAN ASLI (${Math.round(r)}m)`
+          : `${spec ? spec.name : tKind} (${Math.round(r)}m) · Klik / Seret`;
+      drawPinLabel(pointerWorld.x, pointerWorld.y - r - 4 * invScale, lbl, (!inB || isErase) ? '#c93338' : '#0f766e');
+      ctx.restore();
+      return;
+    }
 
     // Modular Road Decorations live preview (12 road markings & overhead structures + erase)
     if (tool === 'decor' && pointerWorld && zoneManager) {

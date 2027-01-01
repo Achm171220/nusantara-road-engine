@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Bangun Jalan (BaJa) — Simulasi Jalan &amp; Kota 2D</title>
   <meta name="description" content="Bangun Jalan (BaJa) — Simulasi pembangunan jaringan jalan, tata kota, dan lalu lintas 2D berbasis web di atas peta geografis Indonesia." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20270101a" />
-  <link rel="apple-touch-icon" href="favicon.svg?v=20270101a" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20270101b" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=20270101b" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20270101a" />
+  <link rel="stylesheet" href="css/styles.css?v=20270101b" />
 </head>
 <body>
   <!-- Full-Viewport Game Canvas -->
@@ -840,9 +840,48 @@
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16h11v-3l-2-4H7L5 13H3v3z"/><path d="M14 13h3l2-3.5 1.5.8L19 16h-5"/><path d="M18 17l2.5-1.5M2.5 18.5a2 2 0 100-2h11a2 2 0 110 2h-11z"/></svg>
         </button>
       </div>
+
+      <!-- TheoTown-style "Medan" Terrain Painter Tray (9 surfaces + 3 brush sizes + Reset) -->
+      <div class="tool-tray terrain-brush-strip hidden" id="terrain-brush-strip" aria-label="Pilih jenis medan">
+        <button type="button" class="tray-chip icon-chip terrain-chip active" data-terrain="grass" data-tip="Lahan Rumput Hijau" aria-label="Rumput">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#9ab47a" stroke="#6d8a4e" stroke-width="1.2"/><path d="M6.5 13.5l1-4.5 1.5 3.2 1.2-4.2 1.4 3.6 1.5-2.6" stroke="#4f6d34" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip terrain-chip" data-terrain="concrete" data-tip="Beton / Plasa Kota" aria-label="Beton">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#b8bfc4" stroke="#64748b" stroke-width="1.2"/><path d="M10 3v14M3 10h14" stroke="#64748b" stroke-width="0.9" stroke-opacity="0.55"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip terrain-chip" data-terrain="paving_yard" data-tip="Conblock / Pelataran" aria-label="Conblock">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#a8a298" stroke="#6b655c" stroke-width="1.2"/><path d="M3 7.5h14M3 12.5h14M8 3v4.5M13 7.5v5M7.5 12.5V17" stroke="#57534e" stroke-width="1" stroke-opacity="0.65"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip terrain-chip" data-terrain="sand" data-tip="Pasir / Pantai" aria-label="Pasir">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#dfd0a5" stroke="#b5a06b" stroke-width="1.2"/><circle cx="7" cy="8" r="0.9" fill="#9c8652"/><circle cx="12.5" cy="7.5" r="0.9" fill="#9c8652"/><circle cx="9.5" cy="12" r="0.9" fill="#9c8652"/><circle cx="13.5" cy="13" r="0.8" fill="#9c8652"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip terrain-chip" data-terrain="water" data-tip="Air / Kolam / Danau" aria-label="Air">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#4598b8" stroke="#256c8a" stroke-width="1.2"/><path d="M5 8.5c1.5-1.2 3.5-1.2 5 0s3.5 1.2 5 0M5 12.5c1.5-1.2 3.5-1.2 5 0s3.5 1.2 5 0" stroke="#e0f2fe" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip terrain-chip" data-terrain="red_soil" data-tip="Tanah Merah (Laterit)" aria-label="Tanah Merah">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#b66848" stroke="#854227" stroke-width="1.2"/><circle cx="7.5" cy="9" r="1.2" fill="#8f4a2e" fill-opacity="0.65"/><circle cx="12.8" cy="12" r="1.4" fill="#8f4a2e" fill-opacity="0.55"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip terrain-chip" data-terrain="yellow_soil" data-tip="Tanah Kuning (Urugan)" aria-label="Tanah Kuning">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#c8a65a" stroke="#997a36" stroke-width="1.2"/><circle cx="7.5" cy="11.5" r="1.3" fill="#9c7c34" fill-opacity="0.6"/><circle cx="12.5" cy="8.2" r="1.1" fill="#9c7c34" fill-opacity="0.6"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip terrain-chip" data-terrain="gravel" data-tip="Kerikil / Batu Split" aria-label="Kerikil">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#8f9391" stroke="#5b5f5d" stroke-width="1.2"/><circle cx="6.8" cy="7.5" r="1.2" fill="#52525b"/><circle cx="11.5" cy="8.5" r="1.1" fill="#d4d4d8"/><circle cx="8.5" cy="12.8" r="1.3" fill="#52525b"/><circle cx="13.2" cy="12.5" r="1.1" fill="#3f3f46"/></svg>
+        </button>
+        <button type="button" class="tray-chip icon-chip terrain-chip" data-terrain="mud" data-tip="Lumpur / Tanah Basah" aria-label="Lumpur">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="#786248" stroke="#4d3d2b" stroke-width="1.2"/><ellipse cx="10" cy="11" rx="3.8" ry="2" fill="#574531" fill-opacity="0.7"/></svg>
+        </button>
+        <span class="tray-sep" aria-hidden="true"></span>
+        <button type="button" class="tray-chip terrain-size-chip" data-tsize="16" data-tip="Kuas Kecil (16m)">S</button>
+        <button type="button" class="tray-chip terrain-size-chip active" data-tsize="28" data-tip="Kuas Sedang (28m)">M</button>
+        <button type="button" class="tray-chip terrain-size-chip" data-tsize="52" data-tip="Kuas Besar (52m)">L</button>
+        <span class="tray-sep" aria-hidden="true"></span>
+        <button type="button" class="tray-chip icon-chip terrain-chip danger-chip" data-terrain="erase" data-tip="Kembalikan ke Lahan Asli" aria-label="Reset Medan">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16h11v-3l-2-4H7L5 13H3v3z"/><path d="M14 13h3l2-3.5 1.5.8L19 16h-5"/><path d="M18 17l2.5-1.5M2.5 18.5a2 2 0 100-2h11a2 2 0 110 2h-11z"/></svg>
+        </button>
+      </div>
     </div>
 
-    <!-- Layer D: Fully Iconic Bottom Capsule Navigation Bar (6 Signature City-Builder Icons) -->
+    <!-- Layer D: Fully Iconic Bottom Capsule Navigation Bar (7 Signature City-Builder Icons) -->
     <div class="bottom-nav" id="mode-tools" role="tablist" aria-label="Navigasi utama">
       <button class="bnav-btn tool-btn" data-tool="select" type="button" data-tip="Edit & Manipulasi (V)" title="Pilih, Edit, Upgrade & Hapus (V)" aria-label="Edit">
         <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l6.2 15.2 2.4-5.7 5.7-2.4L5 4z"/><circle cx="18" cy="18" r="2.5"/></svg>
@@ -855,6 +894,10 @@
       <button class="bnav-btn tool-btn" data-tool="decor" type="button" data-tip="Dekorasi Jalan (D)" title="Dekorasi Jalan: Lampu Lalin, Zebra Cross, JPO, ZOSS, YBJ, Marka & ETLE (D)" aria-label="Dekorasi Jalan">
         <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="3" width="9" height="14.5" rx="2.5"/><circle cx="12" cy="6.6" r="1.2" fill="#ef4444" stroke="none"/><circle cx="12" cy="10.2" r="1.2" fill="#facc15" stroke="none"/><circle cx="12" cy="13.8" r="1.2" fill="#22c55e" stroke="none"/><path d="M12 17.5V21M8.5 21h7"/></svg>
         <span class="sr-only">Dekorasi</span>
+      </button>
+      <button class="bnav-btn tool-btn" data-tool="terrain" type="button" data-tip="Medan / Ubah Lahan (F)" title="Medan: Ubah Tanah menjadi Rumput, Beton, Pasir, Air, Tanah Merah, Kuning & Lainnya (F)" aria-label="Medan">
+        <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3L3 8l9 5 9-5-9-5z" fill="#16a34a" fill-opacity="0.18"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 4.5 9-4.5"/></svg>
+        <span class="sr-only">Medan</span>
       </button>
       <button class="bnav-btn tool-btn" data-tool="zone" type="button" data-tip="Bangunan, Taman & RTH (Z)" title="Bangunan, Taman & Ruang Terbuka Hijau (Z)" aria-label="Bangunan">
         <svg class="bnav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20V11l5-4 5 4v9"/><path d="M13 20V6h4.5l3.5 3v11"/><path d="M6.5 20v-4h3v4M16 10h2M16 13.5h2M16 17h2"/><path d="M2 20h20"/></svg>
@@ -1305,6 +1348,6 @@
   <!-- Shared Floating Tooltip (never clipped by capsule overflow) -->
   <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
 
-  <script type="module" src="js/main.js?v=20270101a"></script>
+  <script type="module" src="js/main.js?v=20270101b"></script>
 </body>
 </html>

@@ -24,7 +24,7 @@ import {
 } from './supabase.js';
 import { dist, quadTangent, splitQuad, quadLength } from './geometry.js';
 import { snapSlipAnchor, validateSlipRoadCandidate, findNearestSlipRoad, buildInterchangePreset } from './slipRoads.js';
-import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, FREE_NATURE_TYPES, LANDMARK_TYPES, ROAD_DECOR_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
+import { ZoneManager, ZONE_TYPES, SERVICE_TYPES, FREE_NATURE_TYPES, LANDMARK_TYPES, ROAD_DECOR_TYPES, TERRAIN_BRUSH_TYPES, isServiceType, getBuildingSpec } from './zoning.js';
 
 // ==================== App State ====================
 const canvas = document.getElementById('game-canvas');
@@ -41,9 +41,12 @@ let isInGame = false;
 let dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
 const uiState = {
-  tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'decor' | 'zone' | 'service' | 'upgrade' | 'delete' | 'pan'
+  tool: 'straight', // 'select' | 'straight' | 'curve' | 'roundabout' | 'slip' | 'decor' | 'terrain' | 'zone' | 'service' | 'upgrade' | 'delete' | 'pan'
   roadSubTool: 'straight', // 'straight' | 'curve' | 'slip'
   decorBrush: 'traffic_light', // 'traffic_light' | 'zebra_cross' | 'left_turn_direct' | 'straight_t' | 'jpo' | 'zoss' | 'no_stop' | 'yellow_box' | 'speed_bump' | 'rhk_motor' | 'street_lamp' | 'cctv_etle' | 'erase'
+  terrainBrush: 'grass', // 'grass' | 'concrete' | 'paving_yard' | 'sand' | 'water' | 'red_soil' | 'yellow_soil' | 'gravel' | 'mud' | 'erase'
+  terrainBrushRadius: 28,
+  isPaintingTerrain: false,
   zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'nature' | 'landmark' | 'erase'
   natureBrush: 'tree_shade', // 'tree_shade' | 'tree_pine' | 'tree_palm' | 'flower' | 'bush' | 'rock' | 'bench' | 'lamp'
   landmarkBrush: 'tugu_jogja', // 'tugu_jogja' | 'jam_gadang' | 'tugu_pahlawan' | 'pancoran' | 'bundaran_hi' | 'gwk' | 'monas'
@@ -299,6 +302,7 @@ const el = {
   zoneBrushStrip: document.getElementById('zone-brush-strip'),
   serviceBrushStrip: document.getElementById('service-brush-strip'),
   decorBrushStrip: document.getElementById('decor-brush-strip'),
+  terrainBrushStrip: document.getElementById('terrain-brush-strip'),
   slipOptionsStrip: document.getElementById('slip-options-strip'),
   btnRotateInterchange: document.getElementById('btn-rotate-interchange'),
   btnFinishRoad: document.getElementById('btn-finish-road'),
@@ -484,6 +488,12 @@ function updateBuildHint() {
       if (uiState.decorBrush === 'erase') return 'Klik dekorasi jalan (atau simpang) yang ingin dihapus';
       const dSpec = ROAD_DECOR_TYPES[uiState.decorBrush] || ROAD_DECOR_TYPES.traffic_light;
       return `Dekorasi Jalan · ${dSpec.name}: Klik pada ruas jalan atau persimpangan untuk memasang`;
+    })(),
+    terrain: (() => {
+      const r = uiState.terrainBrushRadius || 28;
+      if (uiState.terrainBrush === 'erase') return `Reset Medan (${r}m): Klik atau seret untuk mengembalikan lahan asli`;
+      const tSpec = TERRAIN_BRUSH_TYPES[uiState.terrainBrush] || TERRAIN_BRUSH_TYPES.grass;
+      return `Medan · ${tSpec.name} (${r}m): Klik atau tahan & seret untuk mengubah permukaan tanah`;
     })(),
     zone: (() => {
       if (uiState.zoneBrush === 'erase') return 'Klik bangunan, taman, pohon RTH, atau halte yang ingin dihapus';
@@ -1843,6 +1853,22 @@ function initGameUI() {
       });
     });
   }
+  if (el.terrainBrushStrip) {
+    el.terrainBrushStrip.querySelectorAll('.terrain-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.terrainBrush = btn.dataset.terrain || 'grass';
+        el.terrainBrushStrip.querySelectorAll('.terrain-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        updateBuildHint();
+      });
+    });
+    el.terrainBrushStrip.querySelectorAll('.terrain-size-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.terrainBrushRadius = Math.max(12, Math.min(80, Number(btn.dataset.tsize) || 28));
+        el.terrainBrushStrip.querySelectorAll('.terrain-size-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        updateBuildHint();
+      });
+    });
+  }
   if (el.slipOptionsStrip) {
     el.slipOptionsStrip.querySelectorAll('.slip-lanes-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2488,7 +2514,9 @@ function setTool(tool) {
   const isZone = tool === 'zone';
   const isService = tool === 'service';
   const isDecor = tool === 'decor';
+  const isTerrain = tool === 'terrain';
   const isSlip = tool === 'slip';
+  uiState.isPaintingTerrain = false;
   const showRoadStrip = isDrawRoad || tool === 'upgrade';
 
   if (roadCatBar) {
@@ -2500,6 +2528,7 @@ function setTool(tool) {
   if (el.roadTypeStrip) el.roadTypeStrip.classList.toggle('hidden', !showRoadStrip);
   if (el.slipOptionsStrip) el.slipOptionsStrip.classList.toggle('hidden', !isSlip);
   if (el.decorBrushStrip) el.decorBrushStrip.classList.toggle('hidden', !isDecor);
+  if (el.terrainBrushStrip) el.terrainBrushStrip.classList.toggle('hidden', !isTerrain);
   if (el.zoneBrushStrip) el.zoneBrushStrip.classList.toggle('hidden', !isZone);
   if (el.serviceBrushStrip) el.serviceBrushStrip.classList.toggle('hidden', !isService);
   if (editStrip) editStrip.classList.toggle('hidden', !isEditGroup);
@@ -4171,6 +4200,17 @@ function initInput() {
           uiState.draggingZoneMove = { zoneId: zHit.id, lastX: world.x, lastY: world.y, moved: false };
         }
       }
+    } else if (uiState.tool === 'terrain' && e.button === 0) {
+      uiState.isPaintingTerrain = true;
+      pushGlobalUndo();
+      const r = uiState.terrainBrushRadius || 28;
+      if (uiState.terrainBrush === 'erase') {
+        zoneManager.eraseTerrainPatch(world.x, world.y, r);
+      } else {
+        const res = zoneManager.paintTerrainPatch(uiState.terrainBrush || 'grass', world.x, world.y, r, currentTerrain);
+        if (!res.ok && res.reason) showToast(`⚠ ${res.reason}`, 1300);
+      }
+      return;
     } else if ((uiState.tool === 'straight' || uiState.tool === 'slip') && !uiState.buildStart && !uiState.slipStartAnchor) {
       // Allow optional fluid drag-to-build (press, drag > 22px, release) alongside normal click-click!
       dragBuildOrigin = { screenX: e.clientX, screenY: e.clientY, worldX: world.x, worldY: world.y, startedDrag: false };
@@ -4219,6 +4259,16 @@ function initInput() {
 
     const world = camera.screenToWorld(e.clientX, e.clientY);
     uiState.pointerWorld = world;
+
+    if (uiState.isPaintingTerrain && uiState.tool === 'terrain') {
+      const r = uiState.terrainBrushRadius || 28;
+      if (uiState.terrainBrush === 'erase') {
+        zoneManager.eraseTerrainPatch(world.x, world.y, r);
+      } else {
+        zoneManager.paintTerrainPatch(uiState.terrainBrush || 'grass', world.x, world.y, r, currentTerrain);
+      }
+      return;
+    }
 
     if (uiState.draggingZoneVertex) {
       zoneManager.moveZoneVertex(
@@ -4331,6 +4381,12 @@ function initInput() {
     if (activeTouches.size < 2) {
       lastPinchDist = null;
       lastPinchCenter = null;
+    }
+
+    if (uiState.isPaintingTerrain) {
+      uiState.isPaintingTerrain = false;
+      uiState.pointerDownPos = null;
+      return;
     }
 
     if (uiState.isPanning) {
@@ -4467,6 +4523,7 @@ function initInput() {
     else if (e.key === '4') setTool('slip');
     else if (e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey) setTool('zone');
     else if (e.key.toLowerCase() === 'd' && !e.ctrlKey && !e.metaKey) setTool('decor');
+    else if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) setTool('terrain');
     else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey) setTool('service');
     else if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey && el.btnTimeOfDay) el.btnTimeOfDay.click();
     else if (e.key.toLowerCase() === 'u') setTool('upgrade');

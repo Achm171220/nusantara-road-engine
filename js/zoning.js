@@ -869,6 +869,18 @@ export const ROAD_DECOR_TYPES = {
   cctv_etle: { id: 'cctv_etle', name: 'Kamera ETLE (Tilang Elektronik)', short: 'Kamera ETLE', layer: 'over', snapMode: 'road' },
 };
 
+export const TERRAIN_BRUSH_TYPES = {
+  grass: { id: 'grass', name: 'Lahan Rumput Hijau', short: 'Rumput', color: '#9ab47a', accent: '#83a063' },
+  concrete: { id: 'concrete', name: 'Beton / Plasa Kota', short: 'Beton', color: '#b8bfc4', accent: '#949ea6' },
+  sand: { id: 'sand', name: 'Pasir / Pantai', short: 'Pasir', color: '#dfd0a5', accent: '#cbb884' },
+  water: { id: 'water', name: 'Air / Kolam / Danau', short: 'Air', color: '#4598b8', accent: '#2f7da0' },
+  red_soil: { id: 'red_soil', name: 'Tanah Merah (Laterit)', short: 'Tanah Merah', color: '#b66848', accent: '#964e32' },
+  yellow_soil: { id: 'yellow_soil', name: 'Tanah Kuning (Urugan)', short: 'Tanah Kuning', color: '#c8a65a', accent: '#ad8a42' },
+  gravel: { id: 'gravel', name: 'Kerikil / Batu Split', short: 'Kerikil', color: '#8f9391', accent: '#727674' },
+  mud: { id: 'mud', name: 'Lumpur / Tanah Basah', short: 'Lumpur', color: '#786248', accent: '#5d4a35' },
+  paving_yard: { id: 'paving_yard', name: 'Conblock / Pelataran', short: 'Conblock', color: '#a8a298', accent: '#868077' },
+};
+
 export class ZoneManager {
   constructor() {
     this.zones = new Map(); // zoneId -> Zone
@@ -877,6 +889,8 @@ export class ZoneManager {
     this.freeProps = []; // Free-placed RTH nature decorations (trees, flowers, bushes, rocks, benches, lamps)
     this.landmarks = []; // Iconic Indonesian landmarks (free-placed OR snapped cleanly inside roundabout islands!)
     this.roadDecors = []; // Player-placed modular Road Decorations (traffic_light, zebra_cross, left_turn_direct, straight_t, jpo, zoss, no_stop, yellow_box, speed_bump, rhk_motor, street_lamp, cctv_etle)
+    this.terrainPatches = []; // Player-painted Medan terrain surfaces ({ id, kind, x, y, r })
+    this.terrainPaintVersion = 1;
     this.citizens = []; // Active animated 2D pedestrians spawned from Residential buildings & Pedestrian walkways
     this._nextId = 1;
     this.version = 1;
@@ -916,11 +930,62 @@ export class ZoneManager {
     this.freeProps = [];
     this.landmarks = [];
     this.roadDecors = [];
+    this.terrainPatches = [];
+    this.terrainPaintVersion++;
     this.citizens = [];
     this.segActivity.clear();
     this.recentPops = [];
     this.version++;
     this._recomputeStats();
+  }
+
+  paintTerrainPatch(kind, wx, wy, radius = 28, terrain = null) {
+    if (!TERRAIN_BRUSH_TYPES[kind]) return { ok: false, reason: 'Jenis medan tidak dikenal' };
+    if (terrain && !isPointInBoundary(wx, wy, terrain)) {
+      return { ok: false, reason: 'Di luar batas wilayah peta' };
+    }
+    const r = clamp(radius, 10, 90);
+    // Avoid stacking identical patches right on top of each other during drag-painting
+    const minDist = Math.max(4, r * 0.28);
+    for (let i = this.terrainPatches.length - 1; i >= Math.max(0, this.terrainPatches.length - 16); i--) {
+      const p = this.terrainPatches[i];
+      if (p.kind === kind && Math.abs(p.r - r) < 4 && Math.hypot(p.x - wx, p.y - wy) < minDist) {
+        return { ok: false, skipped: true };
+      }
+    }
+    const patch = {
+      id: this._id('tpt'),
+      kind,
+      x: Number(wx.toFixed(1)),
+      y: Number(wy.toFixed(1)),
+      r: Number(r.toFixed(1)),
+    };
+    this.terrainPatches.push(patch);
+    // Keep memory bounded while supporting large painted estates
+    if (this.terrainPatches.length > 1800) {
+      this.terrainPatches.shift();
+    }
+    this.terrainPaintVersion++;
+    this.version++;
+    return { ok: true, patch };
+  }
+
+  eraseTerrainPatch(wx, wy, radius = 28) {
+    const r = clamp(radius, 10, 95);
+    let removed = 0;
+    for (let i = this.terrainPatches.length - 1; i >= 0; i--) {
+      const p = this.terrainPatches[i];
+      if (Math.hypot(p.x - wx, p.y - wy) <= r + p.r * 0.55) {
+        this.terrainPatches.splice(i, 1);
+        removed++;
+      }
+    }
+    if (removed > 0) {
+      this.terrainPaintVersion++;
+      this.version++;
+      return { ok: true, removed };
+    }
+    return { ok: false, removed: 0 };
   }
 
   computeRoadDecorPlacement(kind, wx, wy, roadGraph) {
@@ -3394,6 +3459,7 @@ export class ZoneManager {
       freeProps: Array.isArray(this.freeProps) ? this.freeProps.map((fp) => ({ ...fp })) : [],
       landmarks: Array.isArray(this.landmarks) ? this.landmarks.map((lm) => ({ ...lm })) : [],
       roadDecors: Array.isArray(this.roadDecors) ? this.roadDecors.map((rd) => ({ ...rd })) : [],
+      terrainPatches: Array.isArray(this.terrainPatches) ? this.terrainPatches.map((tp) => ({ ...tp })) : [],
       zones: Array.from(this.zones.values()).map((z) => ({
         id: z.id,
         kind: z.kind || (z.type === 'park' ? 'park' : 'zone'),
@@ -3445,6 +3511,8 @@ export class ZoneManager {
     this.freeProps = [];
     this.landmarks = [];
     this.roadDecors = [];
+    this.terrainPatches = [];
+    this.terrainPaintVersion++;
     this.citizens = [];
     this.recentPops = [];
     if (!data) {
@@ -3452,7 +3520,7 @@ export class ZoneManager {
       return;
     }
 
-    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, freeProps, landmarks, roadDecors, and legacy zones)
+    // Modern poly_zones_v2 format (supports road-connected buildings, custom parks, busStops, streetProps, freeProps, landmarks, roadDecors, terrainPatches, and legacy zones)
     if (data.format === 'poly_zones_v2' && Array.isArray(data.zones)) {
       this._nextId = Math.max(this._nextId, data.nextId || 1);
       if (Array.isArray(data.freeProps)) {
@@ -3463,6 +3531,10 @@ export class ZoneManager {
       }
       if (Array.isArray(data.roadDecors)) {
         this.roadDecors = data.roadDecors.filter((rd) => rd && rd.kind && typeof rd.x === 'number').map((rd) => ({ ...rd }));
+      }
+      if (Array.isArray(data.terrainPatches)) {
+        this.terrainPatches = data.terrainPatches.filter((tp) => tp && tp.kind && typeof tp.x === 'number').map((tp) => ({ ...tp }));
+        this.terrainPaintVersion++;
       }
       if (Array.isArray(data.busStops)) {
         for (const bs of data.busStops) {
