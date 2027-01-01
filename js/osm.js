@@ -362,9 +362,10 @@ function buildBoundaryProjection(rings, targetWorldSize) {
 
 /**
  * Fetch real elevation grid (DEM) via Open-Meteo Elevation API across the region's bounding box.
+ * Uses 10x10 = 100 points (Open-Meteo's max per single fast request) for crisp real Indonesian topography.
  */
 async function fetchElevationGrid(proj) {
-  const gridSize = 7; // 49 points in one fast request
+  const gridSize = 10; // 100 points in one fast request
   const lats = [];
   const lons = [];
 
@@ -382,7 +383,7 @@ async function fetchElevationGrid(proj) {
   try {
     const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats.join(',')}&longitude=${lons.join(',')}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 4500);
     const res = await fetch(url, { signal: controller.signal });
     clearTimeout(timer);
     if (!res.ok) return null;
@@ -407,6 +408,284 @@ async function fetchElevationGrid(proj) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Smooth cubic Catmull-Rom interpolation for 1D samples (eliminates bilinear grid creases on DEM).
+ */
+function cubicInterp(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (
+    (2 * p1) +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+  );
+}
+
+/**
+ * Build a unified, continuous, hydrology- & railway-respecting elevation heightfield (N=256)
+ * directly anchored to the OSM region's geographic world coordinates.
+ * - Uses real DEM when available (bicubic-interpolated + subtle natural micro-relief)
+ * - Falls back to smooth multi-octave ridged-FBM topography (valleys, slopes, foothills — NEVER random mounds)
+ * - Carves natural valleys along all OSM rivers/streams/situ so water ALWAYS sits at logical low elevation
+ * - Gently grades OSM railway corridors so tracks follow natural cut-and-fill benches
+ */
+export function buildTerrainHeightfield(terrain) {
+  const N = 256;
+  const size = terrain.size;
+  const half = terrain.half;
+  const cell = size / N;
+  const H = new Float32Array(N * N);
+  const seed = Math.abs(Math.floor((terrain.lat || -6.2) * 10000 + (terrain.lon || 106.8) * 1000)) + 91;
+
+  const dem = terrain.dem;
+  const hasRealDem = Boolean(dem && dem.values && dem.gridSize > 1 && (dem.max - dem.min) > 4);
+  const demRange = hasRealDem ? Math.max(1, dem.max - dem.min) : 0;
+  const biome = terrain.biome || 'volcanic_plain';
+
+  // Biome relief weight (mountainous/highland cities get stronger natural ridges; coastal/delta cities gentler)
+  const biomeRelief =
+    biome === 'canyon_hills' || biome === 'highland_rice' ? 0.92 :
+    biome === 'basin_river' || biome === 'lake_coast' ? 0.80 :
+    biome === 'coastal_hills' || biome === 'coastal_islands' ? 0.68 :
+    biome === 'urban_river' ? 0.48 : 0.62;
+
+  // 1. Base continuous elevation field: Bicubic Real DEM + natural micro-relief OR procedural FBM ridge-valley field
+  if (hasRealDem) {
+    const gs = dem.gridSize;
+    const dMinX = dem.minX ?? -half;
+    const dMaxX = dem.maxX ?? half;
+    const dMinY = dem.minY ?? -half;
+    const dMaxY = dem.maxY ?? half;
+    const dSpanX = Math.max(1, dMaxX - dMinX);
+    const dSpanY = Math.max(1, dMaxY - dMinY);
+    const sampleDem = (cx, cy) => {
+      const ix = Math.max(0, Math.min(gs - 1, cx));
+      const iy = Math.max(0, Math.min(gs - 1, cy));
+      return dem.values[iy * gs + ix];
+    };
+
+    for (let j = 0; j < N; j++) {
+      const wy = j * cell - half;
+      const gy = ((wy - dMinY) / dSpanY) * (gs - 1);
+      const iy = Math.max(0, Math.min(gs - 2, Math.floor(gy)));
+      const ty = Math.max(0, Math.min(1, gy - iy));
+      for (let i = 0; i < N; i++) {
+        const wx = i * cell - half;
+        const gx = ((wx - dMinX) / dSpanX) * (gs - 1);
+        const ix = Math.max(0, Math.min(gs - 2, Math.floor(gx)));
+        const tx = Math.max(0, Math.min(1, gx - ix));
+
+        // Bicubic interpolation across 4x4 DEM neighborhood for silky-smooth real contours
+        const r0 = cubicInterp(sampleDem(ix - 1, iy - 1), sampleDem(ix, iy - 1), sampleDem(ix + 1, iy - 1), sampleDem(ix + 2, iy - 1), tx);
+        const r1 = cubicInterp(sampleDem(ix - 1, iy),     sampleDem(ix, iy),     sampleDem(ix + 1, iy),     sampleDem(ix + 2, iy),     tx);
+        const r2 = cubicInterp(sampleDem(ix - 1, iy + 1), sampleDem(ix, iy + 1), sampleDem(ix + 1, iy + 1), sampleDem(ix + 2, iy + 1), tx);
+        const r3 = cubicInterp(sampleDem(ix - 1, iy + 2), sampleDem(ix, iy + 2), sampleDem(ix + 1, iy + 2), sampleDem(ix + 2, iy + 2), tx);
+        const val = cubicInterp(r0, r1, r2, r3, ty);
+
+        // Normalize real DEM relief smoothly into [0..0.95] with gentle natural micro-ridges
+        const norm = Math.max(0, Math.min(1.1, (val - dem.min) / demRange));
+        const scaleFactor = demRange < 20 ? 0.52 : demRange < 60 ? 0.72 : 0.90;
+        const microRidge = (fbmNoise2D(wx / 190, wy / 190, seed + 17) - 0.5) * 0.14;
+        const fineDetail = (fbmNoise2D(wx / 72, wy / 72, seed + 41) - 0.5) * 0.05;
+        let h = Math.max(0, norm * scaleFactor + microRidge * (0.35 + norm * 0.65) + fineDetail * norm);
+
+        // If real city is very flat (e.g., coastal delta), add subtle natural rolling foothills near outer edges
+        if (demRange < 18) {
+          const ridgeN = 1 - Math.abs(fbmNoise2D(wx / 460, wy / 460, seed + 3) * 2 - 1);
+          const rolling = Math.max(0, ridgeN * ridgeN - 0.48) * 0.65 * biomeRelief;
+          h = Math.min(1.0, h + rolling);
+        }
+        H[j * N + i] = Math.min(1.05, Math.max(0, h));
+      }
+    }
+  } else {
+    // Pure continuous procedural topography (multi-octave ridged FBM + broad valleys, ZERO isolated circular mounds!)
+    const macroScale = size * 0.34;
+    const midScale = size * 0.14;
+    for (let j = 0; j < N; j++) {
+      const wy = j * cell - half;
+      for (let i = 0; i < N; i++) {
+        const wx = i * cell - half;
+        // Domain-warped continuous valley & ridge field
+        const warpX = (fbmNoise2D(wx / macroScale, wy / macroScale, seed + 5) - 0.5) * 220;
+        const warpY = (fbmNoise2D(wx / macroScale, wy / macroScale, seed + 19) - 0.5) * 220;
+        const sx = wx + warpX;
+        const sy = wy + warpY;
+
+        const base = fbmNoise2D(sx / macroScale, sy / macroScale, seed + 1);
+        const ridgeRaw = 1 - Math.abs(fbmNoise2D(sx / midScale, sy / midScale, seed + 13) * 2 - 1);
+        const ridge = ridgeRaw * ridgeRaw;
+        const detail = (fbmNoise2D(wx / 95, wy / 95, seed + 37) - 0.5) * 0.08;
+
+        // Broad lowland plains (< 0.42) rising naturally into continuous hill ridges & plateaus
+        let h = (base * 0.58 + ridge * 0.42 - 0.36) * 1.55 * biomeRelief + detail;
+        H[j * N + i] = Math.min(1.02, Math.max(0, h));
+      }
+    }
+  }
+
+  // 2. Hydrology Valley Carving: ensure every OSM river, stream, canal, and situ/lake sits in a logical valley!
+  const waterCarve = new Float32Array(N * N); // 0 = dry land, 1 = water center
+  waterCarve.fill(0);
+
+  const stampSegmentCarve = (ax, ay, bx, by, coreR, valleyR, targetArr, strength = 1.0) => {
+    const minX = Math.max(0, Math.floor((Math.min(ax, bx) - valleyR + half) / cell));
+    const maxX = Math.min(N - 1, Math.ceil((Math.max(ax, bx) + valleyR + half) / cell));
+    const minY = Math.max(0, Math.floor((Math.min(ay, by) - valleyR + half) / cell));
+    const maxY = Math.min(N - 1, Math.ceil((Math.max(ay, by) + valleyR + half) / cell));
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy || 1;
+    const invSpan = 1 / Math.max(1, valleyR - coreR);
+
+    for (let j = minY; j <= maxY; j++) {
+      const wy = j * cell - half;
+      const row = j * N;
+      for (let i = minX; i <= maxX; i++) {
+        const wx = i * cell - half;
+        const t = Math.max(0, Math.min(1, ((wx - ax) * dx + (wy - ay) * dy) / len2));
+        const px = ax + dx * t;
+        const py = ay + dy * t;
+        const d = Math.hypot(wx - px, wy - py);
+        if (d >= valleyR) continue;
+        let w;
+        if (d <= coreR) {
+          w = strength;
+        } else {
+          const u = 1 - (d - coreR) * invSpan;
+          w = u * u * (3 - 2 * u) * strength;
+        }
+        if (w > targetArr[row + i]) targetArr[row + i] = w;
+      }
+    }
+  };
+
+  for (const rv of terrain.rivers || []) {
+    const pts = rv.points;
+    if (!pts || pts.length < 2) continue;
+    const coreR = Math.max(14, (rv.width || 16) * 0.85);
+    const valleyR = Math.max(75, coreR * 4.2);
+    for (let k = 0; k < pts.length - 1; k++) {
+      stampSegmentCarve(pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y, coreR, valleyR, waterCarve, 1.0);
+    }
+  }
+
+  for (const poly of terrain.waterPolygons || []) {
+    if (!poly || poly.length < 3) continue;
+    let pMinX = Infinity, pMaxX = -Infinity, pMinY = Infinity, pMaxY = -Infinity;
+    for (const p of poly) {
+      if (p.x < pMinX) pMinX = p.x;
+      if (p.x > pMaxX) pMaxX = p.x;
+      if (p.y < pMinY) pMinY = p.y;
+      if (p.y > pMaxY) pMaxY = p.y;
+    }
+    const pad = 85;
+    const i0 = Math.max(0, Math.floor((pMinX - pad + half) / cell));
+    const i1 = Math.min(N - 1, Math.ceil((pMaxX + pad + half) / cell));
+    const j0 = Math.max(0, Math.floor((pMinY - pad + half) / cell));
+    const j1 = Math.min(N - 1, Math.ceil((pMaxY + pad + half) / cell));
+    // First carve edges smoothly, then fill interior to 1.0
+    for (let k = 0; k < poly.length; k++) {
+      const a = poly[k];
+      const b = poly[(k + 1) % poly.length];
+      stampSegmentCarve(a.x, a.y, b.x, b.y, 12, pad, waterCarve, 1.0);
+    }
+    for (let j = j0; j <= j1; j++) {
+      const wy = j * cell - half;
+      const row = j * N;
+      for (let i = i0; i <= i1; i++) {
+        const wx = i * cell - half;
+        if (pointInPolygon(wx, wy, poly)) waterCarve[row + i] = 1.0;
+      }
+    }
+  }
+
+  // 3. Railway Corridor Gentle Grading: soften steep ridges along existing OSM rail tracks
+  const railBench = new Float32Array(N * N);
+  for (const rw of terrain.railways || []) {
+    const pts = rw.points;
+    if (!pts || pts.length < 2) continue;
+    for (let k = 0; k < pts.length - 1; k++) {
+      stampSegmentCarve(pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y, 12, 42, railBench, 0.55);
+    }
+  }
+
+  // Apply water valley depression & rail corridor grading smoothly to H
+  for (let idx = 0; idx < N * N; idx++) {
+    const wc = waterCarve[idx];
+    if (wc > 0) {
+      H[idx] *= (1 - wc * 0.96);
+    }
+    const rb = railBench[idx];
+    if (rb > 0 && H[idx] > 0.28) {
+      H[idx] = H[idx] * (1 - rb) + 0.24 * rb;
+    }
+  }
+
+  const minMeters = hasRealDem ? Math.round(dem.min) : (biome === 'highland_rice' || biome === 'basin_river' ? 420 : biome === 'canyon_hills' ? 780 : 12);
+  const maxMeters = hasRealDem ? Math.round(dem.max) : minMeters + Math.round(145 * biomeRelief);
+
+  terrain.heightfield = {
+    N,
+    H,
+    size,
+    half,
+    minMeters,
+    maxMeters,
+    hasRealDem,
+  };
+  return terrain.heightfield;
+}
+
+/**
+ * O(1) continuous elevation & slope sampler at any world (x, y) coordinate.
+ * Used by renderer (cut-and-fill, hill tunnels, build preview grades) and traffic simulation (uphill/downhill physics).
+ */
+export function sampleTerrainElevation(x, y, terrain) {
+  const hf = terrain && terrain.heightfield;
+  if (!hf) return { h: 0, meters: 0, gx: 0, gy: 0, slope: 0, isHill: false, isTunnelRidge: false };
+  const { N, H, size, half, minMeters, maxMeters } = hf;
+  const fx = ((x + half) / size) * (N - 1);
+  const fy = ((y + half) / size) * (N - 1);
+  if (fx < 0 || fy < 0 || fx >= N - 1 || fy >= N - 1) {
+    return { h: 0, meters: minMeters, gx: 0, gy: 0, slope: 0, isHill: false, isTunnelRidge: false };
+  }
+  const ix = fx | 0;
+  const iy = fy | 0;
+  const tx = fx - ix;
+  const ty = fy - iy;
+  const row0 = iy * N;
+  const row1 = row0 + N;
+  const v00 = H[row0 + ix];
+  const v10 = H[row0 + ix + 1];
+  const v01 = H[row1 + ix];
+  const v11 = H[row1 + ix + 1];
+  const h = (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+
+  // Finite-difference gradient (in height-units per world meter)
+  const cellM = size / (N - 1);
+  const im = ix > 0 ? ix - 1 : 0;
+  const ip = ix < N - 1 ? ix + 1 : N - 1;
+  const jm = iy > 0 ? iy - 1 : 0;
+  const jp = iy < N - 1 ? iy + 1 : N - 1;
+  const gx = (H[row0 + ip] - H[row0 + im]) / (2 * cellM);
+  const gy = (H[jp * N + ix] - H[jm * N + ix]) / (2 * cellM);
+  const elevSpan = Math.max(25, maxMeters - minMeters);
+  const slope = Math.hypot(gx, gy) * elevSpan; // approximate rise/run ratio (e.g. 0.08 = 8% grade)
+  const meters = minMeters + h * elevSpan;
+
+  return {
+    h,
+    meters,
+    gx: gx * elevSpan,
+    gy: gy * elevSpan,
+    slope,
+    isHill: h >= 0.24 || slope >= 0.055,
+    isTunnelRidge: h >= 0.56,
+  };
 }
 
 export function isPointInBoundary(x, y, terrain) {
@@ -1330,43 +1609,9 @@ function populateElevationAndTrees(terrain, region) {
   if (!terrain.orchards) terrain.orchards = [];
   if (!terrain.wetlands) terrain.wetlands = [];
 
-  // Smooth organic multi-tier hill ridge contours strictly inside region boundary
+  // Build unified continuous DEM + hydrology-carved heightfield (zero isolated circular mounds!)
   terrain.hills = [];
-  const hasRealDemRelief = terrain.dem && terrain.dem.max - terrain.dem.min > 12;
-  if (!hasRealDemRelief) {
-    const hillCount = 6 + Math.floor(rng() * 3);
-    for (let i = 0; i < hillCount; i++) {
-      const cx = (rng() - 0.5) * size * 0.82;
-      const cy = (rng() - 0.5) * size * 0.82;
-      if (!isPointInBoundary(cx, cy, terrain) || isPointInWater(cx, cy, terrain)) continue;
-      const rx = 145 + rng() * 210;
-      const ry = 115 + rng() * 175;
-      const levels = 3 + Math.floor(rng() * 2);
-      const angle = rng() * Math.PI;
-      const lobes = 10;
-      const lobeScales = [];
-      for (let k = 0; k < lobes; k++) lobeScales.push(0.84 + rng() * 0.32);
-
-      const rings = [];
-      const cosA = Math.cos(angle);
-      const sinA = Math.sin(angle);
-      for (let lvl = 0; lvl < levels; lvl++) {
-        const frac = 1 - lvl / (levels + 0.35);
-        const pts = [];
-        for (let k = 0; k < lobes; k++) {
-          const a = (k / lobes) * Math.PI * 2;
-          const lx = Math.cos(a) * rx * frac * lobeScales[k];
-          const ly = Math.sin(a) * ry * frac * lobeScales[k];
-          pts.push({
-            x: cx + lx * cosA - ly * sinA,
-            y: cy + lx * sinA + ly * cosA,
-          });
-        }
-        rings.push(smoothPolygon(pts, 1));
-      }
-      terrain.hills.push({ cx, cy, rx, ry, levels, angle, rings });
-    }
-  }
+  buildTerrainHeightfield(terrain);
 
   // Generate clustered tropical forest groves & green belts strictly INSIDE the region boundary
   // Uses noise-guided Poisson-disc spacing: dense on hills/forests/parks/edges, open on flat buildable land
@@ -1444,7 +1689,8 @@ function populateElevationAndTrees(terrain, region) {
     const inOrchard = terrain.orchards.some((poly) => pointInPolygon(x, y, poly));
     const inPark = terrain.parks.some((poly) => pointInPolygon(x, y, poly));
     const inFarm = terrain.farmlands.some((poly) => pointInPolygon(x, y, poly));
-    const onHill = terrain.hills.some((h) => h.rings && h.rings[0] && pointInPolygon(x, y, h.rings[0]));
+    const elevSample = sampleTerrainElevation(x, y, terrain);
+    const onHill = elevSample.h >= 0.34;
 
     // Multi-scale noise groves + outer green belt preference; central flat land stays open for city building
     const dens = fbmNoise2D(x / 300, y / 300, treeSeed);

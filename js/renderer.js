@@ -19,7 +19,7 @@ import {
   traceRoundaboutOpenArc,
   computeRoundaboutOuterArcIntervals,
 } from './roundaboutGeometry.js';
-import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary, fbmNoise2D } from './osm.js';
+import { isPointInWater, isPointInBoundary, isCurveInBoundary, isCircleInBoundary, fbmNoise2D, sampleTerrainElevation, buildTerrainHeightfield } from './osm.js';
 import { ZONE_TYPES, SERVICE_TYPES, LANDMARK_TYPES, ROAD_DECOR_TYPES, isServiceType, DENSITY_LEVELS, makeRectPolygon, getZoneAuraSpec, POLLUTION_BY_LEVEL } from './zoning.js';
 
 export class GameRenderer {
@@ -36,6 +36,7 @@ export class GameRenderer {
     this.poofEffects = [];
     this.bridgeSpans = [];
     this.hillEmbankments = [];
+    this.hillTunnels = [];
     this.roadsidePlots = [];
     this._lastRenderMs = 0;
     this._initPatterns();
@@ -198,14 +199,8 @@ export class GameRenderer {
     c.fillStyle = TERRAIN_COLORS.grassBase;
     c.fillRect(-terrain.half, -terrain.half, terrain.size, terrain.size);
 
-    // 3. Unified continuous heightfield terrain (combines real DEM + procedural hills + gentle grass variation)
-    //    Single top-left directional hillshade, soft elevation terraces & natural lowland->olive->peak palette
+    // 3. Unified continuous heightfield terrain (bicubic real DEM + hydrology-carved valleys + multi-directional hillshade + smooth topographic contours)
     this._drawHeightfieldHills(c, terrain);
-
-    // 3b. Optional clean topographic contour lines from DEM (without blocky rect cells)
-    if (this.showContours && terrain.dem && terrain.dem.max - terrain.dem.min > 6) {
-      this._drawDemTerrain(c, terrain);
-    }
 
     // 4. Clean plain green grass canvas (all persawahan/oval land blobs removed; pure grassland + hills + rivers + trees)
 
@@ -509,87 +504,17 @@ export class GameRenderer {
 
   /**
    * Unified Continuous Heightfield Terrain & Hills:
-   * Combines real DEM (smoothly bilinear-interpolated) + procedural hills (FBM noise-warped, zero ovals)
-   * + subtle meadow micro-variation. Lit consistently from TOP-LEFT to BOTTOM-RIGHT.
+   * Uses the hydrology- & railway-carved continuous heightfield (real bicubic DEM or smooth FBM ridges).
+   * Renders multi-directional hillshade, valley ambient occlusion, natural soil/rock slope texture,
+   * elevation color ramp, and crisp marching-squares topographic contour lines into the offscreen terrainCache.
    */
   _drawHeightfieldHills(c, terrain) {
-    const N = 384;
-    const size = terrain.size;
-    const half = terrain.half;
+    const hf = terrain.heightfield || buildTerrainHeightfield(terrain);
+    const { N, H, size, half } = hf;
     const cell = size / N;
-    const H = new Float32Array(N * N);
-
-    // 1. Real DEM elevation (bilinearly interpolated — zero blocky cells!)
-    const dem = terrain.dem;
-    if (dem && dem.values && dem.gridSize > 1 && dem.max - dem.min > 4) {
-      const gs = dem.gridSize;
-      const dMinX = dem.minX ?? -half;
-      const dMaxX = dem.maxX ?? half;
-      const dMinY = dem.minY ?? -half;
-      const dMaxY = dem.maxY ?? half;
-      const dSpanX = Math.max(1, dMaxX - dMinX);
-      const dSpanY = Math.max(1, dMaxY - dMinY);
-      const dRange = Math.max(1, dem.max - dem.min);
-      for (let j = 0; j < N; j++) {
-        const wy = j * cell - half;
-        const gy = ((wy - dMinY) / dSpanY) * (gs - 1);
-        const iy = Math.max(0, Math.min(gs - 2, gy | 0));
-        const ty = Math.max(0, Math.min(1, gy - iy));
-        for (let i = 0; i < N; i++) {
-          const wx = i * cell - half;
-          const gx = ((wx - dMinX) / dSpanX) * (gs - 1);
-          const ix = Math.max(0, Math.min(gs - 2, gx | 0));
-          const tx = Math.max(0, Math.min(1, gx - ix));
-          const v00 = dem.values[iy * gs + ix];
-          const v10 = dem.values[iy * gs + ix + 1];
-          const v01 = dem.values[(iy + 1) * gs + ix];
-          const v11 = dem.values[(iy + 1) * gs + ix + 1];
-          const val = (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
-          const norm = Math.max(0, (val - dem.min) / dRange);
-          // Smooth gentle noise modulation so DEM never looks like a flat grid
-          const nMod = 0.92 + fbmNoise2D(wx / 140, wy / 140, 19) * 0.16;
-          H[j * N + i] = Math.max(0, (norm - 0.12) * 0.85 * nMod);
-        }
-      }
-    }
-
-    // 2. Procedural noise-warped hills (natural organic ridges, ZERO stacked ovals!)
-    for (const hill of terrain.hills || []) {
-      const cx = hill.cx || 0;
-      const cy = hill.cy || 0;
-      const rx = (hill.rx || 120) * 1.15;
-      const ry = (hill.ry || 120) * 1.15;
-      const ang = hill.angle || 0;
-      const ca = Math.cos(ang);
-      const sa = Math.sin(ang);
-      const ext = Math.max(rx, ry) * 1.6;
-      const i0 = Math.max(0, Math.floor((cx - ext + half) / cell));
-      const i1 = Math.min(N - 1, Math.ceil((cx + ext + half) / cell));
-      const j0 = Math.max(0, Math.floor((cy - ext + half) / cell));
-      const j1 = Math.min(N - 1, Math.ceil((cy + ext + half) / cell));
-      const peak = 0.50 + Math.min(0.45, (hill.levels || 2) * 0.14);
-      for (let j = j0; j <= j1; j++) {
-        const wy = j * cell - half;
-        for (let i = i0; i <= i1; i++) {
-          const wx = i * cell - half;
-          const dx = wx - cx;
-          const dy = wy - cy;
-          const u = (dx * ca + dy * sa) / rx;
-          const v = (-dx * sa + dy * ca) / ry;
-          const warp = (fbmNoise2D(wx / 85, wy / 85, 5) - 0.5) * 0.62;
-          const d = Math.sqrt(u * u + v * v) + warp;
-          if (d >= 1) continue;
-          const t = 1 - d;
-          const k = t * t * (3 - 2 * t);
-          const ridge = 0.80 + fbmNoise2D(wx / 46, wy / 46, 11) * 0.40;
-          H[j * N + i] = Math.min(1.25, H[j * N + i] + k * peak * ridge);
-        }
-      }
-    }
-
     this._heightfield = { N, H, size, half };
 
-    // 3. Render continuous heightfield bitmap with top-left hillshade & natural elevation palette
+    // 1. Render continuous heightfield bitmap with hillshade, ambient occlusion & natural soil/grass palette
     const off = document.createElement('canvas');
     off.width = N;
     off.height = N;
@@ -597,60 +522,86 @@ export class GameRenderer {
     const img = oc.createImageData(N, N);
     const px = img.data;
 
-    // Natural muted SimCity 4 / TheoTown elevation ramp:
-    // lowland grass (#9db57d) -> mid olive (#839d64) -> high forest-olive (#6b8451) -> summit olive-earth (#7b7958)
+    // Natural muted Indonesian SimCity 4 / TheoTown elevation ramp:
+    // valley lush (#97b279) -> lowland meadow (#9db57d) -> foothill olive (#849e66) -> highland forest (#68824f) -> volcanic crest (#7b7c5d)
+    const cValley = [148, 175, 118];
     const cLow = [157, 181, 125];
-    const cMid = [131, 157, 100];
-    const cHigh = [107, 132, 81];
-    const cPeak = [123, 121, 88];
+    const cMid = [132, 158, 102];
+    const cHigh = [104, 130, 79];
+    const cPeak = [125, 124, 93];
+    const cRock = [134, 126, 104];
     const mix = (a, b, t) => [
       a[0] + (b[0] - a[0]) * t,
       a[1] + (b[1] - a[1]) * t,
       a[2] + (b[2] - a[2]) * t,
     ];
-    const terraceLevels = 6;
+    const terraceLevels = 7;
 
     for (let j = 0; j < N; j++) {
       const jm = j > 0 ? j - 1 : 0;
       const jp = j < N - 1 ? j + 1 : N - 1;
+      const jm2 = j > 1 ? j - 2 : 0;
+      const jp2 = j < N - 2 ? j + 2 : N - 1;
       const wy = j * cell - half;
+      const row = j * N;
       for (let i = 0; i < N; i++) {
         const im = i > 0 ? i - 1 : 0;
         const ip = i < N - 1 ? i + 1 : N - 1;
+        const im2 = i > 1 ? i - 2 : 0;
+        const ip2 = i < N - 2 ? i + 2 : N - 1;
         const wx = i * cell - half;
-        const h = H[j * N + i];
+        const h = H[row + i];
 
-        // Subtle organic grass tonal variation even on flat lowlands (no flat plastic fill!)
-        const macro = (fbmNoise2D(wx / 260, wy / 260, 29) - 0.5) * 0.08;
-        const micro = (fbmNoise2D(wx / 55, wy / 55, 43) - 0.5) * 0.04;
+        // Organic meadow & soil micro-texture (zero flat plastic fill)
+        const macro = (fbmNoise2D(wx / 250, wy / 250, 29) - 0.5) * 0.075;
+        const micro = (fbmNoise2D(wx / 52, wy / 52, 43) - 0.5) * 0.042;
 
+        // Elevation-based color ramp
         let col;
-        if (h < 0.02) {
-          col = cLow;
-        } else if (h < 0.34) {
-          col = mix(cLow, cMid, h / 0.34);
-        } else if (h < 0.72) {
-          col = mix(cMid, cHigh, (h - 0.34) / 0.38);
+        if (h < 0.08) {
+          col = mix(cValley, cLow, h / 0.08);
+        } else if (h < 0.36) {
+          col = mix(cLow, cMid, (h - 0.08) / 0.28);
+        } else if (h < 0.68) {
+          col = mix(cMid, cHigh, (h - 0.36) / 0.32);
         } else {
-          col = mix(cHigh, cPeak, Math.min(1, (h - 0.72) / 0.45));
+          col = mix(cHigh, cPeak, Math.min(1, (h - 0.68) / 0.34));
         }
 
-        // Top-left directional hillshade: slopes facing NW (-x, -y) are sunlit, SE (+x, +y) are shaded olive
-        let lum = 1 + macro + micro;
-        if (h > 0.015) {
-          const gx = H[j * N + ip] - H[j * N + im];
-          const gy = H[jp * N + i] - H[jm * N + i];
-          const shade = Math.max(-1, Math.min(1, -(gx + gy) * 10.5));
+        // Gradient for multi-directional hillshade & steep-slope rocky earth blending
+        const gx = H[row + ip] - H[row + im];
+        const gy = H[jp * N + i] - H[jm * N + i];
+        const slopeMag = Math.hypot(gx, gy);
+
+        // Subtle exposed volcanic soil / rock texture on steeper hillside slopes
+        if (slopeMag > 0.022 && h > 0.16) {
+          const rockMix = Math.min(0.42, (slopeMag - 0.022) * 8.5);
+          col = mix(col, cRock, rockMix);
+        }
+
+        // Ambient occlusion in concave valleys (compare local height to 2-cell ring average)
+        const avgNbr = 0.25 * (H[row + im2] + H[row + ip2] + H[jm2 * N + i] + H[jp2 * N + i]);
+        const concavity = Math.max(-0.08, Math.min(0.08, h - avgNbr));
+        const ao = 1 + concavity * 1.15; // ridges slightly brighter, valleys softly shaded
+
+        // Primary NW top-left sunlight + subtle cool NE bounce fill
+        let lum = (1 + macro + micro) * ao;
+        if (slopeMag > 0.0015 || h > 0.02) {
+          const primaryShade = Math.max(-1, Math.min(1, -(gx * 0.78 + gy * 0.62) * 14.5));
+          const fillShade = Math.max(-1, Math.min(1, (gx * 0.35 - gy * 0.55) * 6.0));
           const tf = h * terraceLevels;
           const band = tf - Math.floor(tf);
-          const terrace = (band - 0.5) * 0.032 + (band < 0.07 ? -0.025 : 0);
-          lum += shade * 0.145 + terrace;
+          const terrace = (band - 0.5) * 0.024 + (band < 0.065 ? -0.020 : 0);
+          lum += primaryShade * 0.165 + fillShade * 0.028 + terrace;
         }
 
-        const idx = (j * N + i) * 4;
-        px[idx] = Math.max(0, Math.min(255, col[0] * lum));
+        const idx = (row + i) * 4;
+        // Warm sunlit highlight, cool olive-blue valley/leeward shadow
+        const warmR = lum > 1 ? 1.012 : 0.985;
+        const coolB = lum < 1 ? 1.015 : 0.985;
+        px[idx]     = Math.max(0, Math.min(255, col[0] * lum * warmR));
         px[idx + 1] = Math.max(0, Math.min(255, col[1] * lum));
-        px[idx + 2] = Math.max(0, Math.min(255, col[2] * lum * (lum < 1 ? 0.97 : 1.0)));
+        px[idx + 2] = Math.max(0, Math.min(255, col[2] * lum * coolB));
         px[idx + 3] = 255;
       }
     }
@@ -660,6 +611,59 @@ export class GameRenderer {
     c.imageSmoothingEnabled = true;
     c.imageSmoothingQuality = 'high';
     c.drawImage(off, -half, -half, size, size);
+
+    // 2. Smooth Topographic Contour Lines directly from continuous heightfield (marching squares)
+    if (this.showContours) {
+      const levels = 9;
+      const step = 2; // Sample every 2nd cell (128x128 marching squares -> silky smooth & super fast!)
+      const worldStep = cell * step;
+      for (let lvlIdx = 1; lvlIdx <= levels; lvlIdx++) {
+        const lvl = lvlIdx * 0.095;
+        const isMajor = lvlIdx % 3 === 0;
+        c.beginPath();
+        c.strokeStyle = isMajor ? 'rgba(58, 76, 48, 0.24)' : 'rgba(66, 84, 54, 0.12)';
+        c.lineWidth = isMajor ? 1.55 : 0.95;
+        for (let j = 0; j < N - step; j += step) {
+          const y0 = j * cell - half;
+          const y1 = y0 + worldStep;
+          const row0 = j * N;
+          const row1 = (j + step) * N;
+          for (let i = 0; i < N - step; i += step) {
+            const v00 = H[row0 + i];
+            const v10 = H[row0 + i + step];
+            const v11 = H[row1 + i + step];
+            const v01 = H[row1 + i];
+            const minV = Math.min(v00, v10, v11, v01);
+            const maxV = Math.max(v00, v10, v11, v01);
+            if (lvl < minV || lvl > maxV) continue;
+
+            const x0 = i * cell - half;
+            const x1 = x0 + worldStep;
+            const pts = [];
+            const interp = (va, vb, ax, ay, bx, by) => {
+              if ((va < lvl && vb >= lvl) || (vb < lvl && va >= lvl)) {
+                const t = (lvl - va) / (vb - va + 1e-6);
+                pts.push(ax + (bx - ax) * t, ay + (by - ay) * t);
+              }
+            };
+            interp(v00, v10, x0, y0, x1, y0);
+            interp(v10, v11, x1, y0, x1, y1);
+            interp(v11, v01, x1, y1, x0, y1);
+            interp(v01, v00, x0, y1, x0, y0);
+
+            if (pts.length >= 4) {
+              c.moveTo(pts[0], pts[1]);
+              c.lineTo(pts[2], pts[3]);
+              if (pts.length >= 8) {
+                c.moveTo(pts[4], pts[5]);
+                c.lineTo(pts[6], pts[7]);
+              }
+            }
+          }
+        }
+        c.stroke();
+      }
+    }
     c.restore();
   }
 
@@ -960,6 +964,9 @@ export class GameRenderer {
     this._drawVehicles(ctx, sim.vehicles, 0, sim.time);
     if (!showUnderground) {
       this._drawTunnelPortals(ctx, roadGraph);
+      if (terrain && this.hillTunnels.length > 0) {
+        this._drawHillTunnelsOverlay(ctx, terrain, uiState);
+      }
     }
 
     // 8g. Above-ground street elements: KRL Trains & Boom Gates, Citizens, Shelters, Street Props, Overhead Road Decorations (JPO, PJU, ETLE, APILL)
@@ -1255,9 +1262,10 @@ export class GameRenderer {
     }
     this.clearedTreeSet = nextCleared;
 
-    // 2. Detect river / situ bridge spans & hillside embankments along every road
+    // 2. Detect river / situ bridge spans, directional cut-and-fill embankments & hill-piercing tunnels along every road
     this.bridgeSpans = [];
     this.hillEmbankments = [];
+    this.hillTunnels = [];
     this.roadsidePlots = [];
 
     const isPointNearAnyRoad = (px, py, ignoreSegId, extraMargin = 4) => {
@@ -1327,22 +1335,74 @@ export class GameRenderer {
         }
       }
 
-      // 2b. Hillside embankment spans (when ground road traverses a hill ridge)
-      if (elev === 0 && terrain.hills && terrain.hills.length > 0 && !seg.isRoundabout) {
-        let onHill = false;
-        let hStart = 0;
+      // 2b. Heightfield-driven Cut-and-Fill Embankments (on slopes/foothills) & Hill-Piercing Mountain Tunnels (through high ridges!)
+      if (elev === 0 && terrain.heightfield && !seg.isRoundabout) {
+        let onSlope = false;
+        let sStart = 0;
+        let crossSlopeSum = 0;
+        let slopeMagSum = 0;
+        let slopeSamples = 0;
+
+        let inTunnel = false;
+        let tStart = 0;
+
         for (let k = 0; k <= steps; k++) {
+          const tVal = k / steps;
           const p = pts[k];
-          const hitHill = terrain.hills.some((h) => h.rings && h.rings[0] && pointInPolygon(p.x, p.y, h.rings[0]));
-          if (hitHill && !onHill) {
-            onHill = true;
-            hStart = k / steps;
-          } else if ((!hitHill || k === steps) && onHill) {
-            onHill = false;
-            const hEnd = k / steps;
-            if ((hEnd - hStart) * approxLen >= 12) {
-              this.hillEmbankments.push({ seg, n0, n1, spec, tA: hStart, tB: hEnd, approxLen });
+          const el = sampleTerrainElevation(p.x, p.y, terrain);
+          const wet = isPointInWater(p.x, p.y, terrain);
+
+          // High hill ridge -> automatic mountain tunnel span (hilltop remains intact above!)
+          const hitTunnel = !wet && el.isTunnelRidge && approxLen >= 26;
+          if (hitTunnel && !inTunnel) {
+            inTunnel = true;
+            tStart = Math.max(0.06, tVal);
+          } else if ((!hitTunnel || k === steps) && inTunnel) {
+            inTunnel = false;
+            const tEnd = Math.min(0.94, tVal);
+            if ((tEnd - tStart) * approxLen >= 16) {
+              const pA = quadPoint(n0, seg.ctrl, n1, tStart);
+              const pM = quadPoint(n0, seg.ctrl, n1, (tStart + tEnd) * 0.5);
+              const pB = quadPoint(n0, seg.ctrl, n1, tEnd);
+              const pad = (spec.totalW || 10) + 18;
+              this.hillTunnels.push({
+                seg, n0, n1, spec, tA: tStart, tB: tEnd, approxLen,
+                bounds: {
+                  minX: Math.min(pA.x, pM.x, pB.x) - pad,
+                  maxX: Math.max(pA.x, pM.x, pB.x) + pad,
+                  minY: Math.min(pA.y, pM.y, pB.y) - pad,
+                  maxY: Math.max(pA.y, pM.y, pB.y) + pad,
+                },
+              });
             }
+          }
+
+          // Moderate hill / side-slope -> directional Cut-and-Fill retaining wall (uphill) & embankment (downhill)
+          const hitSlope = !wet && !hitTunnel && el.isHill;
+          if (hitSlope) {
+            const nrm = quadNormal(n0, seg.ctrl, n1, tVal);
+            crossSlopeSum += el.gx * nrm.x + el.gy * nrm.y;
+            slopeMagSum += el.slope;
+            slopeSamples++;
+          }
+          if (hitSlope && !onSlope) {
+            onSlope = true;
+            sStart = tVal;
+          } else if ((!hitSlope || k === steps) && onSlope) {
+            onSlope = false;
+            const sEnd = tVal;
+            if ((sEnd - sStart) * approxLen >= 10) {
+              const avgCross = slopeSamples > 0 ? crossSlopeSum / slopeSamples : 0;
+              const avgSlope = slopeSamples > 0 ? slopeMagSum / slopeSamples : 0.05;
+              this.hillEmbankments.push({
+                seg, n0, n1, spec, tA: sStart, tB: sEnd, approxLen,
+                uphillSide: avgCross >= 0 ? 1 : -1,
+                avgSlope,
+              });
+            }
+            crossSlopeSum = 0;
+            slopeMagSum = 0;
+            slopeSamples = 0;
           }
         }
       }
@@ -6250,32 +6310,187 @@ export class GameRenderer {
     for (let i = 0; i < this.hillEmbankments.length; i++) {
       const em = this.hillEmbankments[i];
       const { seg, n0, n1, spec, tA, tB, approxLen } = em;
-      const steps = Math.max(6, Math.ceil(((tB - tA) * approxLen) / 5.5));
-      const innerOff = spec.totalW * 0.5 + 0.4;
-      const outerOff = spec.totalW * 0.5 + 4.4;
+      const up = em.uphillSide || 1;
+      const down = -up;
+      const steepness = Math.min(1.5, Math.max(0.6, (em.avgSlope || 0.06) * 10));
+      const steps = Math.max(6, Math.ceil(((tB - tA) * approxLen) / 5.0));
+      const innerOff = spec.totalW * 0.5 + 0.35;
+      const cutOff = innerOff + 2.6 * steepness;
+      const fillOff = innerOff + 4.2 * steepness;
 
-      // Soft terraced earthen embankment fill under road edges
+      // 1. Soft earthen cut-and-fill grading footprint beneath road
       this._traceSubQuad(ctx, n0, seg.ctrl, n1, tA, tB);
-      ctx.strokeStyle = 'rgba(138, 148, 112, 0.42)';
-      ctx.lineWidth = spec.totalW + 8.5;
+      ctx.strokeStyle = 'rgba(130, 140, 106, 0.44)';
+      ctx.lineWidth = spec.totalW + 7.5 * steepness;
       ctx.lineCap = 'round';
       ctx.stroke();
 
-      // Fine slope hachure ticks along both cut-and-fill road banks
-      ctx.strokeStyle = 'rgba(92, 108, 72, 0.42)';
+      // 2. Uphill Cut Retaining Wall (Dinding Penahan Tebing — concrete/andesite masonry rib)
+      ctx.beginPath();
+      for (let k = 0; k <= steps; k++) {
+        const t = tA + ((tB - tA) * k) / steps;
+        const p = quadPoint(n0, seg.ctrl, n1, t);
+        const n = quadNormal(n0, seg.ctrl, n1, t);
+        const wx = p.x + n.x * up * (innerOff + 0.75);
+        const wy = p.y + n.y * up * (innerOff + 0.75);
+        if (k === 0) ctx.moveTo(wx, wy);
+        else ctx.lineTo(wx, wy);
+      }
+      ctx.strokeStyle = 'rgba(92, 98, 92, 0.72)';
+      ctx.lineWidth = 1.65;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // 3. Directional Slope Hachures: tight rock-cut notches uphill, longer terraced fill ticks downhill
+      ctx.strokeStyle = 'rgba(84, 98, 66, 0.48)';
       ctx.lineWidth = 0.85;
       ctx.beginPath();
       for (let k = 0; k <= steps; k++) {
         const t = tA + ((tB - tA) * k) / steps;
         const p = quadPoint(n0, seg.ctrl, n1, t);
         const n = quadNormal(n0, seg.ctrl, n1, t);
-        const tickLen = k % 2 === 0 ? outerOff : innerOff + 2.4;
-        ctx.moveTo(p.x + n.x * innerOff, p.y + n.y * innerOff);
-        ctx.lineTo(p.x + n.x * tickLen, p.y + n.y * tickLen);
-        ctx.moveTo(p.x - n.x * innerOff, p.y - n.y * innerOff);
-        ctx.lineTo(p.x - n.x * tickLen, p.y - n.y * tickLen);
+        // Uphill cut slope ticks
+        const cutLen = k % 2 === 0 ? cutOff : innerOff + 1.8;
+        ctx.moveTo(p.x + n.x * up * (innerOff + 1.2), p.y + n.y * up * (innerOff + 1.2));
+        ctx.lineTo(p.x + n.x * up * cutLen, p.y + n.y * up * cutLen);
+        // Downhill fill embankment ticks
+        const fillLen = k % 2 === 0 ? fillOff : innerOff + 2.4;
+        ctx.moveTo(p.x + n.x * down * innerOff, p.y + n.y * down * innerOff);
+        ctx.lineTo(p.x + n.x * down * fillLen, p.y + n.y * down * fillLen);
       }
       ctx.stroke();
+
+      // 4. Downhill Guardrail (pagar pengaman jurang) on steeper hillside roads
+      if (steepness >= 0.9) {
+        ctx.beginPath();
+        for (let k = 0; k <= steps; k++) {
+          const t = tA + ((tB - tA) * k) / steps;
+          const p = quadPoint(n0, seg.ctrl, n1, t);
+          const n = quadNormal(n0, seg.ctrl, n1, t);
+          const gx = p.x + n.x * down * (innerOff + 0.45);
+          const gy = p.y + n.y * down * (innerOff + 0.45);
+          if (k === 0) ctx.moveTo(gx, gy);
+          else ctx.lineTo(gx, gy);
+        }
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.78)';
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Render intact hillside terrain & 2D architectural concrete mountain-tunnel portals
+   * over any road span piercing a high hill ridge. Zero coordinate drift at any zoom/pan!
+   */
+  _drawHillTunnelsOverlay(ctx, terrain, uiState) {
+    if (!this.hillTunnels || this.hillTunnels.length === 0 || !this.terrainCache) return;
+    const bnds = this._activeBounds;
+    const isLit = this._timeOfDay === 'night' || this._timeOfDay === 'dusk';
+
+    ctx.save();
+    for (let i = 0; i < this.hillTunnels.length; i++) {
+      const ht = this.hillTunnels[i];
+      if (bnds && ht.bounds && (ht.bounds.maxX < bnds.minX || ht.bounds.minX > bnds.maxX || ht.bounds.maxY < bnds.minY || ht.bounds.minY > bnds.maxY)) {
+        continue;
+      }
+      const { seg, n0, n1, spec, tA, tB, approxLen } = ht;
+      const steps = Math.max(8, Math.ceil(((tB - tA) * approxLen) / 6));
+      const coverHalf = spec.totalW * 0.5 + 3.2;
+
+      // 1. Stamp the exact intact hill terrain from terrainCache over the buried tunnel interior
+      const leftPts = [];
+      const rightPts = [];
+      for (let k = 0; k <= steps; k++) {
+        const t = tA + ((tB - tA) * k) / steps;
+        const p = quadPoint(n0, seg.ctrl, n1, t);
+        const n = quadNormal(n0, seg.ctrl, n1, t);
+        leftPts.push({ x: p.x + n.x * coverHalf, y: p.y + n.y * coverHalf });
+        rightPts.push({ x: p.x - n.x * coverHalf, y: p.y - n.y * coverHalf });
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let k = 1; k < leftPts.length; k++) ctx.lineTo(leftPts[k].x, leftPts[k].y);
+      for (let k = rightPts.length - 1; k >= 0; k--) ctx.lineTo(rightPts[k].x, rightPts[k].y);
+      ctx.closePath();
+      ctx.clip();
+      ctx.drawImage(this.terrainCache, -terrain.half, -terrain.half, terrain.size, terrain.size);
+      ctx.restore();
+
+      // 2. Architectural 2D Mountain-Tunnel Concrete Portals at entry (tA) and exit (tB)
+      const drawPortal = (tPos, inwardSign) => {
+        const pt = quadPoint(n0, seg.ctrl, n1, tPos);
+        const tan = quadTangent(n0, seg.ctrl, n1, tPos);
+        const ang = Math.atan2(tan.y * inwardSign, tan.x * inwardSign);
+        const hw = spec.pavedW * 0.5 + 1.1;
+
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(ang);
+
+        // Deep dark tunnel mouth shadow facing outward
+        const mouthGrad = ctx.createLinearGradient(-4.5, 0, 2.2, 0);
+        mouthGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+        mouthGrad.addColorStop(0.55, 'rgba(15, 23, 42, 0.72)');
+        mouthGrad.addColorStop(1, 'rgba(9, 14, 24, 0.94)');
+        ctx.fillStyle = mouthGrad;
+        ctx.fillRect(-4.5, -hw + 0.5, 6.7, (hw - 0.5) * 2);
+
+        // Flared stone/concrete retaining wing walls anchoring into hillside
+        ctx.fillStyle = '#94a3b8';
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 0.45;
+        ctx.beginPath();
+        ctx.moveTo(0.2, -hw - 0.2);
+        ctx.lineTo(-4.2, -hw - 2.4);
+        ctx.lineTo(-4.2, -hw - 0.9);
+        ctx.lineTo(0.2, -hw + 0.6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0.2, hw + 0.2);
+        ctx.lineTo(-4.2, hw + 2.4);
+        ctx.lineTo(-4.2, hw + 0.9);
+        ctx.lineTo(0.2, hw - 0.6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Main concrete portal lintel beam (overhead arch cap)
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        this._roundRect(ctx, -0.5, -hw - 0.9, 3.4, (hw + 0.9) * 2, 0.6);
+        ctx.fill();
+
+        ctx.fillStyle = '#cbd5e1';
+        this._roundRect(ctx, -0.2, -hw - 1.1, 2.8, (hw + 1.1) * 2, 0.55);
+        ctx.fill();
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 0.5;
+        ctx.stroke();
+
+        // Subtle Indonesian yellow-black safety clearance stripe along lintel edge
+        ctx.fillStyle = '#eab308';
+        ctx.fillRect(-0.15, -hw + 0.6, 0.55, (hw - 0.6) * 2);
+
+        // Warm LED tunnel-mouth guide lights at dusk/night
+        if (isLit) {
+          ctx.fillStyle = '#fef08a';
+          for (const ly of [-hw * 0.55, 0, hw * 0.55]) {
+            ctx.beginPath();
+            ctx.arc(-0.35, ly, 0.42, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      };
+
+      drawPortal(tA, 1);
+      drawPortal(tB, -1);
     }
     ctx.restore();
   }
@@ -12163,6 +12378,20 @@ export class GameRenderer {
         elevInfo = ` · ${arrow} ${startElev > 0 ? '+' : ''}${startElev}→${endElev > 0 ? '+' : ''}${endElev} (${gradePct.toFixed(1)}%)`;
       } else if (endElev !== 0) {
         elevInfo = ` · Lv ${endElev > 0 ? '+' : ''}${endElev}`;
+      } else if (terrain && terrain.heightfield) {
+        const eStart = sampleTerrainElevation(buildStart.x, buildStart.y, terrain);
+        const eMid = sampleTerrainElevation(mid.x, mid.y, terrain);
+        const eEnd = sampleTerrainElevation(end.x, end.y, terrain);
+        const dm = eEnd.meters - eStart.meters;
+        const terrGrade = (dm / Math.max(12, len)) * 100;
+        if (eMid.isTunnelRidge && len >= 26) {
+          elevInfo = ` · ⛰ Terowongan Bukit (${Math.round(eMid.meters)}m)`;
+        } else if (Math.abs(terrGrade) >= 2.2) {
+          const arrow = terrGrade > 0 ? '↗' : '↘';
+          elevInfo = ` · ${arrow} ${terrGrade > 0 ? '+' : ''}${terrGrade.toFixed(0)}% (${Math.round(eEnd.meters)}m)`;
+        } else if (eMid.isHill) {
+          elevInfo = ` · Lereng ${Math.round(eMid.meters)}m`;
+        }
       }
       const parInfo = uiState.parallelMode ? ' · PARALEL ×2' : '';
       ctx.font = `600 ${Math.max(10, 12 / camera.zoom)}px "JetBrains Mono", monospace`;
