@@ -732,27 +732,36 @@ export class GameRenderer {
         const p = patches[i];
         const spec = TERRAIN_BRUSH_TYPES[p.kind];
         if (!spec) continue;
-        const r = p.r || 26;
+        const r = p.r || 28;
+        const shape = p.shape || 'brush';
+        const isRect = shape === 'rect';
+        const isCircle = shape === 'circle';
+
+        const traceShape = (pad = 0) => {
+          const rad = Math.max(2, r + pad);
+          oc.beginPath();
+          if (isRect) {
+            this._roundRect(oc, p.x - rad, p.y - rad, rad * 2, rad * 2, Math.min(3.5, rad * 0.08));
+          } else {
+            oc.arc(p.x, p.y, rad, 0, Math.PI * 2);
+          }
+        };
 
         oc.save();
         if (p.kind === 'water') {
           // Sandy/earthen pond bank outer rim -> shallow turquoise -> deep blue water
           oc.fillStyle = '#cbb98d';
-          oc.beginPath();
-          oc.arc(p.x, p.y, r + 2.4, 0, Math.PI * 2);
+          traceShape(2.4);
           oc.fill();
           oc.fillStyle = '#5eb0c7';
-          oc.beginPath();
-          oc.arc(p.x, p.y, r, 0, Math.PI * 2);
+          traceShape(0);
           oc.fill();
           oc.fillStyle = '#3c8eb0';
-          oc.beginPath();
-          oc.arc(p.x, p.y, Math.max(2, r - 3.2), 0, Math.PI * 2);
+          traceShape(-3.2);
           oc.fill();
         } else if (p.kind === 'concrete' || p.kind === 'paving_yard') {
-          // Crisp urban concrete / conblock surface clipped cleanly to brush circle
-          oc.beginPath();
-          oc.arc(p.x, p.y, r, 0, Math.PI * 2);
+          // Crisp urban concrete / conblock surface clipped cleanly to circle or rectangle
+          traceShape(0);
           oc.clip();
           oc.fillStyle = spec.color;
           oc.fillRect(p.x - r, p.y - r, r * 2, r * 2);
@@ -772,28 +781,35 @@ export class GameRenderer {
           }
           oc.stroke();
         } else {
-          // Organic soft-edged terrain surface (grass, sand, red_soil, yellow_soil, gravel, mud)
-          const grad = oc.createRadialGradient(p.x, p.y, r * 0.68, p.x, p.y, r);
-          grad.addColorStop(0, spec.color);
-          grad.addColorStop(0.86, spec.color);
-          grad.addColorStop(1, spec.color + '00');
-          oc.fillStyle = grad;
-          oc.beginPath();
-          oc.arc(p.x, p.y, r, 0, Math.PI * 2);
-          oc.fill();
+          // Crisp fill for rect/circle stamp, or soft-feathered edge for freehand brush
+          if (isRect || isCircle) {
+            oc.fillStyle = spec.color;
+            traceShape(0);
+            oc.fill();
+            oc.clip();
+          } else {
+            const grad = oc.createRadialGradient(p.x, p.y, r * 0.68, p.x, p.y, r);
+            grad.addColorStop(0, spec.color);
+            grad.addColorStop(0.86, spec.color);
+            grad.addColorStop(1, spec.color + '00');
+            oc.fillStyle = grad;
+            oc.beginPath();
+            oc.arc(p.x, p.y, r, 0, Math.PI * 2);
+            oc.fill();
+          }
 
           // Subtle deterministic grain speckles for tactile natural feel
           oc.fillStyle = spec.accent;
           oc.globalAlpha = p.kind === 'gravel' ? 0.34 : 0.22;
-          const dots = Math.min(22, Math.max(8, Math.floor(r * 0.55)));
+          const dots = Math.min(24, Math.max(8, Math.floor(r * 0.55)));
           for (let k = 0; k < dots; k++) {
             const h1 = Math.sin(p.x * 12.9898 + p.y * 78.233 + k * 37.719) * 43758.5453;
             const h2 = Math.sin(p.x * 39.346 + p.y * 11.135 + k * 63.17) * 43758.5453;
-            const a = (h1 - Math.floor(h1)) * Math.PI * 2;
-            const d = Math.sqrt(h2 - Math.floor(h2)) * r * 0.78;
+            const rx = isRect ? ((h1 - Math.floor(h1)) * 2 - 1) * r * 0.88 : Math.cos((h1 - Math.floor(h1)) * Math.PI * 2) * Math.sqrt(h2 - Math.floor(h2)) * r * 0.78;
+            const ry = isRect ? ((h2 - Math.floor(h2)) * 2 - 1) * r * 0.88 : Math.sin((h1 - Math.floor(h1)) * Math.PI * 2) * Math.sqrt(h2 - Math.floor(h2)) * r * 0.78;
             const sr = p.kind === 'gravel' ? 1.4 : 2.1;
             oc.beginPath();
-            oc.arc(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, sr, 0, Math.PI * 2);
+            oc.arc(p.x + rx, p.y + ry, sr, 0, Math.PI * 2);
             oc.fill();
           }
         }
@@ -2418,6 +2434,162 @@ export class GameRenderer {
       ctx.arc(tx - r * 0.25, ty - r * 0.25, r * 0.52, 0, Math.PI * 2);
       ctx.fill();
     };
+
+    // Smart Precision Auto-Parking Lot (Parkiran Mini / Umum / Raya)
+    if (zone.type === 'parking_lot') {
+      // 1. Concrete curb apron + dark clean parking asphalt
+      ctx.fillStyle = '#cbd5e1';
+      this._roundRect(ctx, -hw, -hd, w, d, 1.4);
+      ctx.fill();
+      ctx.fillStyle = '#3b424b';
+      this._roundRect(ctx, -hw + 1.0, -hd + 1.0, w - 2.0, d - 2.0, 0.9);
+      ctx.fill();
+
+      // Open entrance/exit throat flush with front road (-Y)
+      const gateW = lvl <= 1 ? 7.6 : 9.4;
+      ctx.fillStyle = '#3b424b';
+      ctx.fillRect(-gateW * 0.5, -hd - 0.1, gateW, 2.2);
+
+      // 2. Smart auto-calculated perpendicular parking bay grid (matches getLotAccessSpec 1:1!)
+      const bayW = 3.5;
+      const bayD = 5.4;
+      const marginX = 2.6;
+      const usableW = Math.max(8, w - marginX * 2);
+      const cols = Math.max(3, Math.floor(usableW / bayW));
+      const pitch = usableW / cols;
+      const startX = -usableW * 0.5;
+      const rowYs = lvl <= 1
+        ? [hd - 4.0]
+        : lvl === 2
+          ? [-hd + 5.2, hd - 4.2]
+          : [-hd + 5.2, 0.0, hd - 4.2];
+
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.84)';
+      ctx.lineWidth = 0.24;
+      for (let rIdx = 0; rIdx < rowYs.length; rIdx++) {
+        const ry = rowYs[rIdx];
+        const yTop = ry - bayD * 0.5;
+        const yBot = ry + bayD * 0.5;
+        for (let c = 0; c < cols; c++) {
+          const bx0 = startX + c * pitch;
+          const bxMid = bx0 + pitch * 0.5;
+          if (rIdx === 0 && lvl >= 2 && Math.abs(bxMid) < 5.6) continue;
+          if (lvl >= 3 && rIdx === 1 && (c === 0 || c === cols - 1)) continue;
+
+          // Accessible blue bay at first slot near gate
+          if (rIdx === 0 && c === 0 && lvl >= 2) {
+            ctx.fillStyle = 'rgba(37, 99, 235, 0.38)';
+            ctx.fillRect(bx0 + 0.18, yTop + 0.18, pitch - 0.36, bayD - 0.36);
+          }
+
+          // Crisp white stall lines + concrete wheel stopper block
+          ctx.beginPath();
+          ctx.moveTo(bx0, yTop);
+          ctx.lineTo(bx0, yBot);
+          ctx.moveTo(bx0 + pitch, yTop);
+          ctx.lineTo(bx0 + pitch, yBot);
+          if (rIdx === rowYs.length - 1) {
+            ctx.moveTo(bx0, yBot);
+            ctx.lineTo(bx0 + pitch, yBot);
+          } else if (rIdx === 0 && lvl >= 2) {
+            ctx.moveTo(bx0, yTop);
+            ctx.lineTo(bx0 + pitch, yTop);
+          }
+          ctx.stroke();
+
+          // Concrete wheel stop bumper inside each bay
+          ctx.fillStyle = '#cbd5e1';
+          const stopY = rIdx === 0 && lvl >= 2 ? yTop + 0.65 : yBot - 0.85;
+          ctx.fillRect(bx0 + 0.65, stopY, pitch - 1.3, 0.32);
+        }
+      }
+
+      // 3. Driving aisle circulation arrows (subtle painted white direction guides)
+      const aisleY = lvl <= 1 ? -hd + 5.6 : lvl === 2 ? 0.5 : -hd + 11.4;
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.52)';
+      for (const ax of [-hw * 0.45, hw * 0.45]) {
+        ctx.beginPath();
+        const dir = ax < 0 ? -1 : 1;
+        ctx.moveTo(ax + dir * 2.2, aisleY);
+        ctx.lineTo(ax + dir * 0.6, aisleY - 0.75);
+        ctx.lineTo(ax + dir * 0.6, aisleY - 0.25);
+        ctx.lineTo(ax - dir * 1.8, aisleY - 0.25);
+        ctx.lineTo(ax - dir * 1.8, aisleY + 0.25);
+        ctx.lineTo(ax + dir * 0.6, aisleY + 0.25);
+        ctx.lineTo(ax + dir * 0.6, aisleY + 0.75);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 4. Landscaped greenery end-caps with shade trees (Sedang & Besar)
+      if (lvl >= 2) {
+        const islandSpots = lvl >= 3
+          ? [{ x: -hw + 2.4, y: 0 }, { x: hw - 2.4, y: 0 }, { x: -hw + 2.2, y: -hd + 2.2 }, { x: hw - 2.2, y: -hd + 2.2 }]
+          : [{ x: -hw + 2.2, y: -hd + 2.2 }, { x: hw - 2.2, y: -hd + 2.2 }];
+        for (const is of islandSpots) {
+          ctx.fillStyle = '#7bb666';
+          ctx.beginPath();
+          ctx.arc(is.x, is.y, 1.85, 0, Math.PI * 2);
+          ctx.fill();
+          drawTree(is.x, is.y, 1.55);
+        }
+      }
+
+      // 5. Automated Entry/Exit Ticket Booth & Red-White Boom Barriers + "P" Sign at front gate (-Y)
+      ctx.fillStyle = '#e2e8f0';
+      this._roundRect(ctx, -0.85, -hd + 0.5, 1.7, 3.0, 0.35);
+      ctx.fill();
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(-0.7, -hd + 0.7, 1.4, 1.1);
+      // Entry & exit red-white barrier arms
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 0.38;
+      ctx.beginPath();
+      ctx.moveTo(-0.85, -hd + 1.8);
+      ctx.lineTo(-gateW * 0.45, -hd + 1.8);
+      ctx.moveTo(0.85, -hd + 1.8);
+      ctx.lineTo(gateW * 0.45, -hd + 1.8);
+      ctx.stroke();
+
+      // Crisp blue "P" parking emblem painted at entrance throat
+      ctx.fillStyle = '#0284c7';
+      this._roundRect(ctx, -1.65, -hd + 4.4, 3.3, 3.1, 0.55);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 0.25;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 2.1px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('P', 0, -hd + 6.0);
+
+      // 6. Warm parking floodlight pools at dusk/night
+      if (isLit) {
+        const lampPts = lvl >= 3
+          ? [{ x: -hw * 0.55, y: 0 }, { x: hw * 0.55, y: 0 }, { x: 0, y: -hd + 2.2 }]
+          : [{ x: 0, y: 0 }];
+        const glowR = this._timeOfDay === 'night' ? 14 : 9;
+        for (const lp of lampPts) {
+          const g = ctx.createRadialGradient(lp.x, lp.y, 0.5, lp.x, lp.y, glowR);
+          g.addColorStop(0, this._timeOfDay === 'night' ? 'rgba(255, 232, 160, 0.46)' : 'rgba(255, 232, 160, 0.22)');
+          g.addColorStop(1, 'rgba(255, 232, 160, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(lp.x, lp.y, glowR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (isSelected) {
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = Math.max(0.8, 1.4 * invScale);
+        this._roundRect(ctx, -hw - 0.5, -hd - 0.5, w + 1.0, d + 1.0, 1.6);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
 
     // Base lot ground with clean perimeter wall/border
     ctx.fillStyle =
@@ -11477,9 +11649,10 @@ export class GameRenderer {
       ctx.restore();
     };
 
-    // TheoTown-style "Medan" Terrain Painter live brush preview (drag or click to paint)
+    // TheoTown-style "Medan" Terrain Painter live preview (brush, circle, or rectangle + 3 sizes)
     if (tool === 'terrain' && pointerWorld) {
       const tKind = uiState.terrainBrush || 'grass';
+      const tShape = uiState.terrainShape || 'brush';
       const r = uiState.terrainBrushRadius || 28;
       const inB = !terrain || isPointInBoundary(pointerWorld.x, pointerWorld.y, terrain);
       const isErase = tKind === 'erase';
@@ -11487,7 +11660,11 @@ export class GameRenderer {
 
       ctx.save();
       ctx.beginPath();
-      ctx.arc(pointerWorld.x, pointerWorld.y, r, 0, Math.PI * 2);
+      if (tShape === 'rect') {
+        this._roundRect(ctx, pointerWorld.x - r, pointerWorld.y - r, r * 2, r * 2, Math.min(3.5, r * 0.08));
+      } else {
+        ctx.arc(pointerWorld.x, pointerWorld.y, r, 0, Math.PI * 2);
+      }
       if (isErase) {
         ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
         ctx.strokeStyle = '#ef4444';
@@ -11504,11 +11681,12 @@ export class GameRenderer {
       ctx.stroke();
       ctx.setLineDash([]);
 
+      const shapeTxt = tShape === 'rect' ? 'Kotak' : tShape === 'circle' ? 'Lingkaran' : 'Kuas';
       const lbl = !inB
         ? '⚠ DI LUAR WILAYAH'
         : isErase
-          ? `RESET LAHAN ASLI (${Math.round(r)}m)`
-          : `${spec ? spec.name : tKind} (${Math.round(r)}m) · Klik / Seret`;
+          ? `RESET LAHAN · ${shapeTxt} (${Math.round(r * 2)}m)`
+          : `${spec ? spec.name : tKind} · ${shapeTxt} (${Math.round(r * 2)}m)`;
       drawPinLabel(pointerWorld.x, pointerWorld.y - r - 4 * invScale, lbl, (!inB || isErase) ? '#c93338' : '#0f766e');
       ctx.restore();
       return;

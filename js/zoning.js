@@ -54,6 +54,16 @@ export const ZONE_TYPES = {
     popByLevel: [0, 0, 0, 0],
     jobsByLevel: [0, 1, 2, 4],
   },
+  parking_lot: {
+    id: 'parking_lot',
+    code: 'P',
+    name: 'Lahan Parkir',
+    fill: 'rgba(2, 132, 199, 0.22)',
+    stroke: '#0284c7',
+    ground: '#3b424b',
+    popByLevel: [0, 0, 0, 0],
+    jobsByLevel: [0, 2, 5, 10],
+  },
   hospital: {
     id: 'hospital',
     code: 'RS',
@@ -496,6 +506,20 @@ export const BUILDING_SPECS = {
       width: 42, depth: 34, drivewayW: 6.8, pop: 0, jobs: 10, trafficWeight: 4, parkRadius: 155,
     },
   },
+  parking_lot: {
+    low: {
+      level: 1, levelKey: 'low', sizeLabel: 'Kecil', name: 'Parkiran Mini',
+      width: 24, depth: 18, drivewayW: 5.2, pop: 0, jobs: 2, trafficWeight: 4,
+    },
+    medium: {
+      level: 2, levelKey: 'medium', sizeLabel: 'Sedang', name: 'Parkiran Umum',
+      width: 38, depth: 26, drivewayW: 6.2, pop: 0, jobs: 5, trafficWeight: 6,
+    },
+    high: {
+      level: 3, levelKey: 'high', sizeLabel: 'Besar', name: 'Parkiran Raya',
+      width: 54, depth: 36, drivewayW: 7.4, pop: 0, jobs: 10, trafficWeight: 9,
+    },
+  },
 };
 
 export function getBuildingSpec(type, levelKey = 'medium') {
@@ -506,14 +530,14 @@ export function getBuildingSpec(type, levelKey = 'medium') {
 
 /**
  * Compute world-space vehicle access spec (entry gate, parking/loading slots, exit point, capacity)
- * for road-connected residential, commercial, industrial, cityhall, and SPBU (1-way drive-through) buildings.
+ * for road-connected residential, commercial, industrial, cityhall, parking_lot, and SPBU (1-way drive-through) buildings.
  * Local -Y faces the road; +Y points into the lot.
  */
 export function getLotAccessSpec(zone) {
   if (!zone || zone.kind !== 'building' || !zone.hasRoadAccess || !zone.center || !zone.roadSegId) return null;
   const type = zone.type;
   const isSpbu = type === 'spbu_pertamina' || type === 'spbu_shell' || type === 'spbu_vivo';
-  if (type !== 'residential' && type !== 'commercial' && type !== 'industrial' && type !== 'cityhall' && !isSpbu) return null;
+  if (type !== 'residential' && type !== 'commercial' && type !== 'industrial' && type !== 'cityhall' && type !== 'parking_lot' && !isSpbu) return null;
 
   const w = zone.width || 18;
   const d = zone.depth || 16;
@@ -532,6 +556,48 @@ export function getLotAccessSpec(zone) {
 
   const parkAngleIn = ang + Math.PI * 0.5;  // strictly perpendicular facing into lot (+Y local)
   const parkAngleOut = ang - Math.PI * 0.5; // strictly perpendicular facing out to road (-Y local)
+
+  if (type === 'parking_lot') {
+    // Smart auto-generated perpendicular parking bays adapting precisely to lot width & depth!
+    const localSlots = [];
+    const bayW = 3.5;
+    const marginX = 2.6;
+    const usableW = Math.max(8, w - marginX * 2);
+    const cols = Math.max(3, Math.floor(usableW / bayW));
+    const actualPitch = usableW / cols;
+    const startX = -usableW * 0.5 + actualPitch * 0.5;
+
+    // Row positions (back row always present; medium adds front-side bays; high adds center double island!)
+    const rowYs = lvl <= 1
+      ? [hd - 4.0]
+      : lvl === 2
+        ? [-hd + 5.2, hd - 4.2]
+        : [-hd + 5.2, 0.0, hd - 4.2];
+
+    for (let rIdx = 0; rIdx < rowYs.length; rIdx++) {
+      const ry = rowYs[rIdx];
+      for (let c = 0; c < cols; c++) {
+        const rx = startX + c * actualPitch;
+        // Keep central entrance/exit gate corridor open on front row
+        if (rIdx === 0 && lvl >= 2 && Math.abs(rx) < 5.6) continue;
+        // Keep center aisle turning clearance on ends of middle island
+        if (lvl >= 3 && rIdx === 1 && (c === 0 || c === cols - 1)) continue;
+        localSlots.push({ x: rx, y: ry });
+      }
+    }
+    return {
+      zone,
+      type: 'commercial', // vehicles smoothly enter, park perpendicularly in open bays, dwell, and exit cleanly!
+      allowHeavy: false,
+      disappearOnEnter: false,
+      capacity: localSlots.length,
+      parkAngleIn,
+      parkAngleOut,
+      entryPt: toWorld(-2.8, -hd + 0.8),
+      exitPt: toWorld(2.8, -hd + 0.8),
+      parkSlots: localSlots.map((p) => toWorld(p.x, p.y)),
+    };
+  }
 
   if (isSpbu) {
     // Authentic Indonesian 1-Way Drive-Through SPBU:
@@ -939,23 +1005,27 @@ export class ZoneManager {
     this._recomputeStats();
   }
 
-  paintTerrainPatch(kind, wx, wy, radius = 28, terrain = null) {
+  paintTerrainPatch(kind, wx, wy, radius = 28, terrain = null, shape = 'brush') {
     if (!TERRAIN_BRUSH_TYPES[kind]) return { ok: false, reason: 'Jenis medan tidak dikenal' };
     if (terrain && !isPointInBoundary(wx, wy, terrain)) {
       return { ok: false, reason: 'Di luar batas wilayah peta' };
     }
-    const r = clamp(radius, 10, 90);
+    const r = clamp(radius, 10, 95);
+    const cleanShape = shape === 'rect' ? 'rect' : shape === 'circle' ? 'circle' : 'brush';
     // Avoid stacking identical patches right on top of each other during drag-painting
-    const minDist = Math.max(4, r * 0.28);
-    for (let i = this.terrainPatches.length - 1; i >= Math.max(0, this.terrainPatches.length - 16); i--) {
-      const p = this.terrainPatches[i];
-      if (p.kind === kind && Math.abs(p.r - r) < 4 && Math.hypot(p.x - wx, p.y - wy) < minDist) {
-        return { ok: false, skipped: true };
+    if (cleanShape === 'brush') {
+      const minDist = Math.max(4, r * 0.28);
+      for (let i = this.terrainPatches.length - 1; i >= Math.max(0, this.terrainPatches.length - 16); i--) {
+        const p = this.terrainPatches[i];
+        if (p.kind === kind && (p.shape || 'brush') === 'brush' && Math.abs(p.r - r) < 4 && Math.hypot(p.x - wx, p.y - wy) < minDist) {
+          return { ok: false, skipped: true };
+        }
       }
     }
     const patch = {
       id: this._id('tpt'),
       kind,
+      shape: cleanShape,
       x: Number(wx.toFixed(1)),
       y: Number(wy.toFixed(1)),
       r: Number(r.toFixed(1)),

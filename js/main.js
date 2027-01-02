@@ -45,6 +45,7 @@ const uiState = {
   roadSubTool: 'straight', // 'straight' | 'curve' | 'slip'
   decorBrush: 'traffic_light', // 'traffic_light' | 'zebra_cross' | 'left_turn_direct' | 'straight_t' | 'jpo' | 'zoss' | 'no_stop' | 'yellow_box' | 'speed_bump' | 'rhk_motor' | 'street_lamp' | 'cctv_etle' | 'erase'
   terrainBrush: 'grass', // 'grass' | 'concrete' | 'paving_yard' | 'sand' | 'water' | 'red_soil' | 'yellow_soil' | 'gravel' | 'mud' | 'erase'
+  terrainShape: 'brush', // 'brush' | 'circle' | 'rect'
   terrainBrushRadius: 28,
   isPaintingTerrain: false,
   zoneBrush: 'residential', // 'residential' | 'commercial' | 'industrial' | 'park' | 'nature' | 'landmark' | 'erase'
@@ -458,6 +459,7 @@ function updateBuildHint() {
     commercial: 'Komersil',
     industrial: 'Industri',
     park: 'Taman',
+    parking_lot: 'Lahan Parkir',
     erase: 'Hapus Zona',
   };
   const hints = {
@@ -1782,7 +1784,8 @@ function initGameUI() {
         uiState.zoneBrush === 'residential' ||
         uiState.zoneBrush === 'commercial' ||
         uiState.zoneBrush === 'industrial' ||
-        uiState.zoneBrush === 'park';
+        uiState.zoneBrush === 'park' ||
+        uiState.zoneBrush === 'parking_lot';
       const isNature = uiState.zoneBrush === 'nature';
       const isLandmark = uiState.zoneBrush === 'landmark';
       if (sepLevel) sepLevel.classList.toggle('hidden', !isBuilding);
@@ -1858,6 +1861,14 @@ function initGameUI() {
       btn.addEventListener('click', () => {
         uiState.terrainBrush = btn.dataset.terrain || 'grass';
         el.terrainBrushStrip.querySelectorAll('.terrain-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        updateBuildHint();
+      });
+    });
+    el.terrainBrushStrip.querySelectorAll('.terrain-shape-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sh = btn.dataset.tshape;
+        uiState.terrainShape = sh === 'rect' ? 'rect' : sh === 'circle' ? 'circle' : 'brush';
+        el.terrainBrushStrip.querySelectorAll('.terrain-shape-chip').forEach((b) => b.classList.toggle('active', b === btn));
         updateBuildHint();
       });
     });
@@ -4201,13 +4212,14 @@ function initInput() {
         }
       }
     } else if (uiState.tool === 'terrain' && e.button === 0) {
-      uiState.isPaintingTerrain = true;
+      const sh = uiState.terrainShape || 'brush';
+      uiState.isPaintingTerrain = sh === 'brush' || uiState.terrainBrush === 'erase';
       pushGlobalUndo();
       const r = uiState.terrainBrushRadius || 28;
       if (uiState.terrainBrush === 'erase') {
         zoneManager.eraseTerrainPatch(world.x, world.y, r);
       } else {
-        const res = zoneManager.paintTerrainPatch(uiState.terrainBrush || 'grass', world.x, world.y, r, currentTerrain);
+        const res = zoneManager.paintTerrainPatch(uiState.terrainBrush || 'grass', world.x, world.y, r, currentTerrain, sh);
         if (!res.ok && res.reason) showToast(`⚠ ${res.reason}`, 1300);
       }
       return;
@@ -4264,8 +4276,8 @@ function initInput() {
       const r = uiState.terrainBrushRadius || 28;
       if (uiState.terrainBrush === 'erase') {
         zoneManager.eraseTerrainPatch(world.x, world.y, r);
-      } else {
-        zoneManager.paintTerrainPatch(uiState.terrainBrush || 'grass', world.x, world.y, r, currentTerrain);
+      } else if ((uiState.terrainShape || 'brush') === 'brush') {
+        zoneManager.paintTerrainPatch(uiState.terrainBrush || 'grass', world.x, world.y, r, currentTerrain, 'brush');
       }
       return;
     }
